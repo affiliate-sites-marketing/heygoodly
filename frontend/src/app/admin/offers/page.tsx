@@ -15,6 +15,9 @@ import {
   SlidersHorizontal,
   RotateCcw,
   LayoutGrid,
+  AlertTriangle,
+  ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -36,16 +39,28 @@ import { usePermission } from '@/lib/admin/usePermission';
 import { useServerPagination } from '@/lib/admin/useServerPagination';
 import { useToast } from '@/context/ToastContext';
 import UnauthorizedAccess from '@/components/admin/UnauthorizedAccess';
+import { normalizePromoCode } from '@/lib/deals/affiliateAction';
+import {
+  checkAffiliateUrlsBatch,
+  hasValidExternalAffiliateUrl,
+  type LinkHealthResult,
+} from '@/lib/admin/affiliateLinkGuard';
 
 type TypeFilter = 'ALL' | 'COUPONS' | 'DEALS';
 type StatusFilter = 'ALL' | 'EXCLUSIVE' | 'ACTIVE';
 type SortBy = 'order-asc' | 'newest' | 'uses-desc' | 'discount-desc' | 'title-asc';
 
-// Global memory cache to prevent duplicate store list API calls across tab switches
-let cachedStoreOptions: Array<{ id: number; name: string }> | null = null;
-let storeOptionsPromise: Promise<Array<{ id: number; name: string }>> | null = null;
+interface CachedStoreOption {
+  id: number;
+  name: string;
+  afWebsite: string;
+}
 
-async function fetchStoreOptionsCached(): Promise<Array<{ id: number; name: string }>> {
+// Global memory cache to prevent duplicate store list API calls across tab switches
+let cachedStoreOptions: CachedStoreOption[] | null = null;
+let storeOptionsPromise: Promise<CachedStoreOption[]> | null = null;
+
+async function fetchStoreOptionsCached(): Promise<CachedStoreOption[]> {
   if (cachedStoreOptions && cachedStoreOptions.length > 0) {
     return cachedStoreOptions;
   }
@@ -57,7 +72,11 @@ async function fetchStoreOptionsCached(): Promise<Array<{ id: number; name: stri
     .then((res) => {
       const list = res.data?.data?.content || res.data?.data;
       if (Array.isArray(list)) {
-        cachedStoreOptions = list.map((s: any) => ({ id: Number(s.id), name: String(s.name) }));
+        cachedStoreOptions = list.map((s: any) => ({
+          id: Number(s.id),
+          name: String(s.name),
+          afWebsite: s.afWebsite ? String(s.afWebsite).trim() : '',
+        }));
         return cachedStoreOptions;
       }
       return [];
@@ -93,7 +112,9 @@ function AdminOffersPageContent() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortBy>(initialStore !== 'ALL' ? 'order-asc' : 'newest');
   const [orderMatrixOpen, setOrderMatrixOpen] = useState(false);
-  const [storeOptions, setStoreOptions] = useState<Array<{ id: number; name: string }>>(() => cachedStoreOptions || []);
+  const [storeOptions, setStoreOptions] = useState<CachedStoreOption[]>(() => cachedStoreOptions || []);
+  const [checkingLinks, setCheckingLinks] = useState(false);
+  const [linkHealthMap, setLinkHealthMap] = useState<Record<string, LinkHealthResult>>({});
 
   const loadStoreOptions = useCallback(async () => {
     if (storeOptions.length > 0) return;
@@ -127,6 +148,7 @@ function AdminOffersPageContent() {
     mapItem: (o: any): OfferItem => {
       const storeLogo = o.storeLogo || '';
       const offerImage = o.image || o.imageUrl || storeLogo;
+      const cleanCode = normalizePromoCode(o.code);
       return {
         id: Number(o.id),
         storeId: Number(o.storeId),
@@ -136,13 +158,14 @@ function AdminOffersPageContent() {
         imageUrl: offerImage,
         title: o.name || 'Verified Offer',
         discount: o.discountValue || 'Special Discount',
-        couponCode: o.code || null,
-        offerType: o.code ? 'coupon' : 'deal',
+        couponCode: cleanCode || null,
+        offerType: cleanCode ? 'coupon' : 'deal',
         isExclusive: Boolean(o.isVerified),
         isActive: o.isActive !== false,
         isVerified: Boolean(o.isVerified),
         usesCount: Number(o.usesCount || 0),
         destinationUrl: o.urlRef || `/out/${o.id}`,
+        rawOfferUrl: o.urlRef ? String(o.urlRef).trim() : '',
         terms: o.description || 'Verified offer',
         sortOrder: Number(o.sortOrder ?? 9999),
       };
@@ -150,19 +173,17 @@ function AdminOffersPageContent() {
     fallbackItems: [],
   });
 
-  // Only auto-load store options if navigating from a link specifying a store (?store=Nike)
+  // Preload store affiliate URLs so missing-link guard knows whether an offer safely inherits its store URL
   useEffect(() => {
-    if (initialStore !== 'ALL') {
-      fetchStoreOptionsCached().then((opts) => {
-        setStoreOptions(opts);
-        if (!initialNumericStoreId) {
-          const matched = opts.find((s) => s.name.toLowerCase() === initialStore.toLowerCase());
-          if (matched) {
-            setParam('storeId', matched.id);
-          }
+    fetchStoreOptionsCached().then((opts) => {
+      setStoreOptions(opts);
+      if (initialStore !== 'ALL' && !initialNumericStoreId) {
+        const matched = opts.find((s) => s.name.toLowerCase() === initialStore.toLowerCase());
+        if (matched) {
+          setParam('storeId', matched.id);
         }
-      });
-    }
+      }
+    });
   }, [initialStore, initialNumericStoreId, setParam]);
 
   const handleSearchChange = (val: string) => {
@@ -304,6 +325,51 @@ function AdminOffersPageContent() {
     return <UnauthorizedAccess requiredPermission="offer.view" moduleName="Coupons & Deals" />;
   }
 
+  const resolveEffectivePartnerUrl = (offer: OfferItem): string => {
+    if (hasValidExternalAffiliateUrl(offer.rawOfferUrl)) {
+      return offer.rawOfferUrl!;
+    }
+    const parent = storeOptions.find((s) => s.id === offer.storeId);
+    if (parent && hasValidExternalAffiliateUrl(parent.afWebsite)) {
+      return parent.afWebsite;
+    }
+    return '';
+  };
+
+  const missingLinkOffers =
+    storeOptions.length > 0
+      ? paginatedOffers.filter((o) => o.isActive && !resolveEffectivePartnerUrl(o))
+      : [];
+  const brokenLinkOffers = paginatedOffers.filter((o) => {
+    const eff = resolveEffectivePartnerUrl(o);
+    return o.isActive && eff && linkHealthMap[eff]?.status === 'broken';
+  });
+
+  const handleCheckOfferLinks = async () => {
+    const urls = paginatedOffers
+      .map((o) => resolveEffectivePartnerUrl(o))
+      .filter(Boolean);
+    if (urls.length === 0) {
+      toast.warning('No external affiliate URLs found on this page to check.');
+      return;
+    }
+    setCheckingLinks(true);
+    try {
+      const results = await checkAffiliateUrlsBatch(urls);
+      setLinkHealthMap((prev) => ({ ...prev, ...results }));
+      const brokenCount = Object.values(results).filter((r) => r.status === 'broken').length;
+      if (brokenCount > 0) {
+        toast.error(`Found ${brokenCount} broken/unreachable offer link(s)!`);
+      } else {
+        toast.success(`Checked ${Object.keys(results).length} partner link(s) — all reachable!`);
+      }
+    } catch {
+      toast.error('Failed to check partner links.');
+    } finally {
+      setCheckingLinks(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -321,7 +387,21 @@ function AdminOffersPageContent() {
             Manage discount vouchers, promo codes, and merchant affiliate offers.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCheckOfferLinks}
+            disabled={checkingLinks}
+            className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 text-xs font-bold rounded-xl shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            title="Check HTTP status of all offer & fallback store affiliate links on this page"
+          >
+            {checkingLinks ? (
+              <Loader2 size={14} className="animate-spin text-emerald-600" />
+            ) : (
+              <ShieldCheck size={15} className="text-emerald-600" />
+            )}
+            <span>{checkingLinks ? 'Checking Links...' : 'Check Partner Links'}</span>
+          </button>
           {hasPermission('offer.update') && (
             <button
               type="button"
@@ -339,6 +419,28 @@ function AdminOffersPageContent() {
           )}
         </div>
       </div>
+
+      {/* Ads Spend Risk Banner for active offers lacking any valid destination URL */}
+      {(missingLinkOffers.length > 0 || brokenLinkOffers.length > 0) && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/90 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <AlertTriangle size={17} className="text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div>
+              <span className="font-black">Ads Traffic Risk Alert: </span>
+              {missingLinkOffers.length > 0 && (
+                <span>
+                  <strong>{missingLinkOffers.length}</strong> active offer(s) have neither an Offer URL nor a parent Store Affiliate URL — clicks will redirect back to the homepage!{' '}
+                </span>
+              )}
+              {brokenLinkOffers.length > 0 && (
+                <span>
+                  <strong>{brokenLinkOffers.length}</strong> active offer(s) have a broken/unreachable destination URL!
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <Card className="p-4 space-y-3.5 shadow-2xs">
@@ -436,8 +538,50 @@ function AdminOffersPageContent() {
                   </TableCell>
 
                   <TableCell>
-                    <div className="space-y-0.5">
-                      <span className="text-[11px] font-bold text-indigo-600 uppercase tracking-wide">{offer.storeName}</span>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-indigo-600 uppercase tracking-wide">{offer.storeName}</span>
+                        {(() => {
+                          const effUrl = resolveEffectivePartnerUrl(offer);
+                          const health = effUrl ? linkHealthMap[effUrl] : undefined;
+                          if (storeOptions.length > 0 && offer.isActive && !effUrl) {
+                            return (
+                              <Link
+                                href={ROUTES.ADMIN.OFFER_EDIT(offer.id)}
+                                className="inline-flex items-center gap-1 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full transition"
+                                title="Neither this offer nor its parent store has an external Affiliate URL!"
+                              >
+                                <AlertTriangle size={10} /> Missing Partner Link
+                              </Link>
+                            );
+                          }
+                          if (health?.status === 'broken') {
+                            return (
+                              <Link
+                                href={ROUTES.ADMIN.OFFER_EDIT(offer.id)}
+                                className="inline-flex items-center gap-1 bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full"
+                              >
+                                <AlertTriangle size={10} /> Broken ({health.error})
+                              </Link>
+                            );
+                          }
+                          if (health?.status === 'healthy') {
+                            return (
+                              <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                                <CheckCircle2 size={10} /> Live ({health.httpCode})
+                              </span>
+                            );
+                          }
+                          if (health?.status === 'protected') {
+                            return (
+                              <span className="inline-flex items-center gap-1 bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                                <ShieldCheck size={10} /> Reachable ({health.httpCode})
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
                       <p className="font-semibold text-zinc-900 line-clamp-1">{offer.title}</p>
                     </div>
                   </TableCell>

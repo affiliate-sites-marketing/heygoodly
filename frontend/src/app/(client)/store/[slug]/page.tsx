@@ -318,10 +318,13 @@ export default function StoreAffiliatePage() {
                     href={storeAffiliateUrl}
                     target="_blank"
                     rel="nofollow sponsored noopener noreferrer"
-                    className="w-full py-2 lg:py-2.5 px-2.5 lg:px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] sm:text-xs rounded-lg shadow-xs transition flex items-center justify-center gap-1.5 lg:gap-2 text-center truncate"
+                    data-gtm-action="visit_partner_click"
+                    data-gtm-placement="store_sidebar"
+                    data-store-slug={store.slug}
+                    className="gtm-visit-partner w-full py-2 lg:py-2.5 px-2.5 lg:px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] sm:text-xs rounded-lg shadow-xs transition flex items-center justify-center gap-1.5 lg:gap-2 text-center truncate"
                   >
-                    <span className="truncate">Visit Official {storeName}</span>
-                    <ExternalLink size={13} className="shrink-0" />
+                    <span className="pointer-events-none truncate">Visit Official {storeName}</span>
+                    <ExternalLink size={13} className="pointer-events-none shrink-0" />
                   </a>
 
                   <button

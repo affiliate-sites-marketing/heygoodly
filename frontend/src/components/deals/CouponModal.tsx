@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { copyToClipboard } from '@/lib/utils/clipboard';
-import { appendAffiliateTracking } from '@/lib/deals/affiliateAction';
+import { appendAffiliateTracking, normalizePromoCode } from '@/lib/deals/affiliateAction';
 
 export interface CouponModalOffer {
   id: string;
@@ -41,17 +41,19 @@ export default function CouponModal({
 }: CouponModalProps) {
   const [copied, setCopied] = useState(initialCopied);
 
+  const effectiveCode = offer ? normalizePromoCode(offer.code) : undefined;
+
   useEffect(() => {
     if (isOpen && offer) {
-      setCopied(initialCopied && !!offer.code);
+      setCopied(initialCopied && !!effectiveCode);
     }
-  }, [isOpen, offer, initialCopied]);
+  }, [isOpen, offer, initialCopied, effectiveCode]);
 
   if (!isOpen || !offer) return null;
 
   const handleCopy = async () => {
-    if (offer.code) {
-      const ok = await copyToClipboard(offer.code);
+    if (effectiveCode) {
+      const ok = await copyToClipboard(effectiveCode);
       if (ok) setCopied(true);
     }
   };
@@ -62,7 +64,7 @@ export default function CouponModal({
     (offer.id ? ROUTES.PUBLIC.OUT_OFFER(offer.id) : ROUTES.PUBLIC.GO_AFFILIATE(offer.storeSlug));
   const affiliateDestination = appendAffiliateTracking(rawAffiliateDestination, {
     medium: 'coupon_modal',
-    subid: offer.code ? `${offer.storeSlug}_${offer.code}` : `${offer.storeSlug}_offer_${offer.id}`,
+    subid: effectiveCode ? `${offer.storeSlug}_${effectiveCode}` : `${offer.storeSlug}_offer_${offer.id}`,
   });
 
   return (
@@ -100,9 +102,9 @@ export default function CouponModal({
               <p className="text-[11px] text-slate-300 flex items-center gap-1.5 mt-0.5">
                 <Sparkles size={11} className="text-amber-400 shrink-0" />
                 <span className="truncate">
-                  {offer.code
-                    ? `Opened ${offer.storeName} in a new tab & copied code!`
-                    : `Direct offer activated at ${offer.storeName}!`}
+                  {effectiveCode
+                    ? `Promo code copied! Click "Visit ${offer.storeName}" to shop.`
+                    : `Click "Get Deal at ${offer.storeName}" to activate offer.`}
                 </span>
               </p>
             </div>
@@ -128,7 +130,7 @@ export default function CouponModal({
               </span>
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                 <ShieldCheck size={12} className="text-emerald-600" />
-                {offer.code ? 'Promo Code' : 'Direct Deal'}
+                {effectiveCode ? 'Promo Code' : 'Direct Deal'}
               </span>
             </div>
 
@@ -144,14 +146,14 @@ export default function CouponModal({
           </div>
 
           {/* Promo Code Box or Instant Deal Banner */}
-          {offer.code ? (
+          {effectiveCode ? (
             <div className="bg-brand-primary-soft/50 border-2 border-dashed border-brand-primary/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center justify-between sm:block gap-2 min-w-0">
                 <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block shrink-0">
                   PROMO CODE
                 </span>
                 <span className="font-mono font-black text-lg sm:text-2xl text-slate-950 tracking-wider select-all break-all">
-                  {offer.code}
+                  {effectiveCode}
                 </span>
               </div>
 
@@ -181,11 +183,15 @@ export default function CouponModal({
                 <a
                   href={affiliateDestination}
                   target="_blank"
-                  rel="nofollow sponsored"
-                  className="flex-1 sm:flex-initial px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap"
+                  rel="nofollow sponsored noopener noreferrer"
+                  data-gtm-action="visit_partner_click"
+                  data-gtm-placement="coupon_modal"
+                  data-store-slug={offer.storeSlug}
+                  data-offer-id={offer.id}
+                  className="gtm-visit-partner flex-1 sm:flex-initial px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap"
                 >
-                  <span>Visit {offer.storeName}</span>
-                  <ExternalLink size={13} />
+                  <span className="pointer-events-none">Visit {offer.storeName}</span>
+                  <ExternalLink size={13} className="pointer-events-none" />
                 </a>
               </div>
             </div>
@@ -197,11 +203,15 @@ export default function CouponModal({
               <a
                 href={affiliateDestination}
                 target="_blank"
-                rel="nofollow sponsored"
-                className="px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                rel="nofollow sponsored noopener noreferrer"
+                data-gtm-action="visit_partner_click"
+                data-gtm-placement="coupon_modal"
+                data-store-slug={offer.storeSlug}
+                data-offer-id={offer.id}
+                className="gtm-visit-partner px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
               >
-                <span>Get Deal at {offer.storeName}</span>
-                <ExternalLink size={13} />
+                <span className="pointer-events-none">Get Deal at {offer.storeName}</span>
+                <ExternalLink size={13} className="pointer-events-none" />
               </a>
             </div>
           )}

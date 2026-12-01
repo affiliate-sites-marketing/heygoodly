@@ -1,4 +1,5 @@
 import Script from 'next/script';
+import GtmAffiliateTracker from './GtmAffiliateTracker';
 
 interface TrackingScriptsProps {
   settings: Record<string, string>;
@@ -43,6 +44,7 @@ export default function TrackingScripts({ settings }: TrackingScriptsProps) {
 
   return (
     <>
+      <GtmAffiliateTracker />
       {/* Google Tag Manager (official bootstrap + noscript fallback) */}
       {gtmId && !hasGtmInCustomHead && (
         <Script id="google-tag-manager" strategy="afterInteractive">

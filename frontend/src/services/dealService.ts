@@ -1,9 +1,11 @@
 import { apiClient } from '@/lib/api/axios-client';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { Deal, Coupon, DealStatus } from '@/types/deals';
+import { normalizePromoCode } from '@/lib/deals/affiliateAction';
 
 export function mapBackendOfferToCoupon(o: any): Coupon {
-  const isCode = Boolean(o.code && String(o.code).trim().length > 0);
+  const cleanCode = normalizePromoCode(o.code);
+  const isCode = Boolean(cleanCode);
   const storeSlug = String(o.storeSlug || '').toLowerCase();
   const isVerified = Boolean(o.isVerified);
   const usesCount = Number(o.usesCount ?? 0);
@@ -48,7 +50,7 @@ export function mapBackendOfferToCoupon(o: any): Coupon {
 
   return {
     id: String(o.id),
-    code: isCode ? String(o.code).trim() : undefined,
+    code: cleanCode,
     discount: String(o.discountValue || 'Special Offer'),
     title: String(o.name || ''),
     description: String(o.description || ''),
@@ -111,7 +113,7 @@ export function mapBackendOfferToDeal(o: any): Deal {
     dealPrice: 0,
     discountPercent: discountNum,
     discountLabel: String(o.discountValue || 'Special Offer'),
-    couponCode: o.code ? String(o.code).trim() : undefined,
+    couponCode: normalizePromoCode(o.code),
     affiliateUrl: `/out/${o.id}`,
     imageUrl: resolvedImage,
     badge: isVerified ? 'Verified' : undefined,

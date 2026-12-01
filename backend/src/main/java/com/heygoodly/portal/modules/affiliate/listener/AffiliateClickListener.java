@@ -43,8 +43,12 @@ public class AffiliateClickListener {
             String utmSource = firstParam(params, "utm_source", "src", "source");
             String utmMedium = firstParam(params, "utm_medium", "placement", "medium");
             String utmCampaign = firstParam(params, "utm_campaign", "page_slug", "campaign");
-            String utmTerm = firstParam(params, "utm_term", "term");
-            String utmContent = firstParam(params, "subid", "sub_id", "utm_content", "content");
+            String utmTerm = firstParam(params, "utm_term", "ad_term", "term");
+            String gclid = firstParam(params, "gclid", "wbraid", "gbraid", "msclkid");
+            String utmContent = firstParam(params, "subid", "sub_id", "sharedid", "utm_content", "content");
+            if (gclid != null) {
+                utmContent = utmContent != null ? utmContent + "|gclid:" + gclid : "gclid:" + gclid;
+            }
 
             // Fallback attribution from Referer URL when explicit UTM params are not provided
             if (utmSource == null || utmCampaign == null) {

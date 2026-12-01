@@ -3,8 +3,6 @@ package com.heygoodly.portal.common.util;
 import com.heygoodly.portal.common.constant.HttpHeaderConstants;
 import org.springframework.http.HttpHeaders;
 
-import java.net.URI;
-
 public final class HttpHeaderUtils {
 
     private HttpHeaderUtils() {}
@@ -19,7 +17,7 @@ public final class HttpHeaderUtils {
      */
     public static HttpHeaders createCloakedRedirectHeaders(String targetUrl) {
         HttpHeaders headers = new HttpHeaders();
-        headers.setLocation(URI.create(targetUrl));
+        headers.set(HttpHeaders.LOCATION, UrlUtils.normalizeExternalUrl(targetUrl));
         headers.set(HttpHeaderConstants.X_ROBOTS_TAG, HttpHeaderConstants.ROBOTS_NOINDEX_NOFOLLOW);
         headers.setCacheControl(HttpHeaderConstants.CACHE_CONTROL_NO_STORE);
         headers.setPragma(HttpHeaderConstants.PRAGMA_NO_CACHE);

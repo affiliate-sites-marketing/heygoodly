@@ -30,6 +30,7 @@ export default function GetCodeButton({
   };
 
   const isDeal = !isCode || !code;
+  const isInteractive = Boolean(onOpenModal || onClick);
   const colorClasses = highlight
     ? 'bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-600/25 ring-1 ring-emerald-400/40 hover:shadow-lg'
     : 'bg-brand-primary hover:bg-brand-primary-hover shadow-xs hover:shadow-sm';
@@ -45,22 +46,23 @@ export default function GetCodeButton({
     <button
       type="button"
       onClick={handleClick}
-      className={`group font-black tracking-wide text-white rounded-xl transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 ${colorClasses} ${sizeClasses} ${
+      data-gtm-action={isInteractive ? 'get_coupon_click' : undefined}
+      className={`${isInteractive ? 'gtm-get-coupon ' : ''}group font-black tracking-wide text-white rounded-xl transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 ${colorClasses} ${sizeClasses} ${
         fullWidth ? 'w-full' : 'w-full sm:w-auto'
       } ${className}`}
     >
       {isDeal ? (
-        <Sparkles size={size === 'lg' ? 16 : 14} className={highlight ? 'text-emerald-100' : 'text-white/90'} />
+        <Sparkles size={size === 'lg' ? 16 : 14} className={`pointer-events-none ${highlight ? 'text-emerald-100' : 'text-white/90'}`} />
       ) : (
         <Scissors
           size={size === 'lg' ? 16 : 14}
-          className="text-white/90 group-hover:rotate-12 transition-transform duration-200"
+          className="pointer-events-none text-white/90 group-hover:rotate-12 transition-transform duration-200"
         />
       )}
-      <span>{isDeal ? 'Activate Deal' : 'Get Code'}</span>
+      <span className="pointer-events-none">{isDeal ? 'Activate Deal' : 'Get Code'}</span>
       <ExternalLink
         size={size === 'lg' ? 14 : 13}
-        className="text-white/80 group-hover:translate-x-0.5 transition-transform"
+        className="pointer-events-none text-white/80 group-hover:translate-x-0.5 transition-transform"
       />
     </button>
   );

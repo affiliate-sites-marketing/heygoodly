@@ -86,10 +86,21 @@ export async function resolveAffiliateRedirect(
     return buildNoIndexRedirect(fallbackUrl.toString());
   }
 
-  const targetUrl = new URL(destination, publicOrigin);
-  incomingUrl.searchParams.forEach((value, key) => {
-    targetUrl.searchParams.set(key, value);
-  });
+  try {
+    const normalizedDest =
+      !/^https?:\/\//i.test(destination) && !destination.startsWith('/')
+        ? `https://${destination}`
+        : destination;
+    const targetUrl = new URL(normalizedDest, publicOrigin);
+    incomingUrl.searchParams.forEach((value, key) => {
+      if (!targetUrl.searchParams.has(key)) {
+        targetUrl.searchParams.set(key, value);
+      }
+    });
 
-  return buildNoIndexRedirect(targetUrl.toString());
+    return buildNoIndexRedirect(targetUrl.toString());
+  } catch {
+    const fallbackUrl = new URL(fallbackPath, publicOrigin);
+    return buildNoIndexRedirect(fallbackUrl.toString());
+  }
 }

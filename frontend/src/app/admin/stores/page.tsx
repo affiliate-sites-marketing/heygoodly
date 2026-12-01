@@ -20,6 +20,9 @@ import {
   Eye,
   LayoutGrid,
   Sparkles,
+  AlertTriangle,
+  ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import Pagination from '@/components/admin/Pagination';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
@@ -41,6 +44,11 @@ import { usePermission } from '@/lib/admin/usePermission';
 import { useServerPagination } from '@/lib/admin/useServerPagination';
 import { useToast } from '@/context/ToastContext';
 import UnauthorizedAccess from '@/components/admin/UnauthorizedAccess';
+import {
+  checkAffiliateUrlsBatch,
+  hasValidExternalAffiliateUrl,
+  type LinkHealthResult,
+} from '@/lib/admin/affiliateLinkGuard';
 
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE' | 'FEATURED';
 type SortBy = 'order-asc' | 'newest' | 'name-asc' | 'rating-desc' | 'coupons-desc' | 'clicks-desc';
@@ -97,6 +105,8 @@ export default function AdminStoresPage() {
   const [selectedStoreForOffers, setSelectedStoreForOffers] = useState<AdminStore | null>(null);
   const [orderMatrixOpen, setOrderMatrixOpen] = useState(false);
   const [aiBrandScanOpen, setAiBrandScanOpen] = useState(false);
+  const [checkingLinks, setCheckingLinks] = useState(false);
+  const [linkHealthMap, setLinkHealthMap] = useState<Record<string, LinkHealthResult>>({});
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -149,6 +159,7 @@ export default function AdminStoresPage() {
       activeCoupons: Number(s.activeOffersCount ?? 0),
       maxDiscount: s.maxOffer ? `Up to ${s.maxOffer}% OFF` : '20%',
       affiliateUrl: s.afWebsite || `/go/${s.slug}`,
+      rawAffiliateUrl: s.afWebsite ? String(s.afWebsite).trim() : '',
       description: s.aboutStore || s.description || `${s.name} promo codes`,
       isFeatured: Boolean(s.isFeatured || s.featured),
       isActive: s.isActive !== false,
@@ -279,6 +290,41 @@ export default function AdminStoresPage() {
     return <UnauthorizedAccess requiredPermission="store.view" moduleName="Stores & Merchants" />;
   }
 
+  const missingLinkStores = pagedItems.filter(
+    (s) => s.isActive && !hasValidExternalAffiliateUrl(s.rawAffiliateUrl)
+  );
+  const brokenLinkStores = pagedItems.filter(
+    (s) =>
+      s.isActive &&
+      s.rawAffiliateUrl &&
+      linkHealthMap[s.rawAffiliateUrl]?.status === 'broken'
+  );
+
+  const handleCheckPartnerLinks = async () => {
+    const urls = pagedItems
+      .map((s) => s.rawAffiliateUrl || '')
+      .filter((u) => hasValidExternalAffiliateUrl(u));
+    if (urls.length === 0) {
+      toast.warning('No external affiliate URLs found on this page to check.');
+      return;
+    }
+    setCheckingLinks(true);
+    try {
+      const results = await checkAffiliateUrlsBatch(urls);
+      setLinkHealthMap((prev) => ({ ...prev, ...results }));
+      const brokenCount = Object.values(results).filter((r) => r.status === 'broken').length;
+      if (brokenCount > 0) {
+        toast.error(`Found ${brokenCount} broken/unreachable affiliate link(s)!`);
+      } else {
+        toast.success(`Checked ${Object.keys(results).length} partner link(s) — all reachable!`);
+      }
+    } catch {
+      toast.error('Failed to check partner links.');
+    } finally {
+      setCheckingLinks(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -289,6 +335,20 @@ export default function AdminStoresPage() {
         description="Manage merchant brand profiles, logos, and verified discount coupons."
       >
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCheckPartnerLinks}
+            disabled={checkingLinks}
+            className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 text-xs font-bold rounded-xl shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            title="Verify that active merchant affiliate links are reachable and not 404"
+          >
+            {checkingLinks ? (
+              <Loader2 size={14} className="animate-spin text-emerald-600" />
+            ) : (
+              <ShieldCheck size={15} className="text-emerald-600" />
+            )}
+            <span>{checkingLinks ? 'Checking Links...' : 'Check Partner Links'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setAiBrandScanOpen(true)}
@@ -317,6 +377,28 @@ export default function AdminStoresPage() {
           )}
         </div>
       </AdminPageHeader>
+
+      {/* Ads Spend Risk Banner if any active store lacks or has a dead affiliate link */}
+      {(missingLinkStores.length > 0 || brokenLinkStores.length > 0) && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/90 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900 shadow-2xs">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <AlertTriangle size={17} className="text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div>
+              <span className="font-black">Ads Traffic Risk Alert: </span>
+              {missingLinkStores.length > 0 && (
+                <span>
+                  <strong>{missingLinkStores.length}</strong> active store(s) ({missingLinkStores.map((s) => s.name).join(', ')}) have no external Affiliate URL and will bounce visitors to the homepage.{' '}
+                </span>
+              )}
+              {brokenLinkStores.length > 0 && (
+                <span>
+                  <strong>{brokenLinkStores.length}</strong> active store(s) ({brokenLinkStores.map((s) => s.name).join(', ')}) returned a broken/unreachable URL!
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <AdminFilterBar totalItems={totalItems} itemName="stores" isFiltered={isFiltered} onReset={handleResetFilters}>
@@ -400,6 +482,38 @@ export default function AdminStoresPage() {
                       </span>
                       {store.isFeatured && (
                         <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.2 rounded">Featured</span>
+                      )}
+                      {store.isActive && !hasValidExternalAffiliateUrl(store.rawAffiliateUrl) && (
+                        <Link
+                          href={ROUTES.ADMIN.STORE_EDIT(store.id)}
+                          className="inline-flex items-center gap-1 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full transition"
+                          title="Active store has no external Affiliate Website URL — paid traffic will redirect to homepage!"
+                        >
+                          <AlertTriangle size={10} />
+                          <span>Missing Affiliate Link</span>
+                        </Link>
+                      )}
+                      {store.rawAffiliateUrl && linkHealthMap[store.rawAffiliateUrl]?.status === 'healthy' && (
+                        <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                          <CheckCircle2 size={10} /> Live ({linkHealthMap[store.rawAffiliateUrl].httpCode})
+                        </span>
+                      )}
+                      {store.rawAffiliateUrl && linkHealthMap[store.rawAffiliateUrl]?.status === 'protected' && (
+                        <span
+                          className="inline-flex items-center gap-1 bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold px-2 py-0.5 rounded-full"
+                          title="Reachable (Cloudflare / WAF protected against bots)"
+                        >
+                          <ShieldCheck size={10} /> Reachable ({linkHealthMap[store.rawAffiliateUrl].httpCode})
+                        </span>
+                      )}
+                      {store.rawAffiliateUrl && linkHealthMap[store.rawAffiliateUrl]?.status === 'broken' && (
+                        <Link
+                          href={ROUTES.ADMIN.STORE_EDIT(store.id)}
+                          className="inline-flex items-center gap-1 bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full"
+                          title={linkHealthMap[store.rawAffiliateUrl].error || 'Partner URL returned an error'}
+                        >
+                          <AlertTriangle size={10} /> Broken ({linkHealthMap[store.rawAffiliateUrl].error})
+                        </Link>
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">

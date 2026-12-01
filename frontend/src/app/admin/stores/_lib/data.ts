@@ -14,6 +14,7 @@ export interface AdminStore {
   activeCoupons: number;
   maxDiscount: string;
   affiliateUrl: string;
+  rawAffiliateUrl?: string;
   description: string;
   shortDescription?: string;
   popularSearches?: string[];

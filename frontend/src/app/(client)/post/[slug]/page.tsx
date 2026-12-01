@@ -578,15 +578,18 @@ export default function ArticleDetailPage() {
                         href={directBrandUrl}
                         target="_blank"
                         rel="noopener noreferrer nofollow sponsored"
-                        className="w-full py-3 px-4 bg-brand-primary hover:bg-brand-primary-hover text-white font-black text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 group cursor-pointer"
+                        data-gtm-action="visit_partner_click"
+                        data-gtm-placement="review_sidebar"
+                        data-store-slug={targetStoreSlug}
+                        className="gtm-visit-partner w-full py-3 px-4 bg-brand-primary hover:bg-brand-primary-hover text-white font-black text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-2 group cursor-pointer"
                       >
-                        <span>
+                        <span className="pointer-events-none">
                           {sidebarConfig.ctaText ||
                             (showStoreCoupons && storeCoupons.length > 0
                               ? `Get Promo Code (${storeCoupons.length} Active) →`
                               : `Visit ${targetStoreName} Official Site →`)}
                         </span>
-                        <ExternalLink size={13} className="shrink-0 opacity-90" />
+                        <ExternalLink size={13} className="pointer-events-none shrink-0 opacity-90" />
                       </a>
                     )}
                   </div>
@@ -622,7 +625,8 @@ export default function ArticleDetailPage() {
                               onOpenModal: () => setSelectedCoupon(c),
                             })
                           }
-                          className="w-full text-left block p-3 rounded-xl border border-slate-200/90 hover:border-brand-primary bg-slate-50/60 hover:bg-brand-primary-soft/40 transition group space-y-1.5 cursor-pointer"
+                          data-gtm-action="get_coupon_click"
+                          className="gtm-get-coupon w-full text-left block p-3 rounded-xl border border-slate-200/90 hover:border-brand-primary bg-slate-50/60 hover:bg-brand-primary-soft/40 transition group space-y-1.5 cursor-pointer [&_*]:pointer-events-none"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-black text-brand-primary bg-brand-primary-soft border border-brand-primary-border px-2 py-0.5 rounded">
@@ -650,7 +654,10 @@ export default function ArticleDetailPage() {
                         href={directBrandUrl}
                         target="_blank"
                         rel="noopener noreferrer nofollow sponsored"
-                        className="w-full py-2 text-center text-xs font-bold text-slate-600 hover:text-brand-primary flex items-center justify-center gap-1 pt-1 transition"
+                        data-gtm-action="visit_partner_click"
+                        data-gtm-placement="review_sidebar_footer"
+                        data-store-slug={targetStoreSlug}
+                        className="gtm-visit-partner w-full py-2 text-center text-xs font-bold text-slate-600 hover:text-brand-primary flex items-center justify-center gap-1 pt-1 transition [&_*]:pointer-events-none"
                       >
                         <span>Visit {targetStoreName} official store</span>
                         <ExternalLink size={12} />

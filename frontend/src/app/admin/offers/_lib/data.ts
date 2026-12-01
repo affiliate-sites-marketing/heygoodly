@@ -13,6 +13,7 @@ export interface OfferItem {
   isVerified?: boolean;
   usesCount: number;
   destinationUrl?: string;
+  rawOfferUrl?: string;
   terms?: string;
   imageUrl?: string;
   tags?: string[];

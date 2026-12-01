@@ -45,6 +45,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
+import GtmConversionGuideCard from '@/components/admin/GtmConversionGuideCard';
 import AdminSearchableSelect, { type SelectOption } from '@/components/admin/AdminSearchableSelect';
 import ImageUpload from '@/components/admin/ImageUpload';
 import { usePermission } from '@/lib/admin/usePermission';
@@ -83,22 +84,20 @@ import Link from 'next/link';
 
 type SettingsTab = 'general' | 'seo' | 'tracking' | 'ads' | 'newsletter' | 'ai' | 'security';
 
-function getInitialTab(): SettingsTab {
-  if (typeof window !== 'undefined') {
-    const paramTab = new URLSearchParams(window.location.search).get('tab');
-    if (
-      paramTab === 'seo' ||
-      paramTab === 'tracking' ||
-      paramTab === 'ads' ||
-      paramTab === 'general' ||
-      paramTab === 'newsletter' ||
-      paramTab === 'ai' ||
-      paramTab === 'security'
-    ) {
-      return paramTab;
-    }
+function parseTabParam(search: string): SettingsTab | null {
+  const paramTab = new URLSearchParams(search).get('tab');
+  if (
+    paramTab === 'seo' ||
+    paramTab === 'tracking' ||
+    paramTab === 'ads' ||
+    paramTab === 'general' ||
+    paramTab === 'newsletter' ||
+    paramTab === 'ai' ||
+    paramTab === 'security'
+  ) {
+    return paramTab;
   }
-  return 'general';
+  return null;
 }
 
 export default function AdminSettingsPage() {
@@ -106,7 +105,19 @@ export default function AdminSettingsPage() {
   const { toast, confirm } = useToast();
   const { t } = useAdminI18n();
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>(getInitialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const parsed = parseTabParam(window.location.search);
+      if (parsed) {
+        setActiveTab(parsed);
+      }
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
   const [navSearch, setNavSearch] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -805,7 +816,7 @@ export default function AdminSettingsPage() {
                           title={tab.subtitle}
                           className={`w-full text-left px-2.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-2.5 group border ${
                             isActive
-                              ? 'bg-brand-primary-soft border-brand-primary-border shadow-2xs'
+                              ? 'bg-brand-primary text-white border-brand-primary shadow-xs'
                               : 'border-transparent hover:bg-slate-50'
                           }`}
                         >
@@ -813,13 +824,13 @@ export default function AdminSettingsPage() {
                             size={15}
                             className={`shrink-0 transition ${
                               isActive
-                                ? 'text-brand-primary'
+                                ? 'text-white'
                                 : 'text-slate-400 group-hover:text-slate-700'
                             }`}
                           />
                           <span
-                            className={`text-xs font-bold truncate flex-1 ${
-                              isActive ? 'text-brand-primary' : 'text-slate-700 group-hover:text-slate-950'
+                            className={`text-xs truncate flex-1 ${
+                              isActive ? 'font-bold text-white' : 'font-medium text-slate-600 group-hover:text-slate-950'
                             }`}
                           >
                             {t(tab.label)}
@@ -827,7 +838,9 @@ export default function AdminSettingsPage() {
                           {tab.status === 'active' && (
                             <span
                               title="Configured & Active"
-                              className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                isActive ? 'bg-white' : 'bg-emerald-500'
+                              }`}
                             />
                           )}
                           {tab.status === 'warning' && (
@@ -1385,6 +1398,7 @@ export default function AdminSettingsPage() {
               TAB 3: TELEMETRY & TRACKING SCRIPTS
              ========================================================================= */}
           {activeTab === 'tracking' && (
+            <div className="space-y-6">
             <Card className="p-6 sm:p-7 space-y-6 rounded-2xl">
               <div className="border-b border-slate-100 pb-4">
                 <CardTitle className="text-lg font-black text-slate-900 flex items-center gap-2">
@@ -1452,6 +1466,8 @@ export default function AdminSettingsPage() {
                 </div>
               </div>
             </Card>
+            <GtmConversionGuideCard />
+            </div>
           )}
 
           {/* =========================================================================
