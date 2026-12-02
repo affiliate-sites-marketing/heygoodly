@@ -11,11 +11,13 @@ import {
   CheckCircle2,
   Database,
   ShieldCheck,
+  BookOpen,
 } from 'lucide-react';
 import { Card, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { copyToClipboard } from '@/lib/utils/clipboard';
 import { useAdminI18n } from '@/context/AdminI18nContext';
+import GtmEventSetupModal from '@/components/admin/GtmEventSetupModal';
 import {
   GTM_CLASS_GET_COUPON,
   GTM_CLASS_VISIT_PARTNER,
@@ -130,12 +132,18 @@ function CopyCodePill({ value, highlight = false }: { value: string; highlight?:
 export default function GtmConversionGuideCard() {
   const { locale } = useAdminI18n();
   const isVi = locale === 'vi';
+  const [guideModalOpen, setGuideModalOpen] = useState(false);
 
   return (
+    <>
+      <GtmEventSetupModal
+        isOpen={guideModalOpen}
+        onClose={() => setGuideModalOpen(false)}
+      />
     <Card className="p-6 sm:p-7 space-y-6 rounded-2xl border-slate-200/90">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-        <div className="space-y-1">
+        <div className="space-y-1 flex-1 min-w-[240px]">
           <div className="flex items-center gap-2 flex-wrap">
             <CardTitle className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
               <Sparkles className="text-brand-primary shrink-0" size={19} />
@@ -155,6 +163,15 @@ export default function GtmConversionGuideCard() {
               : 'Each identifier below is strictly exclusive to its conversion action across all current and future stores (never shared with navigation, search, modal close, or /admin preview elements).'}
           </CardDescription>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setGuideModalOpen(true)}
+          className="px-3.5 py-2 rounded-xl bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0 transition active:scale-95"
+        >
+          <BookOpen size={14} />
+          <span>{isVi ? 'Mở Popup Hướng Dẫn Từng Bước' : 'Open Visual Setup Popup'}</span>
+        </button>
       </div>
 
       {/* Detailed Breakdown of the 4 Core Codes (2 Actions x 2 Methods) */}
@@ -381,5 +398,6 @@ export default function GtmConversionGuideCard() {
         </div>
       </div>
     </Card>
+    </>
   );
 }

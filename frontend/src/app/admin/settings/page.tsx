@@ -46,6 +46,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
 import GtmConversionGuideCard from '@/components/admin/GtmConversionGuideCard';
+import GtmEventSetupModal from '@/components/admin/GtmEventSetupModal';
+import SeoIndexNowCard from '@/components/admin/SeoIndexNowCard';
 import AdminSearchableSelect, { type SelectOption } from '@/components/admin/AdminSearchableSelect';
 import ImageUpload from '@/components/admin/ImageUpload';
 import { usePermission } from '@/lib/admin/usePermission';
@@ -103,9 +105,10 @@ function parseTabParam(search: string): SettingsTab | null {
 export default function AdminSettingsPage() {
   const { hasPermission } = usePermission();
   const { toast, confirm } = useToast();
-  const { t } = useAdminI18n();
+  const { t, locale } = useAdminI18n();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [gtmGuideOpen, setGtmGuideOpen] = useState(false);
 
   useEffect(() => {
     const syncFromUrl = () => {
@@ -1180,6 +1183,18 @@ export default function AdminSettingsPage() {
                 </CardDescription>
               </div>
 
+              <SeoIndexNowCard
+                canonicalUrl={settings.canonical_url}
+                hasGoogleMeta={Boolean(settings.google_meta?.trim())}
+                hasSocialLinks={Boolean(
+                  settings.social_facebook?.trim() ||
+                    settings.social_twitter?.trim() ||
+                    settings.social_youtube?.trim() ||
+                    settings.social_tiktok?.trim()
+                )}
+                onGoToGeneral={() => handleSelectTab('general')}
+              />
+
               {/* Indexing Toggle */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-0.5">
@@ -1399,15 +1414,30 @@ export default function AdminSettingsPage() {
              ========================================================================= */}
           {activeTab === 'tracking' && (
             <div className="space-y-6">
+            <GtmEventSetupModal
+              isOpen={gtmGuideOpen}
+              onClose={() => setGtmGuideOpen(false)}
+            />
             <Card className="p-6 sm:p-7 space-y-6 rounded-2xl">
-              <div className="border-b border-slate-100 pb-4">
-                <CardTitle className="text-lg font-black text-slate-900 flex items-center gap-2">
-                  <BarChart3 className="text-brand-primary" size={20} />
-                  {t('Telemetry & Event Tracking')}
-                </CardTitle>
-                <CardDescription className="text-xs text-slate-500 mt-0.5">
-                  {t('Container IDs for Google Tag Manager, GA4, and conversion pixels')}
-                </CardDescription>
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <CardTitle className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <BarChart3 className="text-brand-primary" size={20} />
+                    {t('Telemetry & Event Tracking')}
+                  </CardTitle>
+                  <CardDescription className="text-xs text-slate-500 mt-0.5">
+                    {t('Container IDs for Google Tag Manager, GA4, and conversion pixels')}
+                  </CardDescription>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setGtmGuideOpen(true)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0 transition active:scale-95"
+                >
+                  <Sparkles size={14} className="text-amber-400" />
+                  <span>{locale === 'vi' ? 'Hướng dẫn cài sự kiện GTM' : 'GTM Event Setup Guide'}</span>
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-end">

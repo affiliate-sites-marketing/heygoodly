@@ -21,7 +21,21 @@ const newsreader = Newsreader({
 import { SITE_SLUG, SITE_URL } from '@/constants/site';
 import { parseCustomHeadHtml } from '@/components/seo/parseCustomHeadHtml';
 import TrackingScripts from '@/components/seo/TrackingScripts';
+import BrandEntityJsonLd from '@/components/seo/BrandEntityJsonLd';
 import { getBrandCssVariablesStyle, resolveBrandPalette } from '@/lib/brandTheme';
+
+function extractVerificationToken(raw?: string): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return undefined;
+  const contentMatch = trimmed.match(/content=["']([^"']+)["']/i);
+  if (contentMatch && contentMatch[1].trim()) {
+    return contentMatch[1].trim();
+  }
+  if (!trimmed.startsWith('<')) {
+    return trimmed;
+  }
+  return undefined;
+}
 
 const BACKEND_BASE = (
   process.env.BACKEND_INTERNAL_URL ||
@@ -63,16 +77,26 @@ export async function generateMetadata(): Promise<Metadata> {
   const favicon = map.site_favicon || undefined;
   const ogImage = map.og_image || undefined;
   const noIndex = map.no_index === 'true';
+  const googleVerify = extractVerificationToken(map.google_meta);
+  const bingVerify = extractVerificationToken(map.bing_meta);
+  const impactVerify = extractVerificationToken(map.impact_meta_tag);
+  const partnerboostVerify = extractVerificationToken(map.partnerboost_meta_tag);
 
   return {
     title,
     description,
+    applicationName: siteName,
     metadataBase: new URL(canonicalBase),
+    alternates: {
+      canonical: './',
+    },
+    ...(googleVerify ? { verification: { google: googleVerify } } : {}),
     ...(favicon ? { icons: { icon: favicon, shortcut: favicon, apple: favicon } } : {}),
     ...(noIndex ? { robots: { index: false, follow: false } } : {}),
     openGraph: {
       title,
       description,
+      url: canonicalBase,
       siteName,
       locale: 'en_US',
       alternateLocale: ['en_CA', 'en_GB'],
@@ -87,6 +111,9 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     other: {
       'pinterest-rich-pin': 'true',
+      ...(bingVerify ? { 'msvalidate.01': bingVerify } : {}),
+      ...(impactVerify ? { 'ir-site-verification-token': impactVerify } : {}),
+      ...(partnerboostVerify ? { 'partnerboost-verification': partnerboostVerify } : {}),
     },
   };
 }
@@ -120,6 +147,7 @@ export default async function RootLayout({
       }}
     >
       <body className={`${inter.className} min-h-screen bg-[#F8F8F6] text-[#171717] antialiased selection:bg-brand-primary selection:text-white transition-colors duration-200`}>
+        <BrandEntityJsonLd settings={map} />
         <TrackingScripts settings={map} />
         {customHeadNodes}
         <ThemeProvider initialSettings={map} initialTheme={isDarkTheme ? 'dark' : 'light'}>

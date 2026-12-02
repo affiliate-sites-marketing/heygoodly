@@ -26,7 +26,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const cleanSlug = decodeURIComponent(slug || '').trim();
+  const cleanSlug = decodeURIComponent(slug || '').trim().replace(/-store$/i, '');
 
   const [store, settings] = await Promise.all([
     fetchBackendData<StoreMetaDto>(`/api/v1/public/stores/${encodeURIComponent(cleanSlug)}`),
@@ -59,6 +59,7 @@ export async function generateMetadata({
   return {
     title,
     description,
+    ...(!store ? { robots: { index: false, follow: false } } : {}),
     alternates: {
       canonical: pageUrl,
     },
