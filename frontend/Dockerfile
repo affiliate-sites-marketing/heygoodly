@@ -25,8 +25,9 @@ ENV NEXT_PUBLIC_SITE_NAME=$NEXT_PUBLIC_SITE_NAME
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-RUN --mount=type=cache,target=/app/.next/cache \
-    npm run build
+# Avoid mounting stale BuildKit .next/cache/turbopack across route-graph changes
+# (prevents Next.js 16 Turbopack panic: "task TaskId X no longer exists")
+RUN npm run build
 
 # Minimal standalone production runner image
 FROM base AS runner
