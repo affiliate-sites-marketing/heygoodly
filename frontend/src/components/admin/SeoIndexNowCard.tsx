@@ -60,7 +60,7 @@ export default function SeoIndexNowCard({
   const handlePingIndexNow = async () => {
     setPinging(true);
     try {
-      const res = await fetch('/api/admin/seo/indexnow', { method: 'POST' });
+      const res = await fetch('/internal-rpc/seo/indexnow', { method: 'POST' });
       const data = await res.json();
       setLastResult(data);
       if (data?.ok) {

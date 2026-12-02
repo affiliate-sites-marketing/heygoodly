@@ -1,5 +1,5 @@
 import { SITE_DOMAIN } from '@/constants/site';
-import type { LinkHealthResult } from '@/app/api/admin/check-affiliate-links/route';
+import type { LinkHealthResult } from '@/app/internal-rpc/check-affiliate-links/route';
 
 export type { LinkHealthResult };
 
@@ -42,7 +42,7 @@ export async function checkAffiliateUrlsBatch(
   );
   if (clean.length === 0) return {};
 
-  const res = await fetch('/api/admin/check-affiliate-links', {
+  const res = await fetch('/internal-rpc/check-affiliate-links', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ urls: clean }),
