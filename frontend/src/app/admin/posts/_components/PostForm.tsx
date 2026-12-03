@@ -54,6 +54,7 @@ import CopyPublicLinkButton from '@/components/admin/CopyPublicLinkButton';
 import AiPostWriterModal from './AiPostWriterModal';
 import type { AiGeneratedPostResult } from '@/services/aiService';
 import { ROUTES } from '@/constants/routes';
+import { notifyIndexNowPaths } from '@/lib/seo/indexNowClient';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { STORAGE_KEYS } from '@/constants/ui-constants';
 import { AI_STORAGE_KEYS } from '@/constants/ai';
@@ -900,12 +901,18 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
     };
 
     try {
+      let savedSlug = payload.slug || form.slug?.trim();
       if (existing) {
         const res = await apiClient.put(API_ENDPOINTS.ADMIN.POST_DETAIL(existing.id), payload);
+        savedSlug = res.data?.data?.slug || savedSlug;
         toast.success(res.data?.message || `Saved "${form.title}" successfully!`);
       } else {
         const res = await apiClient.post(API_ENDPOINTS.ADMIN.POSTS, payload);
+        savedSlug = res.data?.data?.slug || savedSlug;
         toast.success(res.data?.message || `Published "${form.title}" successfully!`);
+      }
+      if (savedSlug && payload.status === 'PUBLISHED') {
+        notifyIndexNowPaths([ROUTES.PUBLIC.POST_DETAIL(savedSlug), ROUTES.PUBLIC.POSTS]);
       }
       router.push(ROUTES.ADMIN.POSTS);
     } catch (err: any) {

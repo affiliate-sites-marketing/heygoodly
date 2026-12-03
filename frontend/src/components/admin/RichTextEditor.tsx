@@ -2610,7 +2610,7 @@ export default function RichTextEditor({
 
     if (preset === 'review-outline') {
       insertCustomHTML(`
-        <h1>Product / Brand Name: Full Review &amp; Testing Guide</h1>
+        <h2>Product / Brand Name: Full Review &amp; Testing Guide</h2>
         <p style="font-size: 17px; color: #334155; line-height: 1.7;"><strong>Quick Verdict:</strong> Write a crisp 2-sentence overview introducing who this brand/product is built for and its standout advantage.</p>
         <h2>1. Overview &amp; Key Highlights</h2>
         <p>Describe core features, pricing plans, and what sets it apart from competing options on the market.</p>

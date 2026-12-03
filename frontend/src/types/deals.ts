@@ -160,6 +160,7 @@ export interface Article {
   };
   publishedAt: string;
   publishedIso?: string;
+  updatedIso?: string;
   readTime: string;
   imageUrl: string;
   featured?: boolean;

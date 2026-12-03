@@ -18,6 +18,7 @@ import AdminFormPage, {
 } from '@/components/admin/AdminFormPage';
 import CopyPublicLinkButton from '@/components/admin/CopyPublicLinkButton';
 import { ROUTES } from '@/constants/routes';
+import { notifyIndexNowPaths } from '@/lib/seo/indexNowClient';
 import { SITE_DOMAIN, SITE_NAME, SITE_SLUG } from '@/constants/site';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { apiClient } from '@/lib/api/axios-client';
@@ -762,12 +763,18 @@ function StoreFormInner({ id, existing, initial }: { id?: string; existing?: Adm
 
     try {
       const targetId = existing?.id || id;
+      let savedSlug = backendPayload.slug || form.slug?.trim();
       if (existing && targetId) {
         const res = await apiClient.put(API_ENDPOINTS.ADMIN.STORE_DETAIL(targetId), backendPayload);
+        savedSlug = res.data?.data?.slug || savedSlug;
         toast.success(res.data?.message || `Updated store "${trimmedName}" successfully!`);
       } else {
         const res = await apiClient.post(API_ENDPOINTS.ADMIN.STORES, backendPayload);
+        savedSlug = res.data?.data?.slug || savedSlug;
         toast.success(res.data?.message || `Created store "${trimmedName}" successfully!`);
+      }
+      if (savedSlug && backendPayload.isActive !== false) {
+        notifyIndexNowPaths([ROUTES.PUBLIC.STORE_DETAIL(savedSlug), ROUTES.PUBLIC.STORES]);
       }
       router.push(ROUTES.ADMIN.STORES);
     } catch (err: any) {

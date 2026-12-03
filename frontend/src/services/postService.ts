@@ -112,6 +112,7 @@ export function mapBackendPostToArticle(p: any): Article {
     },
     publishedAt: formattedDate,
     publishedIso: p.publishedAt ? String(p.publishedAt) : undefined,
+    updatedIso: p.updatedAt ? String(p.updatedAt) : undefined,
     readTime: String(p.readTime || '5 min read'),
     imageUrl: img,
     featured: Boolean(p.isFeatured ?? p.featured),

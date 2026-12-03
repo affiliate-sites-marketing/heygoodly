@@ -133,21 +133,39 @@ export default function StoreDetailClientView({
     });
   };
 
+  const resolvedStoreImage = store.logoUrl
+    ? store.logoUrl.startsWith('/')
+      ? absoluteUrl(store.logoUrl)
+      : store.logoUrl
+    : undefined;
+  const canonicalStoreUrl = absoluteUrl(ROUTES.PUBLIC.STORE_DETAIL(store.slug));
+
+  const offerSchemas = coupons.slice(0, 10).map((coupon) => ({
+    '@type': 'Offer',
+    name: coupon.title || `${coupon.discount} at ${storeName}`,
+    description: coupon.description || coupon.title,
+    url: canonicalStoreUrl,
+    availability: 'https://schema.org/InStock',
+    ...(coupon.expiryDate ? { validThrough: coupon.expiryDate } : {}),
+  }));
+
   const jsonLdGraph: Record<string, unknown>[] = [
     {
       '@type': 'BreadcrumbList',
       itemListElement: [
         { '@type': 'ListItem', position: 1, name: 'Home', item: absoluteUrl(ROUTES.PUBLIC.HOME) },
         { '@type': 'ListItem', position: 2, name: 'Stores', item: absoluteUrl(ROUTES.PUBLIC.STORES) },
-        { '@type': 'ListItem', position: 3, name: `${storeName} Coupons`, item: absoluteUrl(ROUTES.PUBLIC.STORE_DETAIL(store.slug)) },
+        { '@type': 'ListItem', position: 3, name: `${storeName} Coupons`, item: canonicalStoreUrl },
       ],
     },
     {
       '@type': 'Store',
-      '@id': `${absoluteUrl(ROUTES.PUBLIC.STORE_DETAIL(store.slug))}#store`,
+      '@id': `${canonicalStoreUrl}#store`,
       name: storeName,
-      ...(store.websiteUrl ? { url: store.websiteUrl } : {}),
+      ...(store.websiteUrl ? { url: store.websiteUrl } : { url: canonicalStoreUrl }),
+      ...(resolvedStoreImage ? { image: resolvedStoreImage } : {}),
       description: cleanDescription,
+      ...(offerSchemas.length > 0 ? { makesOffer: offerSchemas } : {}),
       ...(storeRating && storeReviews
         ? {
             aggregateRating: {
@@ -159,6 +177,31 @@ export default function StoreDetailClientView({
             },
           }
         : {}),
+    },
+    {
+      '@type': 'HowTo',
+      name: `How to use a ${storeName} promo code`,
+      description: `Step-by-step instructions to apply a verified ${storeName} coupon code at checkout.`,
+      step: [
+        {
+          '@type': 'HowToStep',
+          position: 1,
+          name: 'Choose a verified offer',
+          text: `Select an active ${storeName} promo code or deal from the list and click "Get Code" or "Get Deal".`,
+        },
+        {
+          '@type': 'HowToStep',
+          position: 2,
+          name: 'Copy the promo code',
+          text: `Copy the displayed coupon code to your clipboard and open the official ${storeName} store.`,
+        },
+        {
+          '@type': 'HowToStep',
+          position: 3,
+          name: 'Apply at checkout',
+          text: `Paste the code into the "Promo Code" or "Discount Code" box during checkout to redeem your savings.`,
+        },
+      ],
     },
   ];
 

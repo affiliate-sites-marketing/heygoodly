@@ -1,16 +1,19 @@
 import type { Metadata } from 'next';
 import StaticPageConfiguredView from '@/components/layout/StaticPageConfiguredView';
-import pageService from '@/services/pageService';
+import { buildStaticPageMetadata, fetchStaticPageServerData } from '@/lib/seo/publicServer';
+import { ROUTES } from '@/constants/routes';
+
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const page = await pageService.getPageBySlug('privacy-policy');
-  if (!page) return {};
-  return {
-    title: page.metaTitle || `${page.title} | HeyGoodly`,
-    description: page.metaDescription || undefined,
-  };
+  return buildStaticPageMetadata(
+    'privacy-policy',
+    ROUTES.PUBLIC.PRIVACY_POLICY,
+    'Privacy Policy'
+  );
 }
 
-export default function PrivacyPolicyPage() {
-  return <StaticPageConfiguredView slug="privacy-policy" />;
+export default async function PrivacyPolicyPage() {
+  const page = await fetchStaticPageServerData('privacy-policy');
+  return <StaticPageConfiguredView slug="privacy-policy" initialPage={page} hasInitialPage />;
 }

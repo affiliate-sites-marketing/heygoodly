@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
@@ -14,6 +15,8 @@ interface PaginationProps {
   pageSizeOptions?: number[];
   itemName?: string;
   showPageSizeSelector?: boolean;
+  /** Optional URL builder for crawlable SEO pagination links (`<a href="?page=2">`). */
+  getPageHref?: (page: number) => string;
 }
 
 export default function Pagination({
@@ -26,6 +29,7 @@ export default function Pagination({
   pageSizeOptions = [5, 10, 20, 50],
   itemName = 'items',
   showPageSizeSelector = true,
+  getPageHref,
 }: PaginationProps) {
   const { locale, t } = useAdminI18n();
   const totalPages = propTotalPages ?? Math.max(1, Math.ceil(totalItems / pageSize));
@@ -98,26 +102,51 @@ export default function Pagination({
       {/* Right: Page Navigation Controls - Always Visible */}
       <div className="flex flex-wrap items-center justify-center gap-1 select-none">
         {/* First Page */}
-        <button
-          type="button"
-          onClick={() => onPageChange(1)}
-          disabled={safePage <= 1}
-          className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-          title={t('First Page')}
-        >
-          <ChevronsLeft size={14} />
-        </button>
+        {getPageHref && safePage > 1 ? (
+          <Link
+            href={getPageHref(1)}
+            onClick={() => onPageChange(1)}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+            title={t('First Page')}
+            aria-label={t('First Page')}
+          >
+            <ChevronsLeft size={14} />
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onPageChange(1)}
+            disabled={safePage <= 1}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+            title={t('First Page')}
+          >
+            <ChevronsLeft size={14} />
+          </button>
+        )}
 
         {/* Previous Button */}
-        <button
-          type="button"
-          onClick={() => onPageChange(safePage - 1)}
-          disabled={safePage <= 1}
-          className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-          title={t('Previous Page')}
-        >
-          <ChevronLeft size={14} />
-        </button>
+        {getPageHref && safePage > 1 ? (
+          <Link
+            href={getPageHref(safePage - 1)}
+            rel="prev"
+            onClick={() => onPageChange(safePage - 1)}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+            title={t('Previous Page')}
+            aria-label={t('Previous Page')}
+          >
+            <ChevronLeft size={14} />
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onPageChange(safePage - 1)}
+            disabled={safePage <= 1}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+            title={t('Previous Page')}
+          >
+            <ChevronLeft size={14} />
+          </button>
+        )}
 
         {/* Page Numbers */}
         <div className="flex items-center gap-1">
@@ -129,46 +158,86 @@ export default function Pagination({
                 </span>
               );
             }
-            const isCurrent = p === safePage;
+            const pageNum = p as number;
+            const isCurrent = pageNum === safePage;
+            const pageClassName = `min-w-[28px] h-7 px-1.5 flex items-center justify-center rounded-lg text-xs font-bold transition cursor-pointer shrink-0 ${
+              isCurrent
+                ? 'bg-brand-primary text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80'
+            }`;
+            if (getPageHref && totalPages > 1) {
+              return (
+                <Link
+                  key={pageNum}
+                  href={getPageHref(pageNum)}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onClick={() => onPageChange(pageNum)}
+                  className={pageClassName}
+                >
+                  {pageNum}
+                </Link>
+              );
+            }
             return (
               <button
-                key={p}
+                key={pageNum}
                 type="button"
                 disabled={totalPages <= 1}
-                onClick={() => onPageChange(p as number)}
-                className={`min-w-[28px] h-7 px-1.5 flex items-center justify-center rounded-lg text-xs font-bold transition cursor-pointer shrink-0 ${
-                  isCurrent
-                    ? 'bg-brand-primary text-white shadow-2xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80'
-                }`}
+                onClick={() => onPageChange(pageNum)}
+                className={pageClassName}
               >
-                {p}
+                {pageNum}
               </button>
             );
           })}
         </div>
 
         {/* Next Button */}
-        <button
-          type="button"
-          onClick={() => onPageChange(safePage + 1)}
-          disabled={safePage >= totalPages}
-          className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-          title={t('Next Page')}
-        >
-          <ChevronRight size={14} />
-        </button>
+        {getPageHref && safePage < totalPages ? (
+          <Link
+            href={getPageHref(safePage + 1)}
+            rel="next"
+            onClick={() => onPageChange(safePage + 1)}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+            title={t('Next Page')}
+            aria-label={t('Next Page')}
+          >
+            <ChevronRight size={14} />
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onPageChange(safePage + 1)}
+            disabled={safePage >= totalPages}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+            title={t('Next Page')}
+          >
+            <ChevronRight size={14} />
+          </button>
+        )}
 
         {/* Last Page */}
-        <button
-          type="button"
-          onClick={() => onPageChange(totalPages)}
-          disabled={safePage >= totalPages}
-          className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
-          title={t('Last Page')}
-        >
-          <ChevronsRight size={14} />
-        </button>
+        {getPageHref && safePage < totalPages ? (
+          <Link
+            href={getPageHref(totalPages)}
+            onClick={() => onPageChange(totalPages)}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+            title={t('Last Page')}
+            aria-label={t('Last Page')}
+          >
+            <ChevronsRight size={14} />
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onPageChange(totalPages)}
+            disabled={safePage >= totalPages}
+            className="w-7 h-7 inline-flex items-center justify-center shrink-0 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+            title={t('Last Page')}
+          >
+            <ChevronsRight size={14} />
+          </button>
+        )}
       </div>
     </div>
   );

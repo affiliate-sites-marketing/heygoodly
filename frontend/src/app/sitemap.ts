@@ -3,8 +3,7 @@ import { ROUTES } from '@/constants/routes';
 import { SITE_URL } from '@/constants/site';
 import { resolvePublicPageHref } from '@/services/pageService';
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+export const revalidate = 300;
 
 const BACKEND_BASE =
   process.env.BACKEND_INTERNAL_URL ||
@@ -19,7 +18,7 @@ interface PagedResponse<T> {
 async function fetchJson<T>(path: string): Promise<T | null> {
   try {
     const res = await fetch(`${BACKEND_BASE}${path}`, {
-      cache: 'no-store',
+      next: { revalidate: 300 },
     });
     if (!res.ok) return null;
     const body = await res.json();
@@ -94,34 +93,62 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const origin = resolveOrigin(settingsMap.canonical_url);
   const toUrl = (path: string) => `${origin}${path.startsWith('/') ? path : `/${path}`}`;
 
+  const latestStoreDate = stores.reduce<Date | null>((acc, s) => {
+    const d = s?.updatedAt ? new Date(s.updatedAt) : null;
+    if (!d || Number.isNaN(d.getTime())) return acc;
+    return !acc || d > acc ? d : acc;
+  }, null);
+  const latestPostDate = posts.reduce<Date | null>((acc, p) => {
+    const raw = p?.updatedAt || p?.publishedAt;
+    const d = raw ? new Date(raw) : null;
+    if (!d || Number.isNaN(d.getTime())) return acc;
+    return !acc || d > acc ? d : acc;
+  }, null);
+  const latestOverallDate =
+    latestStoreDate && latestPostDate
+      ? (latestStoreDate > latestPostDate ? latestStoreDate : latestPostDate)
+      : latestPostDate || latestStoreDate || now;
+
   const coreRoutes: MetadataRoute.Sitemap = [
     {
       url: toUrl(ROUTES.PUBLIC.HOME),
-      lastModified: now,
+      lastModified: latestOverallDate,
       changeFrequency: 'daily',
       priority: 1.0,
     },
     {
       url: toUrl(ROUTES.PUBLIC.STORES),
-      lastModified: now,
+      lastModified: latestStoreDate || latestOverallDate,
       changeFrequency: 'daily',
       priority: 0.9,
     },
     {
       url: toUrl(ROUTES.PUBLIC.POSTS),
-      lastModified: now,
+      lastModified: latestPostDate || latestOverallDate,
       changeFrequency: 'daily',
       priority: 0.9,
     },
     {
+      url: toUrl(ROUTES.PUBLIC.REVIEWS),
+      lastModified: latestPostDate || latestOverallDate,
+      changeFrequency: 'daily',
+      priority: 0.85,
+    },
+    {
+      url: toUrl(ROUTES.PUBLIC.NEWS),
+      lastModified: latestPostDate || latestOverallDate,
+      changeFrequency: 'daily',
+      priority: 0.85,
+    },
+    {
       url: toUrl(ROUTES.PUBLIC.CATEGORIES),
-      lastModified: now,
+      lastModified: latestPostDate || latestOverallDate,
       changeFrequency: 'weekly',
       priority: 0.8,
     },
     {
       url: toUrl(ROUTES.PUBLIC.CONTACT_US),
-      lastModified: now,
+      lastModified: latestOverallDate,
       changeFrequency: 'monthly',
       priority: 0.5,
     },

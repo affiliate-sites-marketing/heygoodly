@@ -35,9 +35,24 @@ export type PostDirectoryMode = 'all' | 'review' | 'news';
 interface PostsDirectoryViewProps {
   /** When set (e.g. on /reviews or /news), locks the feed to that postType and adapts hero copy. */
   lockedPostType?: 'review' | 'news';
+  initialArticles?: Article[];
+  initialCategories?: CategoryItem[];
+  initialAllTags?: TagItem[];
+  initialTotalArticles?: number;
+  initialTotalPages?: number;
+  initialPage?: number;
 }
 
-export default function PostsDirectoryView({ lockedPostType }: PostsDirectoryViewProps) {
+export default function PostsDirectoryView({
+  lockedPostType,
+  initialArticles,
+  initialCategories,
+  initialAllTags,
+  initialTotalArticles,
+  initialTotalPages,
+  initialPage = 1,
+}: PostsDirectoryViewProps) {
+  const hasInitialData = Array.isArray(initialArticles);
   const currentMonthYear = formatCurrentMonthYear();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -54,14 +69,17 @@ export default function PostsDirectoryView({ lockedPostType }: PostsDirectoryVie
   const [postTypeFilter, setPostTypeFilter] = useState<PostDirectoryMode>(initialTypeFromQuery);
   const [activeCategories, setActiveCategories] = useState<string[]>([]);
   const [activeTags, setActiveTags] = useState<string[]>([]);
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [allTags, setAllTags] = useState<TagItem[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
-  const [allPostsTotal, setAllPostsTotal] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [articles, setArticles] = useState<Article[]>(initialArticles ?? []);
+  const [categories, setCategories] = useState<CategoryItem[]>(initialCategories ?? []);
+  const [allTags, setAllTags] = useState<TagItem[]>(initialAllTags ?? []);
+  const [currentPage, setCurrentPage] = useState(initialPage);
+  const [totalPages, setTotalPages] = useState(initialTotalPages ?? 1);
+  const [totalCount, setTotalCount] = useState(initialTotalArticles ?? 0);
+  const [allPostsTotal, setAllPostsTotal] = useState<number | null>(
+    hasInitialData ? (initialTotalArticles ?? 0) : null
+  );
+  const [isLoading, setIsLoading] = useState(!hasInitialData);
+  const didSkipInitialPostsFetchRef = useRef(false);
   const pageSize = 9;
 
   useEffect(() => {
@@ -177,6 +195,7 @@ export default function PostsDirectoryView({ lockedPostType }: PostsDirectoryVie
   };
 
   useEffect(() => {
+    if (initialCategories && initialAllTags) return;
     let active = true;
     async function loadMeta() {
       const [cats, tags] = await Promise.all([
@@ -191,7 +210,7 @@ export default function PostsDirectoryView({ lockedPostType }: PostsDirectoryVie
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialCategories, initialAllTags]);
 
   const visibleTopics = useMemo(() => {
     if (!allTags || allTags.length === 0) return [];
@@ -214,6 +233,19 @@ export default function PostsDirectoryView({ lockedPostType }: PostsDirectoryVie
   }, [allTags, activeTags]);
 
   useEffect(() => {
+    if (
+      hasInitialData &&
+      !didSkipInitialPostsFetchRef.current &&
+      postTypeFilter === (lockedPostType ?? 'all') &&
+      activeCategories.length === 0 &&
+      activeTags.length === 0 &&
+      currentPage === initialPage
+    ) {
+      didSkipInitialPostsFetchRef.current = true;
+      return;
+    }
+    didSkipInitialPostsFetchRef.current = true;
+
     let isMounted = true;
     async function fetchPosts() {
       setIsLoading(true);
@@ -1016,6 +1048,15 @@ export default function PostsDirectoryView({ lockedPostType }: PostsDirectoryVie
                 totalItems={totalCount}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
+                getPageHref={(p) => {
+                  const base =
+                    lockedPostType === 'review'
+                      ? ROUTES.PUBLIC.REVIEWS
+                      : lockedPostType === 'news'
+                        ? ROUTES.PUBLIC.NEWS
+                        : ROUTES.PUBLIC.POSTS;
+                  return p <= 1 ? base : `${base}?page=${p}`;
+                }}
               />
             )}
           </div>

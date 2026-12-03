@@ -75,7 +75,7 @@ export async function generateMetadata(): Promise<Metadata> {
     'Unbiased laboratory product evaluations, vetted shopping discounts, and independent technology reviews to help consumers save wisely.';
   const canonicalBase = map.canonical_url || SITE_URL;
   const favicon = map.site_favicon || undefined;
-  const ogImage = map.og_image || undefined;
+  const ogImage = (map.og_image || '').trim() || `${canonicalBase.replace(/\/+$/, '')}/opengraph-image`;
   const noIndex = map.no_index === 'true';
   const googleVerify = extractVerificationToken(map.google_meta);
   const bingVerify = extractVerificationToken(map.bing_meta);
@@ -89,6 +89,9 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase: new URL(canonicalBase),
     alternates: {
       canonical: './',
+      types: {
+        'application/rss+xml': `${canonicalBase.replace(/\/+$/, '')}/feed.xml`,
+      },
     },
     ...(googleVerify ? { verification: { google: googleVerify } } : {}),
     ...(favicon ? { icons: { icon: favicon, shortcut: favicon, apple: favicon } } : {}),

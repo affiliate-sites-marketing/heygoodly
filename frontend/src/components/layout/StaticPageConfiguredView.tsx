@@ -10,6 +10,10 @@ import { pageService } from '@/services/pageService';
 interface StaticPageConfiguredViewProps {
   /** Slug matching `StaticPageData.slug` in Admin -> Static & Policy Pages */
   slug: string;
+  /** Server-fetched page payload for instant SSR rendering */
+  initialPage?: StaticPageData | null;
+  /** Indicates `initialPage` was already resolved on the server */
+  hasInitialPage?: boolean;
   /** Optional fallback layout rendered only when the database record has empty content */
   children?: ReactNode;
 }
@@ -19,12 +23,18 @@ interface StaticPageConfiguredViewProps {
  * `/affiliate-disclosure`, `/editorial-guidelines`, and `/pages/[slug]`) to
  * PostgreSQL Database via `pageService.getPublicPage(slug)`.
  */
-export default function StaticPageConfiguredView({ slug, children }: StaticPageConfiguredViewProps) {
-  const [page, setPage] = useState<StaticPageData | null>(null);
-  const [loaded, setLoaded] = useState(false);
+export default function StaticPageConfiguredView({
+  slug,
+  initialPage,
+  hasInitialPage = false,
+  children,
+}: StaticPageConfiguredViewProps) {
+  const [page, setPage] = useState<StaticPageData | null>(initialPage ?? null);
+  const [loaded, setLoaded] = useState(hasInitialPage);
   const cleanSlug = slug.replace(/^\/+/, '').toLowerCase();
 
   useEffect(() => {
+    if (hasInitialPage) return;
     let active = true;
     setLoaded(false);
     pageService.getPublicPage(cleanSlug).then((data) => {
@@ -36,7 +46,7 @@ export default function StaticPageConfiguredView({ slug, children }: StaticPageC
     return () => {
       active = false;
     };
-  }, [cleanSlug]);
+  }, [cleanSlug, hasInitialPage]);
 
   if (!loaded) {
     return (
@@ -324,7 +334,11 @@ export default function StaticPageConfiguredView({ slug, children }: StaticPageC
 
           <div
             className="article-content static-editor-body bg-white border border-slate-200 rounded-2xl sm:rounded-3xl p-5 sm:p-10 shadow-sm font-sans text-slate-900 max-w-none"
-            dangerouslySetInnerHTML={{ __html: page.content }}
+            dangerouslySetInnerHTML={{
+              __html: page.content
+                .replace(/<h1(\b[^>]*)>/gi, '<h2$1>')
+                .replace(/<\/h1>/gi, '</h2>'),
+            }}
           />
         </div>
       </div>

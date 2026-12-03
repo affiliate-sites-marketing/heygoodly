@@ -10,7 +10,10 @@ const nextConfig: NextConfig = {
     turbopackPluginRuntimeStrategy: "forceWorkerThreads",
   },
   images: {
-    unoptimized: true,
+    unoptimized: process.env.NEXT_DISABLE_IMAGE_OPTIMIZATION === 'true',
+    formats: ['image/avif', 'image/webp'],
+    minimumCacheTTL: 2592000,
+    dangerouslyAllowLocalIP: true,
     remotePatterns: [
       {
         protocol: 'https',
@@ -39,10 +42,20 @@ const nextConfig: NextConfig = {
       'http://127.0.0.1:8080'
     ).replace(/\/api\/v1\/?$/, '');
 
+    const minioOrigin = (
+      process.env.MINIO_INTERNAL_URL ||
+      process.env.MINIO_ENDPOINT ||
+      'http://shared-minio:9000'
+    ).replace(/\/+$/, '');
+
     return [
       {
         source: '/api/:path*',
         destination: `${backendOrigin}/api/:path*`,
+      },
+      {
+        source: '/media/:path*',
+        destination: `${minioOrigin}/:path*`,
       },
     ];
   },

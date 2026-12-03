@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { SITE_SLUG, SITE_URL } from '@/constants/site';
 import { ROUTES } from '@/constants/routes';
 
@@ -33,15 +33,21 @@ function unwrapItems<T>(raw: any): T[] {
   return [];
 }
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
-    const [settingsRaw, storesRaw, postsRaw, categoriesRaw] = await Promise.all([
-      fetchBackendJson<any>('/api/v1/settings/public'),
-      fetchBackendJson<any>('/api/v1/public/stores?page=0&size=500'),
-      fetchBackendJson<any>('/api/v1/public/posts?page=0&size=500'),
-      fetchBackendJson<any>('/api/v1/public/categories?type=post&page=0&size=500'),
-    ]);
+    let customPaths: string[] = [];
+    try {
+      const body = await request.json();
+      if (Array.isArray(body?.paths)) {
+        customPaths = body.paths
+          .map((p: unknown) => (typeof p === 'string' ? p.trim() : ''))
+          .filter(Boolean);
+      }
+    } catch {
+      // No JSON body provided -> full batch submission
+    }
 
+    const settingsRaw = await fetchBackendJson<any>('/api/v1/settings/public');
     const settings = settingsRaw?.settings || settingsRaw || {};
     const origin = ((settings.canonical_url || '').trim() || SITE_URL).replace(/\/+$/, '');
     const parsedOrigin = new URL(origin);
@@ -58,23 +64,37 @@ export async function POST() {
       );
     }
 
-    const toUrl = (path: string) => `${origin}${path.startsWith('/') ? path : `/${path}`}`;
+    const toUrl = (path: string) =>
+      /^https?:\/\//i.test(path)
+        ? path
+        : `${origin}${path.startsWith('/') ? path : `/${path}`}`;
 
-    const urls = new Set<string>([
-      toUrl(ROUTES.PUBLIC.HOME),
-      toUrl(ROUTES.PUBLIC.STORES),
-      toUrl(ROUTES.PUBLIC.POSTS),
-      toUrl(ROUTES.PUBLIC.CATEGORIES),
-    ]);
+    const urls = new Set<string>();
+    if (customPaths.length > 0) {
+      for (const p of customPaths) {
+        urls.add(toUrl(p));
+      }
+    } else {
+      const [storesRaw, postsRaw, categoriesRaw] = await Promise.all([
+        fetchBackendJson<any>('/api/v1/public/stores?page=0&size=500'),
+        fetchBackendJson<any>('/api/v1/public/posts?page=0&size=500'),
+        fetchBackendJson<any>('/api/v1/public/categories?type=post&page=0&size=500'),
+      ]);
 
-    for (const s of unwrapItems<{ slug?: string }>(storesRaw)) {
-      if (s?.slug) urls.add(toUrl(ROUTES.PUBLIC.STORE_DETAIL(s.slug)));
-    }
-    for (const p of unwrapItems<{ slug?: string }>(postsRaw)) {
-      if (p?.slug) urls.add(toUrl(ROUTES.PUBLIC.POST_DETAIL(p.slug)));
-    }
-    for (const c of unwrapItems<{ slug?: string }>(categoriesRaw)) {
-      if (c?.slug) urls.add(toUrl(ROUTES.PUBLIC.CATEGORY_DETAIL(c.slug)));
+      urls.add(toUrl(ROUTES.PUBLIC.HOME));
+      urls.add(toUrl(ROUTES.PUBLIC.STORES));
+      urls.add(toUrl(ROUTES.PUBLIC.POSTS));
+      urls.add(toUrl(ROUTES.PUBLIC.CATEGORIES));
+
+      for (const s of unwrapItems<{ slug?: string }>(storesRaw)) {
+        if (s?.slug) urls.add(toUrl(ROUTES.PUBLIC.STORE_DETAIL(s.slug)));
+      }
+      for (const p of unwrapItems<{ slug?: string }>(postsRaw)) {
+        if (p?.slug) urls.add(toUrl(ROUTES.PUBLIC.POST_DETAIL(p.slug)));
+      }
+      for (const c of unwrapItems<{ slug?: string }>(categoriesRaw)) {
+        if (c?.slug) urls.add(toUrl(ROUTES.PUBLIC.CATEGORY_DETAIL(c.slug)));
+      }
     }
 
     const urlList = Array.from(urls).slice(0, 5000);

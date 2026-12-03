@@ -13,7 +13,7 @@ const BACKEND_BASE = (
 async function fetchDisabledMenuRoutes(): Promise<string[]> {
   try {
     const res = await fetch(`${BACKEND_BASE}/api/v1/public/menus/disabled-routes`, {
-      cache: 'no-store',
+      next: { revalidate: 30 },
     });
     if (!res.ok) return [];
     const json = await res.json();

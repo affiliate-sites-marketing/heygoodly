@@ -141,11 +141,13 @@ services:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:80}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:80}
       BACKEND_INTERNAL_URL: http://${APP_SLUG:-heygoodly}-backend:8080
+      MINIO_INTERNAL_URL: ${MINIO_INTERNAL_URL:-http://shared-minio:9000}
     ports:
       - "${BIND_IP:-127.0.0.1}:${FRONTEND_PORT:-3001}:3000"
     networks:
       - site-internal
       - shared-gateway-net
+      - shared-minio-net
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s

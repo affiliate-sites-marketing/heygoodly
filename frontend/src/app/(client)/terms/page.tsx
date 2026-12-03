@@ -1,16 +1,15 @@
 import type { Metadata } from 'next';
 import StaticPageConfiguredView from '@/components/layout/StaticPageConfiguredView';
-import pageService from '@/services/pageService';
+import { buildStaticPageMetadata, fetchStaticPageServerData } from '@/lib/seo/publicServer';
+import { ROUTES } from '@/constants/routes';
+
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const page = await pageService.getPageBySlug('terms');
-  if (!page) return {};
-  return {
-    title: page.metaTitle || `${page.title} | HeyGoodly`,
-    description: page.metaDescription || undefined,
-  };
+  return buildStaticPageMetadata('terms', ROUTES.PUBLIC.TERMS, 'Terms of Service');
 }
 
-export default function TermsOfServicePage() {
-  return <StaticPageConfiguredView slug="terms" />;
+export default async function TermsPage() {
+  const page = await fetchStaticPageServerData('terms');
+  return <StaticPageConfiguredView slug="terms" initialPage={page} hasInitialPage />;
 }

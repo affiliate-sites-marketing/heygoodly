@@ -1,16 +1,19 @@
 import type { Metadata } from 'next';
 import StaticPageConfiguredView from '@/components/layout/StaticPageConfiguredView';
-import pageService from '@/services/pageService';
+import { buildStaticPageMetadata, fetchStaticPageServerData } from '@/lib/seo/publicServer';
+import { ROUTES } from '@/constants/routes';
+
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const page = await pageService.getPageBySlug('affiliate-disclosure');
-  if (!page) return {};
-  return {
-    title: page.metaTitle || `${page.title} | HeyGoodly`,
-    description: page.metaDescription || undefined,
-  };
+  return buildStaticPageMetadata(
+    'affiliate-disclosure',
+    ROUTES.PUBLIC.AFFILIATE_DISCLOSURE,
+    'Affiliate Disclosure'
+  );
 }
 
-export default function AffiliateDisclosurePage() {
-  return <StaticPageConfiguredView slug="affiliate-disclosure" />;
+export default async function AffiliateDisclosurePage() {
+  const page = await fetchStaticPageServerData('affiliate-disclosure');
+  return <StaticPageConfiguredView slug="affiliate-disclosure" initialPage={page} hasInitialPage />;
 }
