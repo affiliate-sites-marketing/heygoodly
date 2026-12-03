@@ -9,7 +9,6 @@ export interface StoreHubServerPayload {
   store: Store | null;
   coupons: Coupon[];
   reviewPosts: Article[];
-  categoryHub: { name: string; slug: string } | null;
 }
 
 export function normalizeStoreRouteSlug(rawSlug?: string): string {
@@ -30,48 +29,23 @@ export const fetchStoreHubServerData = cache(
   async (rawSlug: string): Promise<StoreHubServerPayload> => {
     const cleanSlug = normalizeStoreRouteSlug(rawSlug);
     if (!cleanSlug) {
-      return { store: null, coupons: [], reviewPosts: [], categoryHub: null };
+      return { store: null, coupons: [], reviewPosts: [] };
     }
 
     const encoded = encodeURIComponent(cleanSlug);
-    const [rawStore, rawOffers, rawPostsPage, rawCategoriesPage] = await Promise.all([
+    const [rawStore, rawOffers, rawPostsPage] = await Promise.all([
       fetchBackendData<any>(`/api/v1/public/stores/${encoded}`),
       fetchBackendData<any[]>(`/api/v1/public/stores/${encoded}/offers`),
       fetchBackendData<any>(
         `/api/v1/public/posts?page=0&size=6&storeSlug=${encoded}&sortBy=publishedAt&direction=desc`
       ),
-      fetchBackendData<any>('/api/v1/public/categories?type=post&page=0&size=50'),
     ]);
 
     if (!rawStore) {
-      return { store: null, coupons: [], reviewPosts: [], categoryHub: null };
+      return { store: null, coupons: [], reviewPosts: [] };
     }
 
     const store = mapBackendStoreToStore(rawStore);
-    const rawCats =
-      rawCategoriesPage?.content ||
-      rawCategoriesPage?.items ||
-      (Array.isArray(rawCategoriesPage) ? rawCategoriesPage : []);
-    let categoryHub: { name: string; slug: string } | null = null;
-    if (Array.isArray(rawCats) && (store.categoryId || store.category)) {
-      const matched = rawCats.find((c: any) => {
-        if (store.categoryId && Number(c?.id) === Number(store.categoryId)) return true;
-        if (
-          store.category &&
-          store.category.toLowerCase() !== 'uncategorized' &&
-          String(c?.name || '').trim().toLowerCase() === store.category.trim().toLowerCase()
-        ) {
-          return true;
-        }
-        return false;
-      });
-      if (matched?.slug) {
-        categoryHub = {
-          name: String(matched.name || store.category),
-          slug: String(matched.slug),
-        };
-      }
-    }
     const coupons = Array.isArray(rawOffers)
       ? rawOffers.map(mapBackendOfferToCoupon)
       : [];
@@ -88,7 +62,6 @@ export const fetchStoreHubServerData = cache(
       store,
       coupons,
       reviewPosts,
-      categoryHub,
     };
   }
 );

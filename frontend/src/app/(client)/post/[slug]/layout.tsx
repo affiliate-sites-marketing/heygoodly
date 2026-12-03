@@ -39,17 +39,6 @@ export async function generateMetadata({
 
   const origin = resolveSiteOrigin(settings);
   const siteName = resolveSiteName(settings);
-
-  if (!post) {
-    return {
-      title: `Article Not Found | ${siteName}`,
-      description: `The editorial article you are looking for could not be found on ${siteName}.`,
-      robots: {
-        index: false,
-        follow: false,
-      },
-    };
-  }
   const postTitle = (post?.title || cleanSlug.replace(/-/g, ' ')).trim();
   const title = post?.metaTitle?.trim() || `${postTitle} | ${siteName}`;
   const description =

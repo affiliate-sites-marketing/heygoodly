@@ -170,8 +170,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         Number(tag.totalUsageCount ?? 0) +
         Number(tag.postsCount ?? 0) +
         Number(tag.storesCount ?? 0);
-      // Only include substantial tags (>= 3 linked items) to prevent Thin Content index bloat
-      return usage >= 3;
+      return usage > 0;
     })
     .map((tag) => ({
       url: toUrl(ROUTES.PUBLIC.TAG_DETAIL(tag.slug)),
