@@ -14,7 +14,7 @@ export default async function StoreAffiliatePage({
   searchParams,
 }: StorePageProps) {
   const [{ slug }, resolvedSearch] = await Promise.all([params, searchParams]);
-  const { store, coupons, reviewPosts } = await fetchStoreHubServerData(slug);
+  const { store, coupons, reviewPosts, categoryHub } = await fetchStoreHubServerData(slug);
 
   if (!store) {
     notFound();
@@ -25,6 +25,7 @@ export default async function StoreAffiliatePage({
       store={store}
       coupons={coupons}
       storeReviewPosts={reviewPosts}
+      categoryHub={categoryHub}
       initialOfferId={resolvedSearch?.offer}
     />
   );

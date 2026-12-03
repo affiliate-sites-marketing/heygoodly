@@ -54,6 +54,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
         disallow: [
           '/admin/',
           '/internal-rpc/',
+          '/search',
           '/go/',
           '/out/',
           '/api/',

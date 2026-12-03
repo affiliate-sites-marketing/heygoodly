@@ -33,7 +33,7 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-function mapBackendCategory(c: Record<string, unknown>, preferStoreCount = false): CategoryItem {
+export function mapBackendCategory(c: Record<string, unknown>, preferStoreCount = false): CategoryItem {
   const postCount = Number(c.postCount ?? c.count ?? 0);
   const storeCount = Number(c.storeCount ?? 0);
   const name = String(c.name || '');

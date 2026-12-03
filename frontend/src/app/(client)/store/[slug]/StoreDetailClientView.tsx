@@ -40,6 +40,7 @@ interface StoreDetailClientViewProps {
   store: Store;
   coupons: Coupon[];
   storeReviewPosts: Article[];
+  categoryHub?: { name: string; slug: string } | null;
   initialOfferId?: string;
 }
 
@@ -58,6 +59,7 @@ export default function StoreDetailClientView({
   store,
   coupons,
   storeReviewPosts,
+  categoryHub,
   initialOfferId,
 }: StoreDetailClientViewProps) {
   const [activeTab, setActiveTab] = useState<'all' | 'codes' | 'deals'>('all');
@@ -136,11 +138,18 @@ export default function StoreDetailClientView({
   const jsonLdGraph: Record<string, unknown>[] = [
     {
       '@type': 'BreadcrumbList',
-      itemListElement: [
-        { '@type': 'ListItem', position: 1, name: 'Home', item: absoluteUrl(ROUTES.PUBLIC.HOME) },
-        { '@type': 'ListItem', position: 2, name: 'Stores', item: absoluteUrl(ROUTES.PUBLIC.STORES) },
-        { '@type': 'ListItem', position: 3, name: `${storeName} Coupons`, item: absoluteUrl(ROUTES.PUBLIC.STORE_DETAIL(store.slug)) },
-      ],
+      itemListElement: categoryHub
+        ? [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: absoluteUrl(ROUTES.PUBLIC.HOME) },
+            { '@type': 'ListItem', position: 2, name: 'Categories', item: absoluteUrl(ROUTES.PUBLIC.CATEGORIES) },
+            { '@type': 'ListItem', position: 3, name: categoryHub.name, item: absoluteUrl(ROUTES.PUBLIC.CATEGORY_DETAIL(categoryHub.slug)) },
+            { '@type': 'ListItem', position: 4, name: `${storeName} Coupons`, item: absoluteUrl(ROUTES.PUBLIC.STORE_DETAIL(store.slug)) },
+          ]
+        : [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: absoluteUrl(ROUTES.PUBLIC.HOME) },
+            { '@type': 'ListItem', position: 2, name: 'Stores', item: absoluteUrl(ROUTES.PUBLIC.STORES) },
+            { '@type': 'ListItem', position: 3, name: `${storeName} Coupons`, item: absoluteUrl(ROUTES.PUBLIC.STORE_DETAIL(store.slug)) },
+          ],
     },
     {
       '@type': 'Store',
@@ -186,11 +195,24 @@ export default function StoreDetailClientView({
       <JsonLd data={jsonLdData} />
       <div className="max-w-7xl mx-auto px-4 space-y-3 sm:space-y-5 lg:space-y-6">
 
-        {/* Breadcrumb */}
+        {/* Breadcrumb (Silo-linked to parent Category Hub when available) */}
         <nav className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-500">
           <Link href={ROUTES.PUBLIC.HOME} className="hover:text-brand-primary transition">Home</Link>
           <ChevronRight size={12} className="shrink-0" />
-          <Link href={ROUTES.PUBLIC.STORES} className="hover:text-brand-primary transition">Stores</Link>
+          {categoryHub ? (
+            <>
+              <Link href={ROUTES.PUBLIC.CATEGORIES} className="hover:text-brand-primary transition">Categories</Link>
+              <ChevronRight size={12} className="shrink-0" />
+              <Link
+                href={ROUTES.PUBLIC.CATEGORY_DETAIL(categoryHub.slug)}
+                className="hover:text-brand-primary font-semibold transition"
+              >
+                {categoryHub.name}
+              </Link>
+            </>
+          ) : (
+            <Link href={ROUTES.PUBLIC.STORES} className="hover:text-brand-primary transition">Stores</Link>
+          )}
           <ChevronRight size={12} className="shrink-0" />
           <span className="text-slate-800 font-semibold truncate max-w-[180px] sm:max-w-xs">{storeName} Coupons</span>
         </nav>
