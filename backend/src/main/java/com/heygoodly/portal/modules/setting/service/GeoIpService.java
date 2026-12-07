@@ -19,6 +19,7 @@ import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * In-memory MaxMind GeoLite2 Country lookup service with automatic file reload
@@ -137,35 +138,42 @@ public class GeoIpService {
         return isPublicIpString(remoteAddr) ? remoteAddr : "";
     }
 
-    private synchronized void reloadIfNeeded() {
-        File candidate = resolveExistingDbFile();
-        if (candidate == null) {
-            if (this.reader != null) {
-                closeReaderQuietly(this.reader);
-                this.reader = null;
-                this.activeDbFile = null;
-                this.loadedFileModifiedAt = -1L;
-            }
-            return;
-        }
+    private final ReentrantLock reloadLock = new ReentrantLock();
 
-        long modifiedAt = candidate.lastModified();
-        if (this.reader != null && candidate.equals(this.activeDbFile) && modifiedAt == this.loadedFileModifiedAt) {
-            return;
-        }
-
+    private void reloadIfNeeded() {
+        reloadLock.lock();
         try {
-            DatabaseReader nextReader = new DatabaseReader.Builder(candidate)
-                    .withCache(new CHMCache())
-                    .build();
-            DatabaseReader previous = this.reader;
-            this.reader = nextReader;
-            this.activeDbFile = candidate;
-            this.loadedFileModifiedAt = modifiedAt;
-            closeReaderQuietly(previous);
-            log.info("Loaded MaxMind GeoLite2 database from {}", candidate.getAbsolutePath());
-        } catch (IOException ex) {
-            log.warn("Failed to load MaxMind GeoLite2 database from {}: {}", candidate.getAbsolutePath(), ex.getMessage());
+            File candidate = resolveExistingDbFile();
+            if (candidate == null) {
+                if (this.reader != null) {
+                    closeReaderQuietly(this.reader);
+                    this.reader = null;
+                    this.activeDbFile = null;
+                    this.loadedFileModifiedAt = -1L;
+                }
+                return;
+            }
+
+            long modifiedAt = candidate.lastModified();
+            if (this.reader != null && candidate.equals(this.activeDbFile) && modifiedAt == this.loadedFileModifiedAt) {
+                return;
+            }
+
+            try {
+                DatabaseReader nextReader = new DatabaseReader.Builder(candidate)
+                        .withCache(new CHMCache())
+                        .build();
+                DatabaseReader previous = this.reader;
+                this.reader = nextReader;
+                this.activeDbFile = candidate;
+                this.loadedFileModifiedAt = modifiedAt;
+                closeReaderQuietly(previous);
+                log.info("Loaded MaxMind GeoLite2 database from {}", candidate.getAbsolutePath());
+            } catch (IOException ex) {
+                log.warn("Failed to load MaxMind GeoLite2 database from {}: {}", candidate.getAbsolutePath(), ex.getMessage());
+            }
+        } finally {
+            reloadLock.unlock();
         }
     }
 

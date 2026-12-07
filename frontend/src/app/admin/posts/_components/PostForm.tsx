@@ -38,7 +38,8 @@ import {
 } from 'lucide-react';
 import { tagService, type TagItem } from '@/services/tagService';
 import ImageUpload from '@/components/admin/ImageUpload';
-import RichTextEditor from '@/components/admin/RichTextEditor';
+import dynamic from 'next/dynamic';
+const RichTextEditor = dynamic(() => import('@/components/admin/RichTextEditor'), { ssr: false });
 import AdminFormPage, {
   FormErrorBanner,
   FormLoading,

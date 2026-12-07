@@ -61,7 +61,7 @@ services:
       dockerfile: Dockerfile
     container_name: ${APP_SLUG:-heygoodly}-backend
     restart: unless-stopped
-    mem_limit: 960m
+    mem_limit: 768m
     logging: *default-logging
     depends_on:
       postgres:
@@ -72,15 +72,16 @@ services:
       - path: .env
         required: false
     environment:
-      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms256m -Xmx640m -XX:+UseG1GC}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx448m -XX:+UseSerialGC -Xss256k -XX:MaxMetaspaceSize=160m}
+      MALLOC_ARENA_MAX: 2
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       DB_HOST: ${APP_SLUG:-heygoodly}-postgres
       DB_PORT: 5432
       DB_NAME: ${POSTGRES_DB:-heygoodly_db}
       DB_USER: ${POSTGRES_USER:-heygoodly_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
-      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-15}
-      DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-5}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-8}
+      DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-2}
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-validate}
       REDIS_HOST: ${APP_SLUG:-heygoodly}-redis
       REDIS_PORT: 6379
@@ -129,7 +130,7 @@ services:
         NEXT_PUBLIC_SITE_NAME: ${NEXT_PUBLIC_SITE_NAME:-HeyGoodly}
     container_name: ${APP_SLUG:-heygoodly}-frontend
     restart: unless-stopped
-    mem_limit: 384m
+    mem_limit: 320m
     logging: *default-logging
     depends_on:
       backend:
@@ -138,6 +139,9 @@ services:
       - path: .env
         required: false
     environment:
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=256}
+      MALLOC_ARENA_MAX: 2
+      VIPS_CONCURRENCY: 1
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:80}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:80}
       BACKEND_INTERNAL_URL: http://${APP_SLUG:-heygoodly}-backend:8080

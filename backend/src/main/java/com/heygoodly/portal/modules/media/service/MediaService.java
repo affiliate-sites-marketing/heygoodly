@@ -15,6 +15,10 @@ public interface MediaService {
 
     MediaItemResponse uploadMedia(MultipartFile file, String category, List<String> tags, String dimensions, Long currentUserId);
 
+    default MediaItemResponse uploadMedia(MultipartFile file, String category, List<String> tags, String dimensions, Long currentUserId, boolean forceUpload) {
+        return uploadMedia(file, category, tags, dimensions, currentUserId);
+    }
+
     MediaItemResponse replaceMedia(Long id, MultipartFile file, String dimensions, Long currentUserId);
 
     MediaItemResponse updateTags(Long id, List<String> tags);

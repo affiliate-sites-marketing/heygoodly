@@ -59,6 +59,12 @@ public class MediaItemEntity {
     @Column(length = 50)
     private String dimensions;
 
+    @Column(name = "file_sha256", length = 64)
+    private String fileSha256;
+
+    @Column(name = "phash", length = 16)
+    private String phash;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     @Builder.Default

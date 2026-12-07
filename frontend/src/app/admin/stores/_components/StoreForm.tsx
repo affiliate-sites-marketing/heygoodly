@@ -39,7 +39,8 @@ import ReviewLibraryModal from './ReviewLibraryModal';
 import FaqLibraryModal from './FaqLibraryModal';
 import { useToast } from '@/context/ToastContext';
 import { useAdminI18n } from '@/context/AdminI18nContext';
-import RichTextEditor from '@/components/admin/RichTextEditor';
+import dynamic from 'next/dynamic';
+const RichTextEditor = dynamic(() => import('@/components/admin/RichTextEditor'), { ssr: false });
 import { 
   Eye, 
   Edit2, 

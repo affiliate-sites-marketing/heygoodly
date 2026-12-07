@@ -1249,3 +1249,18 @@ WHERE NOT EXISTS (SELECT 1 FROM public.i18n_messages m WHERE m.message_key = v.k
 
 --changeset heygoodly:014-review-template-avatar splitStatements:true endDelimiter:;
 ALTER TABLE public.store_review_templates ADD COLUMN IF NOT EXISTS reviewer_avatar VARCHAR(500);
+
+--changeset heygoodly:015-db-hygiene-and-media-dedup splitStatements:true endDelimiter:;
+-- 1. Add SHA-256 & 64-bit pHash columns for 3-layer image deduplication
+ALTER TABLE public.media_items ADD COLUMN IF NOT EXISTS file_sha256 VARCHAR(64);
+ALTER TABLE public.media_items ADD COLUMN IF NOT EXISTS phash VARCHAR(16);
+CREATE INDEX IF NOT EXISTS idx_media_items_sha256 ON public.media_items (file_sha256) WHERE is_deleted = false AND file_sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_media_items_phash ON public.media_items (phash) WHERE is_deleted = false AND phash IS NOT NULL;
+
+-- 2. Drop low-selectivity single-column boolean indexes superseded by partial indexes
+DROP INDEX IF EXISTS public.idx_stores_active;
+DROP INDEX IF EXISTS public.idx_offers_active;
+DROP INDEX IF EXISTS public.idx_pages_active;
+DROP INDEX IF EXISTS public.idx_users_active;
+DROP INDEX IF EXISTS public.idx_categories_active;
+DROP INDEX IF EXISTS public.idx_tags_is_active;

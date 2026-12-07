@@ -4,6 +4,9 @@
 # =============================================================================
 
 spring:
+  threads:
+    virtual:
+      enabled: true
   # ===========================================================================
   # 1. PostgreSQL 16 & HikariCP Production Pool Tuning
   # ===========================================================================
@@ -72,6 +75,12 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
   forward-headers-strategy: framework
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
   compression:
     enabled: true
     min-response-size: 1024

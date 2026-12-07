@@ -68,7 +68,8 @@ class MediaService {
     file: File,
     category: string = 'articles',
     tags: string[] = [],
-    dimensions?: string
+    dimensions?: string,
+    forceUpload: boolean = false
   ): Promise<MediaItem> {
     this.clearTagCountsCache();
     const formData = new FormData();
@@ -80,11 +81,38 @@ class MediaService {
     if (dimensions) {
       formData.append('dimensions', dimensions);
     }
+    if (forceUpload) {
+      formData.append('forceUpload', 'true');
+    }
 
-    const res = await apiClient.post(API_ENDPOINTS.ADMIN.MEDIA_UPLOAD, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-    return res.data?.data;
+    try {
+      const res = await apiClient.post(API_ENDPOINTS.ADMIN.MEDIA_UPLOAD, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      return res.data?.data;
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { status?: number; data?: { code?: string; data?: MediaItem } } };
+      if (
+        !forceUpload &&
+        axiosErr?.response?.status === 409 &&
+        axiosErr?.response?.data?.code === 'MEDIA_DUPLICATE' &&
+        axiosErr?.response?.data?.data
+      ) {
+        const existing = axiosErr.response.data.data;
+        const shouldUploadNew =
+          typeof window !== 'undefined' &&
+          window.confirm(
+            `Ảnh này đã tồn tại trong thư viện ("${existing.name || existing.url}").\n\n` +
+              `• Bấm [Cancel] để dùng lại ảnh có sẵn (khuyên dùng).\n` +
+              `• Bấm [OK] để vẫn tải lên bản mới.`
+          );
+        if (shouldUploadNew) {
+          return this.uploadMedia(file, category, tags, dimensions, true);
+        }
+        return existing;
+      }
+      throw err;
+    }
   }
 
   async updateTags(id: string | number, tags: string[]): Promise<MediaItem> {

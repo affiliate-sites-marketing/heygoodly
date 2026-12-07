@@ -12,9 +12,11 @@ import com.heygoodly.portal.modules.media.dto.request.MediaQueryCriteria;
 import com.heygoodly.portal.modules.media.dto.response.MediaItemResponse;
 import com.heygoodly.portal.modules.media.dto.response.MediaUsageResponse;
 import com.heygoodly.portal.modules.media.entity.MediaItemEntity;
+import com.heygoodly.portal.modules.media.exception.DuplicateMediaException;
 import com.heygoodly.portal.modules.media.mapper.MediaMapper;
 import com.heygoodly.portal.modules.media.repository.MediaItemRepository;
 import com.heygoodly.portal.modules.media.service.MediaService;
+import com.heygoodly.portal.modules.media.util.ImageOptimizationAndHashUtil;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -99,18 +101,49 @@ public class MediaServiceImpl implements MediaService {
     @Override
     @Transactional
     public MediaItemResponse uploadMedia(MultipartFile file, String category, List<String> tags, String dimensions, Long currentUserId) {
-        log.info("Processing media upload for file: {}, category: {}, uploadedBy: {}",
-                file.getOriginalFilename(), category, currentUserId);
+        return uploadMedia(file, category, tags, dimensions, currentUserId, false);
+    }
+
+    @Override
+    @Transactional
+    public MediaItemResponse uploadMedia(MultipartFile file, String category, List<String> tags, String dimensions, Long currentUserId, boolean forceUpload) {
+        log.info("Processing media upload for file: {}, category: {}, uploadedBy: {}, forceUpload: {}",
+                file.getOriginalFilename(), category, currentUserId, forceUpload);
 
         String cleanCategory = NullSafeUtils.safeLowerTrim(category);
         if (!StringUtils.hasText(cleanCategory)) {
             cleanCategory = AppConstants.DEFAULT_MEDIA_CATEGORY;
         }
 
-        // 1. Upload file via StorageService (handles compression & storage)
-        String fileUrl = storageService.uploadImage(file, cleanCategory);
+        // 0. Compute SHA-256 & 64-bit pHash fingerprint + check duplicate unless forceUpload=true
+        byte[] rawBytes;
+        try {
+            rawBytes = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Failed to read uploaded file bytes", e);
+        }
+        ImageOptimizationAndHashUtil.ImageFingerprint fp = ImageOptimizationAndHashUtil.computeFingerprint(rawBytes);
 
-        String originalName = file.getOriginalFilename();
+        if (!forceUpload) {
+            mediaItemRepository.findFirstByFileSha256AndIsDeletedFalse(fp.sha256())
+                    .ifPresent(existing -> {
+                        throw new DuplicateMediaException(mediaMapper.toSummaryResponse(existing), 0);
+                    });
+            if (fp.phash() != null) {
+                for (MediaItemEntity candidate : mediaItemRepository.findActiveWithPhash()) {
+                    int dist = ImageOptimizationAndHashUtil.hammingDistance(fp.phash(), candidate.getPhash());
+                    if (dist <= ImageOptimizationAndHashUtil.PHASH_DUPLICATE_THRESHOLD) {
+                        throw new DuplicateMediaException(mediaMapper.toSummaryResponse(candidate), dist);
+                    }
+                }
+            }
+        }
+
+        // 1. Visually-lossless optimization (<= 1600px, quality 0.85 JPEG / lossless PNG) & upload to MinIO
+        MultipartFile fileToUpload = ImageOptimizationAndHashUtil.optimizeIfNeeded(file, rawBytes);
+        String fileUrl = storageService.uploadImage(fileToUpload, cleanCategory);
+
+        String originalName = fileToUpload.getOriginalFilename();
         if (!StringUtils.hasText(originalName)) {
             StringBuilder nameBuilder = new StringBuilder();
             nameBuilder.append("upload-").append(System.currentTimeMillis()).append(".webp");
@@ -132,11 +165,11 @@ public class MediaServiceImpl implements MediaService {
             objectKey = objectKey + "-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         }
 
-        long sizeBytes = file.getSize();
-        String mimeType = file.getContentType();
+        long sizeBytes = fileToUpload.getSize();
+        String mimeType = fileToUpload.getContentType();
         String safeDimensions = NullSafeUtils.safeTrim(dimensions);
         if (!StringUtils.hasText(safeDimensions)) {
-            safeDimensions = AppConstants.DEFAULT_DIMENSIONS;
+            safeDimensions = StringUtils.hasText(fp.detectedDimensions()) ? fp.detectedDimensions() : AppConstants.DEFAULT_DIMENSIONS;
         }
 
         List<String> safeTags = NullSafeUtils.safeList(tags).stream()
@@ -154,6 +187,8 @@ public class MediaServiceImpl implements MediaService {
                 .sizeBytes(sizeBytes)
                 .mimeType(mimeType)
                 .dimensions(safeDimensions)
+                .fileSha256(fp.sha256())
+                .phash(fp.phash())
                 .tags(safeTags)
                 .uploadedBy(Objects.nonNull(currentUserId) ? currentUserId : 1L)
                 .build();

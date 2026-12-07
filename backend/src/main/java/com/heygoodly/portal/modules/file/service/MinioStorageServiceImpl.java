@@ -18,6 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Slf4j
 @Service("minioStorageService")
@@ -28,6 +29,7 @@ public class MinioStorageServiceImpl implements StorageService {
     private final String bucketName;
     private final String publicUrl;
     private volatile boolean bucketInitialized = false;
+    private final ReentrantLock bucketInitLock = new ReentrantLock();
 
     public MinioStorageServiceImpl(
             MinioClient minioClient,
@@ -155,12 +157,15 @@ public class MinioStorageServiceImpl implements StorageService {
         }
     }
 
-    private synchronized void ensureBucketExists() {
+    private void ensureBucketExists() {
         if (this.bucketInitialized) {
             return;
         }
-
+        bucketInitLock.lock();
         try {
+            if (this.bucketInitialized) {
+                return;
+            }
             boolean found = minioClient.bucketExists(
                     BucketExistsArgs.builder().bucket(this.bucketName).build()
             );
@@ -202,6 +207,8 @@ public class MinioStorageServiceImpl implements StorageService {
             this.bucketInitialized = true;
         } catch (Exception e) {
             log.warn("MinIO bucket initialization notice: {}", e.getMessage());
+        } finally {
+            bucketInitLock.unlock();
         }
     }
 

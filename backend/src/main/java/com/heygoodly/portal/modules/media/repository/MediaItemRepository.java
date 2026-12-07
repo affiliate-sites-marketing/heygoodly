@@ -19,6 +19,11 @@ public interface MediaItemRepository extends JpaRepository<MediaItemEntity, Long
 
     Optional<MediaItemEntity> findByUrl(String url);
 
+    Optional<MediaItemEntity> findFirstByFileSha256AndIsDeletedFalse(String fileSha256);
+
+    @Query("SELECT m FROM MediaItemEntity m WHERE m.isDeleted = false AND m.phash IS NOT NULL")
+    List<MediaItemEntity> findActiveWithPhash();
+
     @Query(value = "SELECT LOWER(TRIM(tag_val)) AS tag, COUNT(*) AS cnt " +
             "FROM media_items m, LATERAL jsonb_array_elements_text(m.tags) AS tag_val " +
             "WHERE m.is_deleted = false AND m.tags IS NOT NULL AND jsonb_typeof(m.tags) = 'array' AND TRIM(tag_val) <> '' " +

@@ -25,7 +25,8 @@ import { apiClient } from '@/lib/api/axios-client';
 import { useToast } from '@/context/ToastContext';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import { type CategoryData } from '../_lib/data';
-import RichTextEditor from '@/components/admin/RichTextEditor';
+import dynamic from 'next/dynamic';
+const RichTextEditor = dynamic(() => import('@/components/admin/RichTextEditor'), { ssr: false });
 import { type AdminArticle } from '../../posts/_lib/data';
 
 type CategoryFormState = Pick<CategoryData, 'name' | 'slug' | 'description' | 'sortOrder' | 'isActive'> & {

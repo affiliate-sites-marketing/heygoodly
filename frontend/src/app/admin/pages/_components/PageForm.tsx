@@ -21,7 +21,8 @@ import { apiClient } from '@/lib/api/axios-client';
 import { useToast } from '@/context/ToastContext';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import { type StaticPageData } from '../_lib/data';
-import RichTextEditor from '@/components/admin/RichTextEditor';
+import dynamic from 'next/dynamic';
+const RichTextEditor = dynamic(() => import('@/components/admin/RichTextEditor'), { ssr: false });
 import AdminDevicePreviewFrame from '@/components/admin/AdminDevicePreviewFrame';
 import { Eye, Edit2, AlertCircle, FileText, ShieldAlert } from 'lucide-react';
 

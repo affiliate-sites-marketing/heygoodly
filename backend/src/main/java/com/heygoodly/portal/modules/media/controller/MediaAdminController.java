@@ -13,9 +13,11 @@ import com.heygoodly.portal.modules.media.dto.request.MediaQueryCriteria;
 import com.heygoodly.portal.modules.media.dto.request.UpdateMediaTagsRequest;
 import com.heygoodly.portal.modules.media.dto.response.MediaItemResponse;
 import com.heygoodly.portal.modules.media.dto.response.MediaUsageResponse;
+import com.heygoodly.portal.modules.media.exception.DuplicateMediaException;
 import com.heygoodly.portal.modules.media.service.MediaService;
 import com.heygoodly.portal.modules.role.enums.RoleCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -55,12 +57,18 @@ public class MediaAdminController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "category", required = false, defaultValue = AppConstants.DEFAULT_MEDIA_CATEGORY) String category,
             @RequestParam(value = "tags", required = false) List<String> tags,
-            @RequestParam(value = "dimensions", required = false) String dimensions
+            @RequestParam(value = "dimensions", required = false) String dimensions,
+            @RequestParam(value = "forceUpload", required = false, defaultValue = "false") boolean forceUpload
     ) {
         Long currentUserId = SecurityUtils.getCurrentUserId()
                 .orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));
-        MediaItemResponse response = mediaService.uploadMedia(file, category, tags, dimensions, currentUserId);
-        return ResponseEntity.ok(ApiResponse.ok(MessageConstants.CREATED, response));
+        try {
+            MediaItemResponse response = mediaService.uploadMedia(file, category, tags, dimensions, currentUserId, forceUpload);
+            return ResponseEntity.ok(ApiResponse.ok(MessageConstants.CREATED, response));
+        } catch (DuplicateMediaException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new ApiResponse<>(false, "MEDIA_DUPLICATE", ex.getMessage(), ex.getExistingMedia(), null, java.time.Instant.now()));
+        }
     }
 
     @PutMapping("/{id}/tags")

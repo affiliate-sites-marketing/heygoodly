@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Slf4j
 @Service
@@ -25,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class I18nServiceImpl implements I18nService {
 
     private final I18nMessageRepository repository;
+    private final ReentrantLock refreshLock = new ReentrantLock();
 
     /**
      * Bounded in-memory thread-safe cache by message key.
@@ -46,7 +48,8 @@ public class I18nServiceImpl implements I18nService {
      */
     @Override
     @Scheduled(fixedRate = 900000)
-    public synchronized void refreshCache() {
+    public void refreshCache() {
+        refreshLock.lock();
         try {
             List<I18nMessageEntity> allMessages = repository.findAll();
             messageCache.clear();
@@ -65,6 +68,8 @@ public class I18nServiceImpl implements I18nService {
             log.info("I18n translation cache loaded successfully with {} entries.", allMessages.size());
         } catch (Exception e) {
             log.warn("Failed to sync I18n cache from database: {}", e.getMessage());
+        } finally {
+            refreshLock.unlock();
         }
     }
 
