@@ -75,12 +75,6 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
   forward-headers-strategy: framework
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health
   compression:
     enabled: true
     min-response-size: 1024
@@ -90,6 +84,12 @@ management:
     include-exception: false
     include-binding-errors: never
     include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
 
 # =============================================================================
 # 7. Application Production Defaults (Override via .env in Production)

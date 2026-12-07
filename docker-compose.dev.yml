@@ -1,45 +1,63 @@
 # =============================================================================
-# Local Native Dev Infra for HeyGoodly (Postgres:5432 + Redis:6379)
-# Uses Shared MinIO from ../shared-infra on localhost:9000
+# HeyGoodly Local Dev Stack (2 containers: backend + frontend)
+# Uses shared-postgres, shared-redis & shared-minio from ../shared-infra
+# Prerequisite: docker compose -f ../shared-infra/docker-compose.shared.yml up -d
 # =============================================================================
-name: ${APP_SLUG:-heygoodly}-dev
+name: ${APP_SLUG:-heygoodly}
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: ${APP_SLUG:-heygoodly}-dev-postgres
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: ${APP_SLUG:-heygoodly}-backend:local
+    container_name: ${APP_SLUG:-heygoodly}-backend
     restart: unless-stopped
+    env_file:
+      - path: .env.dev
+        required: false
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-heygoodly_db}
-      POSTGRES_USER: ${POSTGRES_USER:-heygoodly_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
+      DB_HOST: shared-postgres
+      DB_PORT: 5432
+      REDIS_HOST: shared-redis
+      REDIS_PORT: 6379
+      SPRING_DATA_REDIS_DATABASE: 0
+      MINIO_ENDPOINT: http://shared-minio:9000
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - heygoodly_dev_postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-heygoodly_user} -d ${POSTGRES_DB:-heygoodly_db}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      - "127.0.0.1:${BACKEND_PORT:-8081}:8081"
+    networks:
+      - shared-data-net
+      - shared-minio-net
 
-  redis:
-    image: redis:7-alpine
-    container_name: ${APP_SLUG:-heygoodly}-dev-redis
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:${BACKEND_PORT:-8081}
+        NEXT_PUBLIC_SITE_URL: http://localhost:${FRONTEND_PORT:-3001}
+        NEXT_PUBLIC_SITE_NAME: ${NEXT_PUBLIC_SITE_NAME:-HeyGoodly}
+    image: ${APP_SLUG:-heygoodly}-frontend:local
+    container_name: ${APP_SLUG:-heygoodly}-frontend
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}
+    depends_on:
+      - backend
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+      NEXT_PUBLIC_API_URL: http://localhost:${BACKEND_PORT:-8081}
+      NEXT_PUBLIC_SITE_URL: http://localhost:${FRONTEND_PORT:-3001}
+      BACKEND_INTERNAL_URL: http://${APP_SLUG:-heygoodly}-backend:8081
+      MINIO_INTERNAL_URL: http://shared-minio:9000
     ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    volumes:
-      - heygoodly_dev_redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      - "127.0.0.1:${FRONTEND_PORT:-3001}:3000"
+    networks:
+      - shared-data-net
+      - shared-minio-net
 
-volumes:
-  heygoodly_dev_postgres_data:
-    name: heygoodly_dev_postgres_data
-  heygoodly_dev_redis_data:
-    name: heygoodly_dev_redis_data
+networks:
+  shared-data-net:
+    external: true
+    name: shared-data-net
+  shared-minio-net:
+    external: true
+    name: shared-minio-net
