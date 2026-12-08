@@ -116,6 +116,9 @@ app:
     api-url: ${UNSPLASH_API_URL:https://api.unsplash.com}
   openverse:
     api-url: ${OPENVERSE_API_URL:https://api.openverse.org/v1/images/}
+    token-url: ${OPENVERSE_TOKEN_URL:https://api.openverse.org/v1/auth_tokens/token/}
+    client-id: ${OPENVERSE_CLIENT_ID:}
+    client-secret: ${OPENVERSE_CLIENT_SECRET:}
 
 logging:
   level:

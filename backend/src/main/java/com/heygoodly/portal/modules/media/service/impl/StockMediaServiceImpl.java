@@ -35,9 +35,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -59,6 +61,19 @@ public class StockMediaServiceImpl implements StockMediaService {
 
     @Value("${app.openverse.api-url:https://api.openverse.org/v1/images/}")
     private String openverseApiUrl;
+
+    @Value("${app.openverse.token-url:https://api.openverse.org/v1/auth_tokens/token/}")
+    private String openverseTokenUrl;
+
+    @Value("${app.openverse.client-id:}")
+    private String openverseClientId;
+
+    @Value("${app.openverse.client-secret:}")
+    private String openverseClientSecret;
+
+    private final ReentrantLock openverseTokenLock = new ReentrantLock();
+    private volatile String cachedOpenverseToken;
+    private volatile Instant cachedOpenverseTokenExpiresAt = Instant.EPOCH;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -338,15 +353,34 @@ public class StockMediaServiceImpl implements StockMediaService {
         }
 
         try {
-            HttpRequest req = HttpRequest.newBuilder()
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(url.toString()))
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json")
                     .header("User-Agent", "HeyGoodly-MediaSearch/1.0")
-                    .GET()
-                    .build();
+                    .GET();
 
-            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            String bearerToken = getOpenverseAccessToken();
+            if (StringUtils.hasText(bearerToken)) {
+                reqBuilder.header("Authorization", "Bearer " + bearerToken);
+            }
+
+            HttpResponse<String> res = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (res.statusCode() == 401 && StringUtils.hasText(bearerToken)) {
+                cachedOpenverseToken = null;
+                cachedOpenverseTokenExpiresAt = Instant.EPOCH;
+                String refreshed = getOpenverseAccessToken();
+                HttpRequest.Builder retryBuilder = HttpRequest.newBuilder()
+                        .uri(URI.create(url.toString()))
+                        .timeout(Duration.ofSeconds(15))
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "HeyGoodly-MediaSearch/1.0")
+                        .GET();
+                if (StringUtils.hasText(refreshed)) {
+                    retryBuilder.header("Authorization", "Bearer " + refreshed);
+                }
+                res = httpClient.send(retryBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            }
             if (res.statusCode() != 200) {
                 log.warn("Openverse API returned HTTP {}: {}", res.statusCode(), res.body());
                 throw new AppException(ErrorCode.INTERNAL_SERVER_ERROR, "Openverse search failed (HTTP " + res.statusCode() + ").");
@@ -411,6 +445,51 @@ public class StockMediaServiceImpl implements StockMediaService {
             log.error("Failed to search Openverse images: {}", e.getMessage(), e);
             throw new AppException(ErrorCode.INTERNAL_SERVER_ERROR, "Failed to connect to Openverse API.");
         }
+    }
+
+    private String getOpenverseAccessToken() {
+        if (!StringUtils.hasText(openverseClientId) || !StringUtils.hasText(openverseClientSecret)) {
+            return null;
+        }
+        Instant now = Instant.now();
+        if (StringUtils.hasText(cachedOpenverseToken) && now.isBefore(cachedOpenverseTokenExpiresAt.minusSeconds(60))) {
+            return cachedOpenverseToken;
+        }
+        openverseTokenLock.lock();
+        try {
+            if (StringUtils.hasText(cachedOpenverseToken) && Instant.now().isBefore(cachedOpenverseTokenExpiresAt.minusSeconds(60))) {
+                return cachedOpenverseToken;
+            }
+            String formBody = "grant_type=client_credentials"
+                    + "&client_id=" + URLEncoder.encode(openverseClientId.trim(), StandardCharsets.UTF_8)
+                    + "&client_secret=" + URLEncoder.encode(openverseClientSecret.trim(), StandardCharsets.UTF_8);
+            HttpRequest tokenReq = HttpRequest.newBuilder()
+                    .uri(URI.create(openverseTokenUrl))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> tokenRes = httpClient.send(tokenReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (tokenRes.statusCode() == 200) {
+                JsonNode node = objectMapper.readTree(tokenRes.body());
+                String token = node.path("access_token").asText("");
+                long expiresIn = node.path("expires_in").asLong(36000L);
+                if (StringUtils.hasText(token)) {
+                    cachedOpenverseToken = token;
+                    cachedOpenverseTokenExpiresAt = Instant.now().plusSeconds(Math.max(120L, expiresIn));
+                    log.info("Acquired Openverse OAuth2 Bearer token (expires in {}s)", expiresIn);
+                    return token;
+                }
+            } else {
+                log.warn("Failed to acquire Openverse OAuth2 token (HTTP {}): falling back to anonymous mode", tokenRes.statusCode());
+            }
+        } catch (Exception e) {
+            log.warn("Openverse OAuth2 token request error: {} — falling back to anonymous mode", e.getMessage());
+        } finally {
+            openverseTokenLock.unlock();
+        }
+        return null;
     }
 
     private URI validateDownloadUri(String provider, String rawUrl) {
