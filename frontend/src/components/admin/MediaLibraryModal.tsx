@@ -723,7 +723,32 @@ export default function MediaLibraryModal({
                             </p>
                             <div className="flex items-center justify-between text-[10px] text-slate-400">
                               <span>{item.width && item.height ? `${item.width}×${item.height}` : 'HD'}</span>
-                              <span className="truncate max-w-[90px]">by {item.author || item.provider}</span>
+                              {item.provider === 'unsplash' ? (
+                                <span className="truncate max-w-[130px]">
+                                  Photo by{' '}
+                                  <a
+                                    href={`${item.authorUrl || 'https://unsplash.com'}?utm_source=affilate-sites-maketing&utm_medium=referral`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="underline hover:text-slate-700"
+                                  >
+                                    {item.author || 'Unsplash'}
+                                  </a>{' '}
+                                  on{' '}
+                                  <a
+                                    href="https://unsplash.com/?utm_source=affilate-sites-maketing&utm_medium=referral"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="underline hover:text-slate-700"
+                                  >
+                                    Unsplash
+                                  </a>
+                                </span>
+                              ) : (
+                                <span className="truncate max-w-[90px]">by {item.author || item.provider}</span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -737,13 +762,35 @@ export default function MediaLibraryModal({
               <div className="md:col-span-4 border-t md:border-t-0 md:border-l border-slate-100 p-5 bg-slate-50/60 flex flex-col justify-between overflow-y-auto max-h-[52vh]">
                 {selectedPixabayItem ? (
                   <div className="space-y-4">
-                    <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white p-2 shadow-2xs">
+                    <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white p-2 shadow-2xs space-y-1.5">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={selectedPixabayItem.regularUrl || selectedPixabayItem.previewUrl}
                         alt={selectedPixabayItem.title || 'Stock Preview'}
                         className="w-full aspect-16/10 object-contain rounded-xl bg-slate-100"
                       />
+                      {selectedPixabayItem.provider === 'unsplash' && (
+                        <p className="text-[11px] text-slate-500 text-center px-1">
+                          Photo by{' '}
+                          <a
+                            href={`${selectedPixabayItem.authorUrl || 'https://unsplash.com'}?utm_source=affilate-sites-maketing&utm_medium=referral`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-semibold text-slate-700 underline hover:text-indigo-600"
+                          >
+                            {selectedPixabayItem.author || 'Unsplash'}
+                          </a>{' '}
+                          on{' '}
+                          <a
+                            href="https://unsplash.com/?utm_source=affilate-sites-maketing&utm_medium=referral"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-semibold text-slate-700 underline hover:text-indigo-600"
+                          >
+                            Unsplash
+                          </a>
+                        </p>
+                      )}
                     </div>
 
                     <div className="bg-white rounded-xl p-3 border border-slate-200/80 space-y-1.5 text-xs">
