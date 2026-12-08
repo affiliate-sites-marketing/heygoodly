@@ -204,17 +204,16 @@ jobs:
             cd "$DEPLOY_PATH"
             git pull origin main
 
+            docker network inspect shared-data-net >/dev/null 2>&1 || docker network create shared-data-net
             docker network inspect shared-minio-net >/dev/null 2>&1 || docker network create shared-minio-net
             docker network inspect shared-gateway-net >/dev/null 2>&1 || docker network create shared-gateway-net
 
-            if ! docker ps --format '{{.Names}}' | grep -qx 'shared-minio'; then
-              echo "ERROR: shared-minio is not running! Start /opt/shared-infra first."
-              exit 1
-            fi
-            if ! docker ps --format '{{.Names}}' | grep -qx 'shared-nginx'; then
-              echo "ERROR: shared-nginx is not running! Start /opt/shared-infra first."
-              exit 1
-            fi
+            for req_c in shared-postgres shared-redis shared-minio shared-nginx; do
+              if ! docker ps --format '{{.Names}}' | grep -qx "$req_c"; then
+                echo "ERROR: $req_c is not running! Start /opt/shared-infra first."
+                exit 1
+              fi
+            done
 
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 

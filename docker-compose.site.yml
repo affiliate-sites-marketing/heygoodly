@@ -1,7 +1,8 @@
 # =============================================================================
-# HeyGoodly Site Stack (Isolated DB & Redis, Shared MinIO & Shared Nginx)
-# Prerequisite: cd ../shared-infra && ./scripts/up-shared.sh
-# Usage:        docker compose -f docker-compose.site.yml up -d --build
+# HeyGoodly Site Stack (2 containers: backend + frontend)
+# Uses Shared Infra: shared-postgres (heygoodly_db), shared-redis (DB 0),
+#                    shared-minio (heygoodly-media), shared-nginx
+# Prerequisite: cd /opt/shared-infra && docker compose -f docker-compose.vps.yml up -d
 # =============================================================================
 name: ${APP_SLUG:-heygoodly}
 
@@ -12,49 +13,6 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: ${APP_SLUG:-heygoodly}-postgres
-    restart: unless-stopped
-    mem_limit: 384m
-    logging: *default-logging
-    command: postgres -c shared_buffers=128MB -c max_connections=60 -c log_min_duration_statement=500
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-heygoodly_db}
-      POSTGRES_USER: ${POSTGRES_USER:-heygoodly_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "${BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
-    networks:
-      - site-internal
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-heygoodly_user} -d ${POSTGRES_DB:-heygoodly_db}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7-alpine
-    container_name: ${APP_SLUG:-heygoodly}-redis
-    restart: unless-stopped
-    mem_limit: 192m
-    logging: *default-logging
-    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}
-    volumes:
-      - redis_data:/data
-    networks:
-      - site-internal
-    healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
   backend:
     image: ${BACKEND_IMAGE:-ghcr.io/affiliate-sites-marketing/heygoodly-backend:latest}
     build:
@@ -64,11 +22,6 @@ services:
     restart: unless-stopped
     mem_limit: 768m
     logging: *default-logging
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     env_file:
       - path: .env
         required: false
@@ -76,17 +29,18 @@ services:
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx448m -XX:+UseSerialGC -Xss256k -XX:MaxMetaspaceSize=160m}
       MALLOC_ARENA_MAX: 2
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
-      DB_HOST: ${APP_SLUG:-heygoodly}-postgres
-      DB_PORT: 5432
+      DB_HOST: ${DB_HOST:-shared-postgres}
+      DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${POSTGRES_DB:-heygoodly_db}
       DB_USER: ${POSTGRES_USER:-heygoodly_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-8}
       DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-2}
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-validate}
-      REDIS_HOST: ${APP_SLUG:-heygoodly}-redis
-      REDIS_PORT: 6379
+      REDIS_HOST: ${REDIS_HOST:-shared-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}
+      SPRING_DATA_REDIS_DATABASE: ${REDIS_DATABASE:-0}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://shared-minio:9000}
       MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL:-http://localhost:80/media}
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
@@ -111,7 +65,7 @@ services:
     ports:
       - "${BIND_IP:-127.0.0.1}:${BACKEND_PORT:-8081}:8080"
     networks:
-      - site-internal
+      - shared-data-net
       - shared-gateway-net
       - shared-minio-net
     healthcheck:
@@ -151,7 +105,6 @@ services:
     ports:
       - "${BIND_IP:-127.0.0.1}:${FRONTEND_PORT:-3001}:3000"
     networks:
-      - site-internal
       - shared-gateway-net
       - shared-minio-net
     healthcheck:
@@ -161,16 +114,10 @@ services:
       retries: 3
       start_period: 20s
 
-volumes:
-  postgres_data:
-    name: ${APP_SLUG:-heygoodly}_postgres_data
-  redis_data:
-    name: ${APP_SLUG:-heygoodly}_redis_data
-
 networks:
-  site-internal:
-    name: ${APP_SLUG:-heygoodly}-internal-net
-    driver: bridge
+  shared-data-net:
+    external: true
+    name: shared-data-net
   shared-gateway-net:
     external: true
     name: shared-gateway-net
