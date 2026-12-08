@@ -22,6 +22,9 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Globe,
+  Download,
+  ExternalLink,
 } from 'lucide-react';
 import {
   type MediaItem,
@@ -29,7 +32,7 @@ import {
 } from '@/app/admin/media/_lib/data';
 import MediaTagInput from './MediaTagInput';
 import { useOptionalToast } from '@/context/ToastContext';
-import { mediaService } from '@/services/mediaService';
+import { mediaService, type StockImageItem, type StockProvider } from '@/services/mediaService';
 import { tagService, type TagItem } from '@/services/tagService';
 
 export type { MediaItem };
@@ -40,6 +43,7 @@ interface MediaLibraryModalProps {
   onSelect: (url: string) => void;
   title?: string;
   defaultFolder?: 'stores' | 'articles' | 'banners' | 'icons';
+  initialTab?: 'library' | 'pixabay';
 }
 
 export default function MediaLibraryModal({
@@ -48,8 +52,28 @@ export default function MediaLibraryModal({
   onSelect,
   title = 'Media & Asset Library',
   defaultFolder = 'articles',
+  initialTab = 'library',
 }: MediaLibraryModalProps) {
   const toastCtx = useOptionalToast();
+
+  // Active source tab: Local Library vs Pixabay Stock
+  const [activeTab, setActiveTab] = useState<'library' | 'pixabay'>(initialTab);
+
+  // Online Stock (Pixabay / Unsplash / Openverse) search & import state
+  const [stockProvider, setStockProvider] = useState<StockProvider>('unsplash');
+  const [pixabayQuery, setPixabayQuery] = useState('');
+  const [debouncedPixabayQuery, setDebouncedPixabayQuery] = useState('');
+  const [pixabayOrientation, setPixabayOrientation] = useState<'all' | 'horizontal' | 'vertical'>('all');
+  const [pixabayImageType, setPixabayImageType] = useState<'photo' | 'illustration' | 'vector' | 'all'>('photo');
+  const [pixabayItems, setPixabayItems] = useState<StockImageItem[]>([]);
+  const [pixabayPage, setPixabayPage] = useState(1);
+  const [pixabayTotalHits, setPixabayTotalHits] = useState(0);
+  const [pixabayTotalPages, setPixabayTotalPages] = useState(1);
+  const [pixabayLoading, setPixabayLoading] = useState(false);
+  const [pixabayError, setPixabayError] = useState<string | null>(null);
+  const [selectedPixabayItem, setSelectedPixabayItem] = useState<StockImageItem | null>(null);
+  const [pixabayImportTags, setPixabayImportTags] = useState<string[]>([]);
+  const [pixabayImporting, setPixabayImporting] = useState(false);
 
   // Search & Filter state
   const [search, setSearch] = useState('');
@@ -99,6 +123,104 @@ export default function MediaLibraryModal({
       }
     } catch {}
   }, []);
+
+  // Sync activeTab whenever modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  // Debounce Pixabay search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedPixabayQuery(pixabayQuery);
+      setPixabayPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [pixabayQuery]);
+
+  // Fetch Online Stock images when Stock tab is active
+  const fetchPixabay = useCallback(async () => {
+    if (!isOpen || activeTab !== 'pixabay') return;
+    setPixabayLoading(true);
+    setPixabayError(null);
+    try {
+      const res = await mediaService.searchStockMedia({
+        provider: stockProvider,
+        q: debouncedPixabayQuery.trim(),
+        page: pixabayPage,
+        perPage: 18,
+        orientation: pixabayOrientation,
+        imageType: pixabayImageType,
+      });
+      setPixabayItems(res?.hits || []);
+      setPixabayTotalHits(res?.total || 0);
+      setPixabayTotalPages(Math.max(1, res?.totalPages || 1));
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || `Failed to load ${stockProvider} images.`;
+      setPixabayError(msg);
+      setPixabayItems([]);
+    } finally {
+      setPixabayLoading(false);
+    }
+  }, [isOpen, activeTab, stockProvider, debouncedPixabayQuery, pixabayPage, pixabayOrientation, pixabayImageType]);
+
+  useEffect(() => {
+    fetchPixabay();
+  }, [fetchPixabay]);
+
+  const handleSelectPixabayItem = (item: StockImageItem) => {
+    setSelectedPixabayItem(item);
+    const folderTag = defaultFolder === 'stores' ? 'store' : defaultFolder === 'banners' ? 'banner' : 'article';
+    const mergedTags = Array.from(
+      new Set([
+        folderTag,
+        String(item.provider || stockProvider),
+        ...(item.tags || []).slice(0, 4).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      ])
+    );
+    setPixabayImportTags(mergedTags);
+  };
+
+  const handleImportPixabayAndSelect = async () => {
+    if (!selectedPixabayItem || pixabayImporting) return;
+    setPixabayImporting(true);
+    try {
+      const targetUrl = selectedPixabayItem.fullUrl || selectedPixabayItem.regularUrl;
+      const fallbackTag = defaultFolder === 'stores' ? 'store' : defaultFolder === 'banners' ? 'banner' : 'article';
+      const providerKey = String(selectedPixabayItem.provider || stockProvider);
+      const tagsToSave = pixabayImportTags.length > 0 ? pixabayImportTags : [fallbackTag, providerKey];
+      const imported = await mediaService.importStockImage({
+        provider: providerKey,
+        externalId: selectedPixabayItem.id,
+        imageUrl: targetUrl,
+        downloadTrackUrl: selectedPixabayItem.downloadTrackUrl,
+        fileName: (selectedPixabayItem.tags?.[0] || selectedPixabayItem.title || `${providerKey}-${selectedPixabayItem.id}`).replace(/\s+/g, '-'),
+        category: defaultFolder,
+        tags: tagsToSave,
+        dimensions:
+          selectedPixabayItem.width && selectedPixabayItem.height
+            ? `${selectedPixabayItem.width}x${selectedPixabayItem.height}`
+            : undefined,
+      });
+
+      if (imported && imported.url) {
+        toastCtx?.toast.success('Stock image imported to Media Library and selected!');
+        loadTagCounts();
+        loadTotalLibraryAssets();
+        onSelect(imported.url);
+        onClose();
+      } else {
+        throw new Error('Failed to import stock image');
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to import stock image.';
+      toastCtx?.toast.error(msg);
+    } finally {
+      setPixabayImporting(false);
+    }
+  };
 
   // Load tag counts & total library count on open
   useEffect(() => {
@@ -395,14 +517,361 @@ export default function MediaLibraryModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-xl hover:bg-slate-200/60 flex items-center justify-center text-slate-400 hover:text-slate-700 transition cursor-pointer"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-3">
+            {/* Source Tab Switcher: Local Library vs Pixabay Stock */}
+            <div className="inline-flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setActiveTab('library')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  activeTab === 'library'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers size={13} className={activeTab === 'library' ? 'text-indigo-600' : 'text-slate-400'} />
+                <span>Local Library</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('pixabay')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  activeTab === 'pixabay'
+                    ? 'bg-white text-emerald-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Globe size={13} className={activeTab === 'pixabay' ? 'text-emerald-600' : 'text-slate-400'} />
+                <span>Online Stock</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-xl hover:bg-slate-200/60 flex items-center justify-center text-slate-400 hover:text-slate-700 transition cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
+
+        {activeTab === 'pixabay' ? (
+          <>
+            {/* Online Stock Search Toolbar */}
+            <div className="p-4 border-b border-slate-100 bg-white space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Stock Provider Selector */}
+                <div className="flex items-center gap-1 bg-emerald-50/80 p-1 rounded-xl border border-emerald-200/70 text-xs font-bold">
+                  {(
+                    [
+                      { value: 'unsplash', label: 'Unsplash' },
+                      { value: 'pixabay', label: 'Pixabay' },
+                      { value: 'openverse', label: 'Openverse' },
+                    ] as const
+                  ).map((prov) => (
+                    <button
+                      type="button"
+                      key={prov.value}
+                      onClick={() => {
+                        setStockProvider(prov.value);
+                        setSelectedPixabayItem(null);
+                        setPixabayPage(1);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        stockProvider === prov.value
+                          ? 'bg-emerald-600 text-white shadow-2xs'
+                          : 'text-emerald-800 hover:bg-emerald-100/80'
+                      }`}
+                    >
+                      {prov.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="absolute left-3 top-2.5 text-slate-400" size={14} />
+                  <input
+                    type="text"
+                    value={pixabayQuery}
+                    onChange={(e) => setPixabayQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setDebouncedPixabayQuery(pixabayQuery);
+                        setPixabayPage(1);
+                      }
+                    }}
+                    placeholder="Search free stock photos (e.g., coffee, laptop, fashion)..."
+                    className="w-full text-xs pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-slate-800"
+                  />
+                </div>
+
+                {/* Orientation Filter */}
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+                  {(
+                    [
+                      { value: 'all', label: 'All' },
+                      { value: 'horizontal', label: 'Horizontal' },
+                      { value: 'vertical', label: 'Vertical' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      type="button"
+                      key={opt.value}
+                      onClick={() => {
+                        setPixabayOrientation(opt.value);
+                        setPixabayPage(1);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        pixabayOrientation === opt.value
+                          ? 'bg-white text-slate-900 shadow-xs font-bold'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Image Type Filter (Pixabay only) */}
+                {stockProvider === 'pixabay' && (
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+                    {(
+                      [
+                        { value: 'photo', label: 'Photo' },
+                        { value: 'illustration', label: 'Illustration' },
+                        { value: 'vector', label: 'Vector' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        type="button"
+                        key={opt.value}
+                        onClick={() => {
+                          setPixabayImageType(opt.value);
+                          setPixabayPage(1);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                          pixabayImageType === opt.value
+                            ? 'bg-white text-slate-900 shadow-xs font-bold'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Online Stock Grid (Left) + Inspector (Right) */}
+            <div className="flex-1 overflow-hidden grid grid-cols-1 md:grid-cols-12 min-h-0">
+              <div className="md:col-span-8 p-5 overflow-y-auto max-h-[52vh]">
+                {pixabayLoading ? (
+                  <div className="flex flex-col items-center justify-center py-20 space-y-2 text-slate-400">
+                    <Loader2 size={32} className="animate-spin text-emerald-600" />
+                    <p className="text-xs font-semibold text-slate-500 capitalize">Searching {stockProvider} stock photos...</p>
+                  </div>
+                ) : pixabayError ? (
+                  <div className="text-center py-16 space-y-2">
+                    <Globe size={36} className="mx-auto text-rose-300" />
+                    <p className="text-sm font-semibold text-rose-600">{pixabayError}</p>
+                  </div>
+                ) : pixabayItems.length === 0 ? (
+                  <div className="text-center py-16 space-y-2">
+                    <ImageIcon size={36} className="mx-auto text-slate-300" />
+                    <p className="text-sm font-semibold text-slate-600">No matching stock images found</p>
+                    <p className="text-xs text-slate-400">Try a simpler English keyword (e.g. shoes, kitchen, tech) or switch provider.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                    {pixabayItems.map((item) => {
+                      const isSelected = selectedPixabayItem?.id === item.id && selectedPixabayItem?.provider === item.provider;
+                      return (
+                        <div
+                          key={`${item.provider}-${item.id}`}
+                          onClick={() => handleSelectPixabayItem(item)}
+                          className={`group relative rounded-2xl border overflow-hidden cursor-pointer transition-all ${
+                            isSelected
+                              ? 'border-emerald-500 ring-2 ring-emerald-500/30 shadow-md bg-emerald-50/30'
+                              : 'border-slate-200 hover:border-slate-300 bg-white hover:shadow-xs'
+                          }`}
+                        >
+                          <div className="aspect-4/3 w-full bg-slate-100 relative overflow-hidden">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={item.regularUrl || item.previewUrl}
+                              alt={item.title || `${item.provider} #${item.id}`}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                            <div className="absolute top-2 left-2">
+                              <span className="text-[9px] font-black uppercase tracking-wider bg-slate-900/80 text-white px-1.5 py-0.5 rounded-md backdrop-blur-xs">
+                                {item.provider}
+                              </span>
+                            </div>
+                            {isSelected && (
+                              <div className="absolute top-2 right-2 w-6 h-6 bg-emerald-600 text-white rounded-full flex items-center justify-center shadow-sm">
+                                <Check size={14} />
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-2.5 space-y-1">
+                            <p className="text-xs font-bold text-slate-800 truncate" title={item.title}>
+                              {item.title || `Photo #${item.id}`}
+                            </p>
+                            <div className="flex items-center justify-between text-[10px] text-slate-400">
+                              <span>{item.width && item.height ? `${item.width}×${item.height}` : 'HD'}</span>
+                              <span className="truncate max-w-[90px]">by {item.author || item.provider}</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Online Stock Inspector */}
+              <div className="md:col-span-4 border-t md:border-t-0 md:border-l border-slate-100 p-5 bg-slate-50/60 flex flex-col justify-between overflow-y-auto max-h-[52vh]">
+                {selectedPixabayItem ? (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white p-2 shadow-2xs">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={selectedPixabayItem.regularUrl || selectedPixabayItem.previewUrl}
+                        alt={selectedPixabayItem.title || 'Stock Preview'}
+                        className="w-full aspect-16/10 object-contain rounded-xl bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="bg-white rounded-xl p-3 border border-slate-200/80 space-y-1.5 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Source:</span>
+                        <span className="font-bold uppercase text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                          {selectedPixabayItem.provider}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Author:</span>
+                        <span className="font-semibold text-slate-800 truncate max-w-[150px]">{selectedPixabayItem.author || selectedPixabayItem.provider}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Dimensions:</span>
+                        <span className="font-semibold text-slate-800">
+                          {selectedPixabayItem.width && selectedPixabayItem.height
+                            ? `${selectedPixabayItem.width} × ${selectedPixabayItem.height}`
+                            : 'Original'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">License:</span>
+                        <span className="font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded text-[10px] truncate max-w-[160px]">
+                          {selectedPixabayItem.license || 'Free Commercial'}
+                        </span>
+                      </div>
+                      {selectedPixabayItem.pageUrl && (
+                        <div className="pt-1 border-t border-slate-100 flex justify-end">
+                          <a
+                            href={selectedPixabayItem.pageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
+                          >
+                            <span>View Original</span>
+                            <ExternalLink size={11} />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+
+                    <MediaTagInput
+                      tags={pixabayImportTags}
+                      onChange={setPixabayImportTags}
+                      required={true}
+                      label="Tags when saving to Local Library"
+                      placeholder="Add tag and press Enter..."
+                      helperText="Image will be downloaded & saved permanently to your local MinIO library."
+                    />
+                  </div>
+                ) : (
+                  <div className="text-center py-20 space-y-2 text-slate-400">
+                    <Globe size={32} className="mx-auto text-emerald-300" />
+                    <p className="text-xs font-semibold">Select a stock photo to preview &amp; import</p>
+                    <p className="text-[11px] text-slate-400">
+                      Switch between Unsplash, Pixabay &amp; Openverse. Selected photos are saved to local MinIO.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Pixabay Bottom Bar */}
+            <div className="px-6 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-slate-500">
+                  {pixabayTotalHits > 0 ? (
+                    <>
+                      Page <span className="font-bold text-slate-800">{pixabayPage}</span> /{' '}
+                      <span className="font-bold text-slate-800">{pixabayTotalPages}</span> ({pixabayTotalHits} results)
+                    </>
+                  ) : (
+                    '0 results'
+                  )}
+                </span>
+                <div className="flex items-center gap-1 select-none">
+                  <button
+                    type="button"
+                    disabled={pixabayPage <= 1 || pixabayLoading}
+                    onClick={() => setPixabayPage((p) => Math.max(1, p - 1))}
+                    className="w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition"
+                    title="Previous page"
+                  >
+                    <ChevronLeft size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pixabayPage >= pixabayTotalPages || pixabayLoading}
+                    onClick={() => setPixabayPage((p) => Math.min(pixabayTotalPages, p + 1))}
+                    className="w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition"
+                    title="Next page"
+                  >
+                    <ChevronRight size={13} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={pixabayImporting}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/60 rounded-xl transition cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={handleImportPixabayAndSelect}
+                  disabled={!selectedPixabayItem || pixabayImporting}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                >
+                  {pixabayImporting ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" /> Importing to Library...
+                    </>
+                  ) : (
+                    <>
+                      <Download size={14} /> Import &amp; Insert Image
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
 
         {/* Toolbar: Search, Category Filters, Tag Filters & Upload */}
         <div className="p-4 border-b border-slate-100 space-y-2.5 bg-white">
@@ -907,6 +1376,8 @@ export default function MediaLibraryModal({
             </button>
           </div>
         </div>
+          </>
+        )}
 
         {/* =========================================================================
             SUB-MODAL: MANDATORY TAGGING WHEN UPLOADING NEW IMAGE

@@ -9,12 +9,18 @@ import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.common.exception.ErrorCode;
 import com.heygoodly.portal.common.util.SecurityUtils;
+import com.heygoodly.portal.modules.media.dto.request.ImportPixabayImageRequest;
+import com.heygoodly.portal.modules.media.dto.request.ImportStockImageRequest;
 import com.heygoodly.portal.modules.media.dto.request.MediaQueryCriteria;
 import com.heygoodly.portal.modules.media.dto.request.UpdateMediaTagsRequest;
 import com.heygoodly.portal.modules.media.dto.response.MediaItemResponse;
 import com.heygoodly.portal.modules.media.dto.response.MediaUsageResponse;
+import com.heygoodly.portal.modules.media.dto.response.PixabaySearchResponse;
+import com.heygoodly.portal.modules.media.dto.response.StockSearchResponse;
 import com.heygoodly.portal.modules.media.exception.DuplicateMediaException;
 import com.heygoodly.portal.modules.media.service.MediaService;
+import com.heygoodly.portal.modules.media.service.PixabayMediaService;
+import com.heygoodly.portal.modules.media.service.StockMediaService;
 import com.heygoodly.portal.modules.role.enums.RoleCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -40,6 +46,8 @@ import java.util.List;
 public class MediaAdminController {
 
     private final MediaService mediaService;
+    private final PixabayMediaService pixabayMediaService;
+    private final StockMediaService stockMediaService;
 
     @GetMapping
     @PreAuthorize("isAuthenticated()")
@@ -127,5 +135,54 @@ public class MediaAdminController {
     public ResponseEntity<ApiResponse<java.util.Map<String, Long>>> getTagCounts() {
         java.util.Map<String, Long> tagCounts = mediaService.getTagCounts();
         return ResponseEntity.ok(ApiResponse.ok(tagCounts));
+    }
+
+    @GetMapping("/pixabay/search")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<PixabaySearchResponse>> searchPixabay(
+            @RequestParam(value = "q", required = false, defaultValue = "") String query,
+            @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+            @RequestParam(value = "perPage", required = false, defaultValue = "18") int perPage,
+            @RequestParam(value = "orientation", required = false, defaultValue = "all") String orientation,
+            @RequestParam(value = "imageType", required = false, defaultValue = "photo") String imageType
+    ) {
+        PixabaySearchResponse result = pixabayMediaService.searchImages(query, page, perPage, orientation, imageType);
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @PostMapping("/pixabay/import")
+    @PreAuthorize("hasAuthority('" + PermissionConstants.FILE_UPLOAD + "') or hasAuthority('" + RoleCode.ROLE_SUPER_ADMIN + "')")
+    public ResponseEntity<ApiResponse<MediaItemResponse>> importPixabayImage(
+            @RequestBody ImportPixabayImageRequest request
+    ) {
+        Long currentUserId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));
+        MediaItemResponse response = pixabayMediaService.importImage(request, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok(MessageConstants.CREATED, response));
+    }
+
+    @GetMapping("/stock/search")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<StockSearchResponse>> searchStockMedia(
+            @RequestParam(value = "provider", required = false, defaultValue = "pixabay") String provider,
+            @RequestParam(value = "q", required = false, defaultValue = "") String query,
+            @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+            @RequestParam(value = "perPage", required = false, defaultValue = "18") int perPage,
+            @RequestParam(value = "orientation", required = false, defaultValue = "all") String orientation,
+            @RequestParam(value = "imageType", required = false, defaultValue = "photo") String imageType
+    ) {
+        StockSearchResponse result = stockMediaService.searchImages(provider, query, page, perPage, orientation, imageType);
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @PostMapping("/stock/import")
+    @PreAuthorize("hasAuthority('" + PermissionConstants.FILE_UPLOAD + "') or hasAuthority('" + RoleCode.ROLE_SUPER_ADMIN + "')")
+    public ResponseEntity<ApiResponse<MediaItemResponse>> importStockImage(
+            @RequestBody ImportStockImageRequest request
+    ) {
+        Long currentUserId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));
+        MediaItemResponse response = stockMediaService.importImage(request, currentUserId);
+        return ResponseEntity.ok(ApiResponse.ok(MessageConstants.CREATED, response));
     }
 }

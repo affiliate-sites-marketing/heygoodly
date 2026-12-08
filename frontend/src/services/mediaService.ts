@@ -55,6 +55,83 @@ export interface MediaPageResult {
   isLast: boolean;
 }
 
+export interface PixabayImageItem {
+  id: number;
+  pageUrl: string;
+  type: string;
+  tags: string[];
+  previewUrl: string;
+  webformatUrl: string;
+  largeImageUrl: string;
+  imageWidth: number;
+  imageHeight: number;
+  imageSize: number;
+  views: number;
+  downloads: number;
+  likes: number;
+  user: string;
+  userImageUrl: string;
+}
+
+export interface PixabaySearchResult {
+  total: number;
+  totalHits: number;
+  page: number;
+  perPage: number;
+  totalPages: number;
+  hits: PixabayImageItem[];
+}
+
+export interface ImportPixabayImagePayload {
+  imageUrl: string;
+  pixabayId?: number;
+  fileName?: string;
+  category?: string;
+  tags?: string[];
+  dimensions?: string;
+  forceUpload?: boolean;
+}
+
+export type StockProvider = 'pixabay' | 'unsplash' | 'openverse';
+
+export interface StockImageItem {
+  provider: StockProvider | string;
+  id: string;
+  title: string;
+  pageUrl: string;
+  tags: string[];
+  previewUrl: string;
+  regularUrl: string;
+  fullUrl: string;
+  downloadTrackUrl?: string;
+  width: number;
+  height: number;
+  author: string;
+  authorUrl?: string;
+  license: string;
+}
+
+export interface StockSearchResult {
+  provider: StockProvider | string;
+  total: number;
+  page: number;
+  perPage: number;
+  totalPages: number;
+  hits: StockImageItem[];
+}
+
+export interface ImportStockImagePayload {
+  provider: StockProvider | string;
+  externalId?: string;
+  imageUrl: string;
+  downloadTrackUrl?: string;
+  fileName?: string;
+  category?: string;
+  tags?: string[];
+  dimensions?: string;
+  forceUpload?: boolean;
+}
+
 class MediaService {
   private cachedTagCounts: Record<string, number> | null = null;
   private tagCountsPromise: Promise<Record<string, number>> | null = null;
@@ -195,6 +272,58 @@ class MediaService {
 
   clearTagCountsCache(): void {
     this.cachedTagCounts = null;
+  }
+
+  async searchPixabay(options: {
+    q?: string;
+    page?: number;
+    perPage?: number;
+    orientation?: 'all' | 'horizontal' | 'vertical';
+    imageType?: 'all' | 'photo' | 'illustration' | 'vector';
+  } = {}): Promise<PixabaySearchResult> {
+    const res = await apiClient.get(API_ENDPOINTS.ADMIN.MEDIA_PIXABAY_SEARCH, {
+      params: {
+        q: options.q ?? '',
+        page: options.page ?? 1,
+        perPage: options.perPage ?? 18,
+        orientation: options.orientation ?? 'all',
+        imageType: options.imageType ?? 'photo',
+      },
+    });
+    return res.data?.data;
+  }
+
+  async importPixabayImage(payload: ImportPixabayImagePayload): Promise<MediaItem> {
+    this.clearTagCountsCache();
+    const res = await apiClient.post(API_ENDPOINTS.ADMIN.MEDIA_PIXABAY_IMPORT, payload);
+    return res.data?.data;
+  }
+
+  async searchStockMedia(options: {
+    provider?: StockProvider;
+    q?: string;
+    page?: number;
+    perPage?: number;
+    orientation?: 'all' | 'horizontal' | 'vertical';
+    imageType?: 'all' | 'photo' | 'illustration' | 'vector';
+  } = {}): Promise<StockSearchResult> {
+    const res = await apiClient.get(API_ENDPOINTS.ADMIN.MEDIA_STOCK_SEARCH, {
+      params: {
+        provider: options.provider ?? 'pixabay',
+        q: options.q ?? '',
+        page: options.page ?? 1,
+        perPage: options.perPage ?? 18,
+        orientation: options.orientation ?? 'all',
+        imageType: options.imageType ?? 'photo',
+      },
+    });
+    return res.data?.data;
+  }
+
+  async importStockImage(payload: ImportStockImagePayload): Promise<MediaItem> {
+    this.clearTagCountsCache();
+    const res = await apiClient.post(API_ENDPOINTS.ADMIN.MEDIA_STOCK_IMPORT, payload);
+    return res.data?.data;
   }
 }
 

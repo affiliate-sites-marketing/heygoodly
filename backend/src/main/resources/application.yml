@@ -108,6 +108,14 @@ app:
     default-fallback-url: ${AFFILIATE_DEFAULT_FALLBACK_URL:https://heygoodly.com}
   geoip:
     db-path: ${GEOIP_DB_PATH:deploy/geoip/GeoLite2-Country.mmdb}
+  pixabay:
+    api-key: ${PIXABAY_API_KEY:}
+    api-url: ${PIXABAY_API_URL:https://pixabay.com/api/}
+  unsplash:
+    access-key: ${UNSPLASH_ACCESS_KEY:}
+    api-url: ${UNSPLASH_API_URL:https://api.unsplash.com}
+  openverse:
+    api-url: ${OPENVERSE_API_URL:https://api.openverse.org/v1/images/}
 
 logging:
   level:

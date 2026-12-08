@@ -15,6 +15,7 @@ import {
   Layers,
   Tag,
   ClipboardPaste,
+  Globe,
 } from 'lucide-react';
 import MediaLibraryModal from './MediaLibraryModal';
 import MediaTagInput from './MediaTagInput';
@@ -50,6 +51,7 @@ export default function ImageUpload({
   const [urlInput, setUrlInput] = useState('');
   const [copied, setCopied] = useState(false);
   const [mediaModalOpen, setMediaModalOpen] = useState(false);
+  const [mediaModalInitialTab, setMediaModalInitialTab] = useState<'library' | 'pixabay'>('library');
   const [imgLoadError, setImgLoadError] = useState(false);
   const [imgLoading, setImgLoading] = useState(false);
   const previewImgRef = useRef<HTMLImageElement>(null);
@@ -346,12 +348,27 @@ export default function ImageUpload({
           </button>
           <button
             type="button"
-            onClick={() => setMediaModalOpen(true)}
+            onClick={() => {
+              setMediaModalInitialTab('library');
+              setMediaModalOpen(true);
+            }}
             className="h-7 px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer text-indigo-700 bg-indigo-50/90 hover:bg-indigo-100/80 border border-indigo-200/60 shadow-2xs"
             title="Open Digital Media Library"
           >
             <Layers size={13} className="text-indigo-600" />
             <span>Library</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMediaModalInitialTab('pixabay');
+              setMediaModalOpen(true);
+            }}
+            className="h-7 px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer text-emerald-700 bg-emerald-50/90 hover:bg-emerald-100/80 border border-emerald-200/60 shadow-2xs"
+            title="Search Free Stock Photos (Pixabay, Unsplash, Openverse)"
+          >
+            <Globe size={13} className="text-emerald-600" />
+            <span>Online Stock</span>
           </button>
         </div>
       </div>
@@ -413,11 +430,26 @@ export default function ImageUpload({
             </button>
             <button
               type="button"
-              onClick={() => setMediaModalOpen(true)}
+              onClick={() => {
+                setMediaModalInitialTab('library');
+                setMediaModalOpen(true);
+              }}
               className="h-8 px-3 inline-flex items-center justify-center gap-1.5 bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold rounded-xl shadow-sm transition cursor-pointer"
             >
               <Layers size={13} />
               <span>Library</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMediaModalInitialTab('pixabay');
+                setMediaModalOpen(true);
+              }}
+              className="h-8 px-3 inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition cursor-pointer"
+              title="Search Free Stock Photos (Pixabay, Unsplash, Openverse)"
+            >
+              <Globe size={13} />
+              <span>Online Stock</span>
             </button>
             <button
               type="button"
@@ -639,6 +671,7 @@ export default function ImageUpload({
           setError(null);
         }}
         defaultFolder={folder as any}
+        initialTab={mediaModalInitialTab}
       />
     </div>
   );
