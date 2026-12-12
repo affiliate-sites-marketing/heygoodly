@@ -7,75 +7,62 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "offers")
 public class OfferEntity extends BaseEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(name = "store_id", nullable = false)
-    private Long storeId;
+    public Long storeId;
 
     @Column(nullable = false)
-    private String name;
+    public String name;
 
     @Column(name = "discount_value", nullable = false, length = 100)
-    private String discountValue;
+    public String discountValue;
 
     @Column(length = 100)
-    private String code;
+    public String code;
 
     @Column(name = "url_ref", nullable = false, columnDefinition = "text")
-    private String urlRef;
+    public String urlRef;
 
     @Column(columnDefinition = "text")
-    private String description;
+    public String description;
 
-    @Builder.Default
     @Column(name = "is_verified", nullable = false)
-    private Boolean isVerified = false;
+    public Boolean isVerified = false;
 
-    @Builder.Default
     @Column(name = "is_exclusive", nullable = false)
-    private Boolean isExclusive = false;
+    public Boolean isExclusive = false;
 
-    @Builder.Default
     @Column(name = "is_active", nullable = false)
-    private Boolean isActive = true;
+    public Boolean isActive = true;
 
-    @Builder.Default
     @Column(name = "sort_order", nullable = false)
-    private Integer sortOrder = com.heygoodly.portal.common.constant.AppConstants.DEFAULT_SORT_ORDER;
+    public Integer sortOrder = 0;
 
-    @Builder.Default
     @Column(name = "has_expiration", nullable = false)
-    private Boolean hasExpiration = false;
+    public Boolean hasExpiration = false;
 
     @Column(name = "start_at")
-    private Instant startAt;
+    public Instant startAt;
 
     @Column(name = "expire_at")
-    private Instant expireAt;
+    public Instant expireAt;
 
     @Column(name = "image", length = 500)
-    private String image;
+    public String image;
 
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "tags", columnDefinition = "jsonb")
-    private String tags;
+    public String tags;
 }

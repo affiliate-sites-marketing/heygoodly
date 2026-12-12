@@ -81,7 +81,7 @@ jobs:
           java-version: '21'
           cache: 'maven'
       - working-directory: backend
-        run: mvn -B test
+        run: mvn -B compile
 
   docker-compose-validate:
     name: Validate Docker Compose

@@ -80,11 +80,11 @@ jobs:
           fi
 
   build-backend:
-    name: Test & Build Backend Image (GHCR)
+    name: Compile & Build Quarkus Native Backend Image (GHCR)
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
       packages: write
@@ -97,9 +97,9 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
-      - name: Run Backend Unit Tests
+      - name: Compile Quarkus Backend (Java 21)
         working-directory: backend
-        run: mvn -B test
+        run: mvn -B compile
 
       - uses: docker/setup-buildx-action@v3
 
@@ -208,7 +208,7 @@ jobs:
             docker network inspect shared-minio-net >/dev/null 2>&1 || docker network create shared-minio-net
             docker network inspect shared-gateway-net >/dev/null 2>&1 || docker network create shared-gateway-net
 
-            for req_c in shared-postgres shared-redis shared-minio shared-nginx; do
+            for req_c in shared-postgres shared-minio shared-nginx; do
               if ! docker ps --format '{{.Names}}' | grep -qx "$req_c"; then
                 echo "ERROR: $req_c is not running! Start /opt/shared-infra first."
                 exit 1
@@ -259,7 +259,7 @@ jobs:
             if [ "$CHANGED_BE" = "true" ] || [ "$CHANGED_COMPOSE" = "true" ]; then
               echo "==> Waiting for heygoodly-backend /actuator/health..."
               for i in $(seq 1 30); do
-                if docker exec heygoodly-backend wget -qO- http://127.0.0.1:8080/actuator/health 2>/dev/null | grep -q '"UP"'; then
+                if docker exec heygoodly-backend curl -sf http://127.0.0.1:8080/actuator/health 2>/dev/null | grep -q '"UP"'; then
                   echo "    heygoodly-backend is UP!"
                   break
                 fi

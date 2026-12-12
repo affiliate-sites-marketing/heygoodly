@@ -1,28 +1,30 @@
-FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+# =============================================================================
+# Stage 1: Build GraalVM / Mandrel Native Binary (Quarkus 3.17.6 + JDK 21)
+# =============================================================================
+FROM quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-21 AS builder
+USER root
 WORKDIR /app
+
+COPY --from=maven:3.9.9-eclipse-temurin-21-alpine /usr/share/maven /usr/share/maven
+ENV PATH="/usr/share/maven/bin:${PATH}"
+
 COPY pom.xml .
-ENV MAVEN_OPTS="-Djava.net.preferIPv4Stack=true"
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn dependency:go-offline -B -Djava.net.preferIPv4Stack=true
+RUN mvn -B dependency:go-offline
+
 COPY src ./src
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn package -DskipTests -B -Djava.net.preferIPv4Stack=true \
- && java -Djarmode=tools -jar target/*.jar extract --layers --destination extracted \
- && mv extracted/application/*.jar extracted/application/app.jar
+RUN mvn -B package -Dnative -DskipTests \
+    -Dquarkus.native.additional-build-args="-H:+ReportExceptionStackTraces,-J-Xmx4g"
 
-FROM eclipse-temurin:21-jre-alpine
-WORKDIR /app
+# =============================================================================
+# Stage 2: Ultra-Tiny Quarkus Native Runtime (~35-45 MB RAM, ~0.06s boot, curl)
+# =============================================================================
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.4
+WORKDIR /work/
 
-RUN addgroup -S spring && adduser -S spring -G spring \
- && mkdir -p /var/www/heygoodly/uploads \
- && chown -R spring:spring /app /var/www/heygoodly/uploads
-
-COPY --from=builder --chown=spring:spring /app/extracted/dependencies/ ./
-COPY --from=builder --chown=spring:spring /app/extracted/spring-boot-loader/ ./
-COPY --from=builder --chown=spring:spring /app/extracted/snapshot-dependencies/ ./
-COPY --from=builder --chown=spring:spring /app/extracted/application/ ./
-
-USER spring
+RUN chown 1001 /work && chmod "g+rwX" /work && chown 1001:root /work
+COPY --from=builder --chown=1001:root --chmod=0755 /app/target/*-runner /work/application
 
 EXPOSE 8080
-ENTRYPOINT ["java", "-Djava.net.preferIPv4Stack=true", "-XX:+UseStringDeduplication", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+USER 1001
+
+ENTRYPOINT ["./application", "-Dquarkus.http.host=0.0.0.0", "-Xmx96m"]

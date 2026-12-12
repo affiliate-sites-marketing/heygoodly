@@ -1,24 +1,38 @@
 package com.heygoodly.portal.modules.category.repository;
 
 import com.heygoodly.portal.modules.category.entity.CategoryEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.stereotype.Repository;
+import io.quarkus.hibernate.orm.panache.PanacheRepository;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.Optional;
 
-@Repository
-public interface CategoryRepository extends JpaRepository<CategoryEntity, Long>, JpaSpecificationExecutor<CategoryEntity> {
-    Optional<CategoryEntity> findBySlug(String slug);
-    Optional<CategoryEntity> findBySlugAndIsDeletedFalse(String slug);
-    Optional<CategoryEntity> findFirstByNameIgnoreCaseAndIsDeletedFalse(String name);
-    List<CategoryEntity> findBySlugInAndIsDeletedFalse(java.util.Collection<String> slugs);
-    boolean existsBySlugAndIsDeletedFalse(String slug);
-    boolean existsBySlugAndIdNotAndIsDeletedFalse(String slug, Long id);
-    List<CategoryEntity> findByIsActiveTrueAndIsDeletedFalseOrderBySortOrderAscCreatedAtDescIdDesc();
-    List<CategoryEntity> findByTypeAndIsActiveTrueAndIsDeletedFalseOrderBySortOrderAscCreatedAtDescIdDesc(String type);
-    List<CategoryEntity> findByShowOnHomeTrueAndIsActiveTrueAndIsDeletedFalseOrderBySortOrderAscCreatedAtDescIdDesc();
-    long countByIsDeletedFalse();
-    long countByIsActiveTrueAndIsDeletedFalse();
+@ApplicationScoped
+public class CategoryRepository implements PanacheRepository<CategoryEntity> {
+
+    public long countAllNotDeleted() {
+        return count("isDeleted = false");
+    }
+
+    public Optional<CategoryEntity> findActiveById(Long id) {
+        return find("id = ?1 and isDeleted = false", id).firstResultOptional();
+    }
+
+    public Optional<CategoryEntity> findPublicBySlug(String slug) {
+        return find("slug = ?1 and isDeleted = false and isActive = true", slug).firstResultOptional();
+    }
+
+    public List<CategoryEntity> findHomeCategories() {
+        return list("isDeleted = false and isActive = true and showOnHome = true", Sort.by("sortOrder").and("id"));
+    }
+
+    public List<CategoryEntity> findByIds(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return list("id in ?1", ids);
+    }
+
+    public List<Long> findIdsBySlug(String slug) {
+        return list("slug = ?1 and isDeleted = false", slug).stream().map(c -> c.id).toList();
+    }
 }

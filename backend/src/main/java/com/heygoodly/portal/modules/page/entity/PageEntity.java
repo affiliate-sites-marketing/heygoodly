@@ -7,48 +7,36 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "pages")
 public class PageEntity extends BaseEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(nullable = false, length = 200)
-    private String title;
+    public String title;
 
     @Column(nullable = false, unique = true, length = 200)
-    private String slug;
+    public String slug;
 
     @Column(length = 500)
-    private String image;
+    public String image;
 
     @Column(nullable = false, columnDefinition = "text")
-    private String content;
+    public String content;
 
-    @Builder.Default
     @Column(name = "is_active", nullable = false)
-    private Boolean isActive = true;
+    public Boolean isActive = true;
 
-    @Builder.Default
     @Column(name = "sort_order", nullable = false)
-    private Integer sortOrder = com.heygoodly.portal.common.constant.AppConstants.DEFAULT_SORT_ORDER;
+    public Integer sortOrder = 0;
 
     @Column(name = "meta_title")
-    private String metaTitle;
+    public String metaTitle;
 
     @Column(name = "meta_description", columnDefinition = "text")
-    private String metaDescription;
+    public String metaDescription;
 }

@@ -1,11 +1,4 @@
-target
-.git
-.idea
-.vscode
-.mvn
-*.iml
-*.md
+target/
+.git/
 *.log
-logs
-deploy
 .DS_Store

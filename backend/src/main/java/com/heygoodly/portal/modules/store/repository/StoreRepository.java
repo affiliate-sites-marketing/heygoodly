@@ -1,52 +1,63 @@
 package com.heygoodly.portal.modules.store.repository;
 
 import com.heygoodly.portal.modules.store.entity.StoreEntity;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
+import io.quarkus.hibernate.orm.panache.PanacheRepository;
+import io.quarkus.panache.common.Page;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.Optional;
 
-@Repository
-public interface StoreRepository extends JpaRepository<StoreEntity, Long>, JpaSpecificationExecutor<StoreEntity> {
-    Optional<StoreEntity> findBySlugAndIsDeletedFalse(String slug);
-    boolean existsBySlugAndIsDeletedFalse(String slug);
-    boolean existsBySlugAndIdNotAndIsDeletedFalse(String slug, Long id);
+@ApplicationScoped
+public class StoreRepository implements PanacheRepository<StoreEntity> {
 
-    @Query("SELECT s.categoryId, COUNT(s) FROM StoreEntity s WHERE s.isActive = true AND s.isDeleted = false AND s.categoryId IS NOT NULL GROUP BY s.categoryId")
-    List<Object[]> countActiveStoresGroupedByCategory();
+    public long countActive() {
+        return count("isDeleted = false and isActive = true");
+    }
 
-    @Query("SELECT COUNT(s) FROM StoreEntity s WHERE s.isActive = true AND s.isDeleted = false AND s.categoryId = :categoryId")
-    long countActiveByCategoryId(@Param("categoryId") Long categoryId);
+    public long countAllNotDeleted() {
+        return count("isDeleted = false");
+    }
 
-    @Modifying
-    @Query("UPDATE StoreEntity s SET s.afVisitCount = s.afVisitCount + 1 WHERE s.id = :id")
-    void incrementVisitCount(@Param("id") Long id);
+    public long countFeatured() {
+        return count("isDeleted = false and isFeatured = true");
+    }
 
-    @Modifying
-    @Query("UPDATE StoreEntity s SET s.categoryId = :targetCategoryId WHERE s.categoryId = :sourceCategoryId AND s.isDeleted = false")
-    int reassignCategory(@Param("sourceCategoryId") Long sourceCategoryId, @Param("targetCategoryId") Long targetCategoryId);
+    public Optional<StoreEntity> findActiveById(Long id) {
+        return find("id = ?1 and isDeleted = false", id).firstResultOptional();
+    }
 
-    long countByIsActiveTrueAndIsDeletedFalse();
+    public Optional<StoreEntity> findPublicBySlug(String slug) {
+        return find("slug = ?1 and isDeleted = false and isActive = true", slug).firstResultOptional();
+    }
 
-    long countByIsActiveTrueAndIsFeaturedTrueAndIsDeletedFalse();
+    public List<StoreEntity> findTopByVisits(int limit) {
+        return find("isDeleted = false", Sort.by("afVisitCount", Sort.Direction.Descending).and("id", Sort.Direction.Descending))
+                .page(Page.of(0, limit))
+                .list();
+    }
 
-    @Query("SELECT COUNT(s), COALESCE(SUM(CASE WHEN s.isFeatured = true THEN 1L ELSE 0L END), 0L) " +
-           "FROM StoreEntity s WHERE s.isActive = true AND s.isDeleted = false")
-    List<Object[]> summarizeActiveStores();
+    public List<StoreEntity> findAllNotDeleted() {
+        return list("isDeleted = false");
+    }
 
-    @Query("SELECT COALESCE(SUM(s.afVisitCount), 0) FROM StoreEntity s WHERE s.isDeleted = false")
-    long sumTotalClicks();
+    public List<StoreEntity> findByIds(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return list("id in ?1", ids);
+    }
 
-    Page<StoreEntity> findByIsActiveTrueAndIsDeletedFalse(Pageable pageable);
+    public List<Long> findIdsBySlug(String slug) {
+        return list("slug = ?1 and isDeleted = false", slug).stream().map(s -> s.id).toList();
+    }
 
-    @Query("SELECT s FROM StoreEntity s WHERE s.isActive = true AND s.isDeleted = false AND " +
-           "(LOWER(s.name) LIKE LOWER(CONCAT('%', :query, '%')) OR LOWER(s.slug) LIKE LOWER(CONCAT('%', :query, '%')))")
-    Page<StoreEntity> searchActiveStores(@Param("query") String query, Pageable pageable);
+    public java.util.Map<Long, Long> countActiveByCategoryIds(java.util.Collection<Long> categoryIds) {
+        java.util.Map<Long, Long> map = new java.util.HashMap<>();
+        if (categoryIds == null || categoryIds.isEmpty()) return map;
+        getEntityManager()
+                .createQuery("SELECT s.categoryId, COUNT(s) FROM StoreEntity s WHERE s.isDeleted = false AND s.isActive = true AND s.categoryId IN :ids GROUP BY s.categoryId", Object[].class)
+                .setParameter("ids", categoryIds).getResultList()
+                .forEach(r -> map.put((Long) r[0], (Long) r[1]));
+        return map;
+    }
 }

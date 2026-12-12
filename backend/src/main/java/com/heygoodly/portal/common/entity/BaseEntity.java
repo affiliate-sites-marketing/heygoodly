@@ -4,27 +4,23 @@ import jakarta.persistence.Column;
 import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
-import lombok.Getter;
-import lombok.Setter;
 
 import java.time.Instant;
 
-@Getter
-@Setter
 @MappedSuperclass
 public abstract class BaseEntity {
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
+    public Instant createdAt;
 
     @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
+    public Instant updatedAt;
 
     @Column(name = "created_by", length = 100)
-    private String createdBy;
+    public String createdBy;
 
     @Column(name = "is_deleted", nullable = false)
-    private Boolean isDeleted = false;
+    public Boolean isDeleted = false;
 
     @PrePersist
     protected void onCreate() {

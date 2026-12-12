@@ -7,43 +7,28 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "store_faq_templates")
 public class StoreFaqTemplateEntity extends BaseEntity {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    public Long id;
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Builder.Default
     @Column(nullable = false, length = 50)
-    private String category = "promo";
+    public String category = "promo";
 
     @Column(nullable = false, length = 180)
-    private String title;
+    public String title;
 
     @Column(name = "question_template", nullable = false, columnDefinition = "text")
-    private String questionTemplate;
+    public String questionTemplate;
 
     @Column(name = "answer_template", nullable = false, columnDefinition = "text")
-    private String answerTemplate;
+    public String answerTemplate;
 
-    @Builder.Default
     @Column(name = "is_default", nullable = false)
-    private Boolean isDefault = false;
+    public Boolean isDefault = false;
 
-    @Builder.Default
     @Column(name = "sort_order", nullable = false)
-    private Integer sortOrder = 100;
+    public Integer sortOrder = 100;
 }

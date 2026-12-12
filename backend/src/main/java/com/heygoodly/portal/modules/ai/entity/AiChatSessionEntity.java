@@ -7,45 +7,33 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 @Entity
 @Table(name = "ai_chat_sessions")
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 public class AiChatSessionEntity extends BaseEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(name = "user_email", nullable = false, length = 150)
-    private String userEmail;
+    public String userEmail;
 
-    @Column(name = "title", nullable = false, length = 255)
-    private String title;
+    @Column(nullable = false, length = 255)
+    public String title;
 
     @Column(name = "config_id")
-    private Long configId;
+    public Long configId;
 
-    @Column(name = "model", length = 200)
-    private String model;
+    @Column(length = 200)
+    public String model;
 
-    @Builder.Default
     @Column(name = "is_pinned", nullable = false)
-    private Boolean isPinned = false;
+    public Boolean isPinned = false;
 
-    @Builder.Default
-    @Column(name = "persona", length = 60)
-    private String persona = "general";
+    @Column(length = 60)
+    public String persona = "general";
 
-    @Column(name = "system_prompt", columnDefinition = "TEXT")
-    private String systemPrompt;
+    @Column(name = "system_prompt", columnDefinition = "text")
+    public String systemPrompt;
 }

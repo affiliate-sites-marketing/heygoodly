@@ -6,37 +6,27 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "permissions")
 public class PermissionEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(nullable = false, length = 100)
-    private String module;
+    public String module;
 
     @Column(nullable = false, length = 100)
-    private String action;
+    public String action;
 
     @Column(nullable = false, unique = true, length = 100)
-    private String code;
+    public String code;
 
     @Column(nullable = false, length = 150)
-    private String name;
+    public String name;
 
     @Column(length = 500)
-    private String description;
+    public String description;
 }

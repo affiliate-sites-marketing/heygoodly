@@ -7,66 +7,55 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.time.Instant;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "affiliate_clicks")
 public class AffiliateClickEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(name = "click_code", nullable = false, unique = true, length = 64)
-    private String clickCode;
+    public String clickCode;
 
     @Column(name = "store_id")
-    private Long storeId;
+    public Long storeId;
 
     @Column(name = "offer_id")
-    private Long offerId;
+    public Long offerId;
 
     @Column(name = "target_url", nullable = false, columnDefinition = "text")
-    private String targetUrl;
+    public String targetUrl;
 
     @Column(name = "user_ip", length = 50)
-    private String userIp;
+    public String userIp;
 
     @Column(name = "user_agent", columnDefinition = "text")
-    private String userAgent;
+    public String userAgent;
 
     @Column(name = "referer_url", columnDefinition = "text")
-    private String refererUrl;
+    public String refererUrl;
 
     @Column(name = "utm_source", length = 100)
-    private String utmSource;
+    public String utmSource;
 
     @Column(name = "utm_medium", length = 100)
-    private String utmMedium;
+    public String utmMedium;
 
     @Column(name = "utm_campaign", length = 100)
-    private String utmCampaign;
+    public String utmCampaign;
 
     @Column(name = "utm_term", length = 100)
-    private String utmTerm;
+    public String utmTerm;
 
     @Column(name = "utm_content", length = 100)
-    private String utmContent;
+    public String utmContent;
 
-    @Builder.Default
     @Column(name = "created_at", nullable = false)
-    private Instant createdAt = Instant.now();
+    public Instant createdAt = Instant.now();
 
     @PrePersist
     public void prePersist() {
@@ -75,4 +64,3 @@ public class AffiliateClickEntity {
         }
     }
 }
-

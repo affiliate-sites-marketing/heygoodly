@@ -1,61 +1,57 @@
 package com.heygoodly.portal.modules.offer.repository;
 
 import com.heygoodly.portal.modules.offer.entity.OfferEntity;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
+import io.quarkus.hibernate.orm.panache.PanacheRepository;
+import io.quarkus.panache.common.Page;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
-@Repository
-public interface OfferRepository extends JpaRepository<OfferEntity, Long>, JpaSpecificationExecutor<OfferEntity> {
-    List<OfferEntity> findByStoreIdAndIsActiveTrueAndIsDeletedFalseOrderBySortOrderAscCreatedAtDescIdDesc(Long storeId);
+@ApplicationScoped
+public class OfferRepository implements PanacheRepository<OfferEntity> {
 
-    @Query("SELECT o FROM OfferEntity o WHERE o.storeId = :storeId AND o.isActive = true AND o.isDeleted = false AND o.isVerified = true ORDER BY o.sortOrder ASC, o.createdAt DESC, o.id DESC")
-    List<OfferEntity> findVerifiedByStoreId(@Param("storeId") Long storeId);
+    public long countAllNotDeleted() {
+        return count("isDeleted = false");
+    }
 
-    @Query("SELECT o FROM OfferEntity o WHERE o.storeId = :storeId AND o.isActive = true AND o.isDeleted = false AND o.code IS NOT NULL AND o.code <> '' ORDER BY o.sortOrder ASC, o.createdAt DESC, o.id DESC")
-    List<OfferEntity> findCodesByStoreId(@Param("storeId") Long storeId);
+    public long countActive() {
+        return count("isDeleted = false and isActive = true");
+    }
 
-    @Query("SELECT o FROM OfferEntity o WHERE o.storeId = :storeId AND o.isActive = true AND o.isDeleted = false AND (o.code IS NULL OR o.code = '') ORDER BY o.sortOrder ASC, o.createdAt DESC, o.id DESC")
-    List<OfferEntity> findDealsByStoreId(@Param("storeId") Long storeId);
+    public long countActiveCouponCodes() {
+        return count("isDeleted = false and isActive = true and code is not null and trim(code) <> ''");
+    }
 
-    long countByStoreIdAndIsActiveTrueAndIsDeletedFalse(Long storeId);
+    public long countVerified() {
+        return count("isDeleted = false and isVerified = true");
+    }
 
-    @Query("SELECT o.storeId, COUNT(o.id) FROM OfferEntity o WHERE o.storeId IN :storeIds AND o.isActive = true AND o.isDeleted = false GROUP BY o.storeId")
-    List<Object[]> countActiveOffersByStoreIds(@Param("storeIds") java.util.Collection<Long> storeIds);
+    public long countExclusive() {
+        return count("isDeleted = false and isExclusive = true");
+    }
 
-    long countByIsActiveTrueAndIsDeletedFalse();
+    public Optional<OfferEntity> findActiveById(Long id) {
+        return find("id = ?1 and isDeleted = false", id).firstResultOptional();
+    }
 
-    long countByIsActiveTrueAndIsVerifiedTrueAndIsDeletedFalse();
+    public List<OfferEntity> findTopActive(int limit) {
+        return find("isDeleted = false and isActive = true", Sort.by("sortOrder").and("id", Sort.Direction.Descending))
+                .page(Page.of(0, limit))
+                .list();
+    }
 
-    @Query("SELECT COUNT(o) FROM OfferEntity o WHERE o.isActive = true AND o.isDeleted = false AND o.code IS NOT NULL AND o.code <> ''")
-    long countCouponCodes();
-
-    @Query("SELECT COUNT(o) FROM OfferEntity o WHERE o.isActive = true AND o.isDeleted = false AND (o.code IS NULL OR o.code = '')")
-    long countDeals();
-
-    @Query("SELECT COUNT(o), " +
-           "COALESCE(SUM(CASE WHEN o.code IS NOT NULL AND o.code <> '' THEN 1L ELSE 0L END), 0L), " +
-           "COALESCE(SUM(CASE WHEN o.code IS NULL OR o.code = '' THEN 1L ELSE 0L END), 0L), " +
-           "COALESCE(SUM(CASE WHEN o.isVerified = true THEN 1L ELSE 0L END), 0L) " +
-           "FROM OfferEntity o WHERE o.isActive = true AND o.isDeleted = false")
-    List<Object[]> summarizeActiveOffers();
-
-    Page<OfferEntity> findByIsActiveTrueAndIsDeletedFalse(Pageable pageable);
-
-    Page<OfferEntity> findByStoreIdAndIsDeletedFalse(Long storeId, Pageable pageable);
-
-    @Modifying
-    @Query("UPDATE OfferEntity o SET o.sortOrder = o.sortOrder + 1 WHERE o.storeId = :storeId AND o.isDeleted = false AND o.sortOrder >= 1 AND o.sortOrder < 9999")
-    int shiftSortOrdersDown(@Param("storeId") Long storeId);
-
-    @Modifying
-    @Query("UPDATE OfferEntity o SET o.isDeleted = true, o.isActive = false WHERE o.storeId = :storeId AND o.isDeleted = false")
-    int softDeleteByStoreId(@Param("storeId") Long storeId);
+    public Map<Long, Long> countActiveByStoreIds() {
+        Map<Long, Long> map = new HashMap<>();
+        List<Object[]> rows = getEntityManager().createQuery(
+                "SELECT o.storeId, COUNT(o) FROM OfferEntity o WHERE o.isDeleted = false AND o.isActive = true GROUP BY o.storeId",
+                Object[].class).getResultList();
+        for (Object[] r : rows) {
+            map.put((Long) r[0], (Long) r[1]);
+        }
+        return map;
+    }
 }

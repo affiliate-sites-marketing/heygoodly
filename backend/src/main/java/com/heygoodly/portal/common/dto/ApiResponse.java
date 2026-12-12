@@ -14,7 +14,6 @@ public record ApiResponse<T>(
         Map<String, String> errors,
         Instant timestamp
 ) {
-
     public static <T> ApiResponse<T> ok(T data) {
         return new ApiResponse<>(true, "SUCCESS", "Success", data, null, Instant.now());
     }
@@ -33,10 +32,6 @@ public record ApiResponse<T>(
 
     public static <T> ApiResponse<T> created(T data) {
         return new ApiResponse<>(true, "CREATED", "Created successfully", data, null, Instant.now());
-    }
-
-    public static <T> ApiResponse<T> created(String message, T data) {
-        return new ApiResponse<>(true, "CREATED", message, data, null, Instant.now());
     }
 
     public static <T> ApiResponse<T> error(String code, String message) {

@@ -5,51 +5,44 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.time.Instant;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "user_login_records")
 public class UserLoginRecordEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    public Long id;
 
     @Column(name = "user_id", nullable = false)
-    private Long userId;
+    public Long userId;
 
     @Column(name = "ip_address", nullable = false, length = 50)
-    private String ipAddress;
+    public String ipAddress = "127.0.0.1";
 
     @Column(length = 150)
-    private String location;
+    public String location;
 
     @Column(length = 255)
-    private String device;
+    public String device;
 
     @Column(name = "auth_method", nullable = false, length = 50)
-    private String authMethod;
+    public String authMethod = "PASSWORD";
 
     @Column(nullable = false, length = 50)
-    private String status;
+    public String status = "ACTIVE";
 
     @Column(length = 50)
-    private String duration;
+    public String duration;
 
-    @Builder.Default
     @Column(name = "created_at", nullable = false)
-    private Instant createdAt = Instant.now();
-}
+    public Instant createdAt = Instant.now();
 
+    @PrePersist
+    protected void onCreate() {
+        if (this.createdAt == null) this.createdAt = Instant.now();
+    }
+}

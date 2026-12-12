@@ -20,27 +20,22 @@ services:
       dockerfile: Dockerfile
     container_name: ${APP_SLUG:-heygoodly}-backend
     restart: unless-stopped
-    mem_limit: 768m
+    mem_limit: 256m
     logging: *default-logging
     env_file:
       - path: .env
         required: false
     environment:
-      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx448m -XX:+UseSerialGC -Xss256k -XX:MaxMetaspaceSize=160m}
+      APP_SLUG: ${APP_SLUG:-heygoodly}
+      SERVER_PORT: 8080
+      VERTX_EVENT_LOOPS: ${VERTX_EVENT_LOOPS:-2}
       MALLOC_ARENA_MAX: 2
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       DB_HOST: ${DB_HOST:-shared-postgres}
       DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${POSTGRES_DB:-heygoodly_db}
       DB_USER: ${POSTGRES_USER:-heygoodly_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-8}
-      DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-2}
-      JPA_DDL_AUTO: ${JPA_DDL_AUTO:-validate}
-      REDIS_HOST: ${REDIS_HOST:-shared-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}
-      SPRING_DATA_REDIS_DATABASE: ${REDIS_DATABASE:-0}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://shared-minio:9000}
       MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL:-http://localhost:80/media}
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
@@ -73,11 +68,11 @@ services:
       - shared-gateway-net
       - shared-minio-net
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/actuator/health || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 10
-      start_period: 60s
+      retries: 5
+      start_period: 10s
 
   frontend:
     image: ${FRONTEND_IMAGE:-ghcr.io/affiliate-sites-marketing/heygoodly-frontend:latest}

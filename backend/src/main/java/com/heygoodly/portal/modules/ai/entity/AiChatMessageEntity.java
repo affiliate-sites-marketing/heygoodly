@@ -7,61 +7,49 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.time.Instant;
 
 @Entity
 @Table(name = "ai_chat_messages")
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 public class AiChatMessageEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(name = "session_id", nullable = false)
-    private Long sessionId;
+    public Long sessionId;
 
-    @Column(name = "role", nullable = false, length = 20)
-    private String role;
+    @Column(nullable = false, length = 20)
+    public String role;
 
-    @Column(name = "content", nullable = false, columnDefinition = "TEXT")
-    private String content;
+    @Column(nullable = false, columnDefinition = "text")
+    public String content;
 
-    @Column(name = "provider", length = 60)
-    private String provider;
+    @Column(length = 60)
+    public String provider;
 
-    @Column(name = "model", length = 200)
-    private String model;
+    @Column(length = 200)
+    public String model;
 
     @Column(name = "latency_ms")
-    private Long latencyMs;
+    public Long latencyMs;
 
     @Column(name = "prompt_tokens")
-    private Integer promptTokens;
+    public Integer promptTokens;
 
     @Column(name = "completion_tokens")
-    private Integer completionTokens;
+    public Integer completionTokens;
 
     @Column(name = "total_tokens")
-    private Integer totalTokens;
+    public Integer totalTokens;
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
+    public Instant createdAt;
 
     @PrePersist
     protected void onCreate() {
-        if (this.createdAt == null) {
-            this.createdAt = Instant.now();
-        }
+        if (this.createdAt == null) this.createdAt = Instant.now();
     }
 }

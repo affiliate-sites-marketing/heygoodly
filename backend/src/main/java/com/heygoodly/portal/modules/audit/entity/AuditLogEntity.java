@@ -7,70 +7,56 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
-@Getter
-@Setter
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "audit_logs")
 public class AuditLogEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    public Long id;
 
     @Column(name = "user_id")
-    private Long userId;
+    public Long userId;
 
     @Column(name = "user_email", length = 150)
-    private String userEmail;
+    public String userEmail;
 
     @Column(nullable = false, length = 50)
-    private String action;
+    public String action;
 
     @Column(nullable = false, length = 50)
-    private String module;
+    public String module;
 
     @Column(name = "resource_id", length = 100)
-    private String resourceId;
+    public String resourceId;
 
     @Column(name = "resource_name", length = 255)
-    private String resourceName;
+    public String resourceName;
 
     @Column(name = "ip_address", length = 50)
-    private String ipAddress;
+    public String ipAddress;
 
     @Column(length = 255)
-    private String device;
+    public String device;
 
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "changes", columnDefinition = "jsonb")
-    private String changes;
+    public String changes;
 
-    @Builder.Default
     @Column(nullable = false, length = 20)
-    private String status = "SUCCESS";
+    public String status = "SUCCESS";
 
     @Column(name = "created_at", nullable = false)
-    private Instant createdAt;
+    public Instant createdAt;
 
     @PrePersist
     protected void onCreate() {
-        if (this.createdAt == null) {
-            this.createdAt = Instant.now();
-        }
-        if (this.status == null || this.status.isBlank()) {
-            this.status = "SUCCESS";
-        }
+        if (this.createdAt == null) this.createdAt = Instant.now();
+        if (this.status == null || this.status.isBlank()) this.status = "SUCCESS";
     }
 }
-
