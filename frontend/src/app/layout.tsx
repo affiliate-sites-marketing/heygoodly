@@ -21,6 +21,7 @@ const newsreader = Newsreader({
 import { SITE_SLUG, SITE_URL } from '@/constants/site';
 import { parseCustomHeadHtml } from '@/components/seo/parseCustomHeadHtml';
 import TrackingScripts from '@/components/seo/TrackingScripts';
+import AdAttributionTracker from '@/components/seo/AdAttributionTracker';
 import BrandEntityJsonLd from '@/components/seo/BrandEntityJsonLd';
 import { getBrandCssVariablesStyle, resolveBrandPalette } from '@/lib/brandTheme';
 
@@ -152,6 +153,7 @@ export default async function RootLayout({
       <body className={`${inter.className} min-h-screen bg-[#F8F8F6] text-[#171717] antialiased selection:bg-brand-primary selection:text-white transition-colors duration-200`}>
         <BrandEntityJsonLd settings={map} />
         <TrackingScripts settings={map} />
+        <AdAttributionTracker />
         {customHeadNodes}
         <ThemeProvider initialSettings={map} initialTheme={isDarkTheme ? 'dark' : 'light'}>
           <QueryProvider>

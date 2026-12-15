@@ -1,0 +1,851 @@
+package com.heygoodly.portal.modules.ai.automation.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.ai.automation.entity.AiAutomationJobEntity;
+import com.heygoodly.portal.modules.ai.automation.entity.AiNewsSourceEntity;
+import com.heygoodly.portal.modules.ai.automation.entity.AiPromptSettingsEntity;
+import com.heygoodly.portal.modules.ai.automation.entity.AiWritingRuleEntity;
+import com.heygoodly.portal.modules.ai.automation.repository.AiAutomationJobRepository;
+import com.heygoodly.portal.modules.ai.automation.repository.AiNewsSourceRepository;
+import com.heygoodly.portal.modules.ai.automation.repository.AiPromptSettingsRepository;
+import com.heygoodly.portal.modules.ai.automation.repository.AiWritingRuleRepository;
+import com.heygoodly.portal.modules.offer.entity.OfferEntity;
+import com.heygoodly.portal.modules.offer.repository.OfferRepository;
+import com.heygoodly.portal.modules.post.entity.PostEntity;
+import com.heygoodly.portal.modules.post.repository.PostRepository;
+import com.heygoodly.portal.modules.media.service.MinioStorageService;
+import com.heygoodly.portal.modules.social.service.SocialService;
+import com.heygoodly.portal.modules.store.entity.StoreEntity;
+import com.heygoodly.portal.modules.store.repository.StoreRepository;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+@ApplicationScoped
+public class AiAutomationService {
+
+    public record ManualOfferInput(
+            String name,
+            String discountValue,
+            String code,
+            String urlRef,
+            String description
+    ) {}
+
+    public record BrandLaunchRequest(
+            String storeName,
+            String affiliateUrl,
+            String targetKeyword,
+            int couponCount,
+            int reviewCount,
+            Long writingRuleId,
+            boolean storeExists,
+            String publishMode,       // DRAFT | AUTO_PUBLISH | AUTO_PUBLISH_AND_SOCIAL (null = use site default)
+            String socialPublishMode, // QUEUE | NOW (null = use site default)
+            List<ManualOfferInput> manualOffers
+    ) {}
+
+    public record NewsRewriteRequest(
+            String sourceUrl,
+            String title,
+            Long sourceId,
+            String publishMode,       // DRAFT | AUTO_PUBLISH | AUTO_PUBLISH_AND_SOCIAL
+            String socialPublishMode  // QUEUE | NOW
+    ) {}
+
+    public record BatchCheckRowResult(
+            String storeName,
+            String storeSlug,
+            boolean storeExists,
+            Long existingStoreId,
+            List<String> duplicateOfferCodes,
+            int newOfferCount,
+            int estimatedCredits
+    ) {}
+
+    public record BatchCheckSummary(
+            List<BatchCheckRowResult> items,
+            int totalBrands,
+            int existingStoresCount,
+            int duplicateOffersCount,
+            int estimatedTotalCredits
+    ) {}
+
+    private final AiPromptSettingsRepository settingsRepo;
+    private final AiWritingRuleRepository ruleRepo;
+    private final AiAutomationJobRepository jobRepo;
+    private final AiNewsSourceRepository newsSourceRepo;
+    private final StoreRepository storeRepo;
+    private final OfferRepository offerRepo;
+    private final PostRepository postRepo;
+    private final SocialService socialService;
+    private final MinioStorageService minioStorage;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+    private final String siteSlug;
+    private final String siteUrl;
+    private final String siteApiKey;
+    private final String researchBaseUrl;
+    private final String callbackSecret;
+
+    @Inject
+    public AiAutomationService(
+            AiPromptSettingsRepository settingsRepo,
+            AiWritingRuleRepository ruleRepo,
+            AiAutomationJobRepository jobRepo,
+            AiNewsSourceRepository newsSourceRepo,
+            StoreRepository storeRepo,
+            OfferRepository offerRepo,
+            PostRepository postRepo,
+            SocialService socialService,
+            MinioStorageService minioStorage,
+            ObjectMapper objectMapper,
+            @ConfigProperty(name = "app.site.slug") String siteSlug,
+            @ConfigProperty(name = "app.site.url") String siteUrl,
+            @ConfigProperty(name = "app.corehub.site-api-key", defaultValue = "") String siteApiKey,
+            @ConfigProperty(name = "app.research.base-url") String researchBaseUrl,
+            @ConfigProperty(name = "app.research.callback-secret") String callbackSecret
+    ) {
+        this.settingsRepo = settingsRepo;
+        this.ruleRepo = ruleRepo;
+        this.jobRepo = jobRepo;
+        this.newsSourceRepo = newsSourceRepo;
+        this.storeRepo = storeRepo;
+        this.offerRepo = offerRepo;
+        this.postRepo = postRepo;
+        this.socialService = socialService;
+        this.minioStorage = minioStorage;
+        this.objectMapper = objectMapper;
+        this.siteSlug = siteSlug;
+        this.siteUrl = siteUrl.replaceAll("/+$", "");
+        this.siteApiKey = siteApiKey;
+        this.researchBaseUrl = researchBaseUrl.replaceAll("/+$", "");
+        this.callbackSecret = callbackSecret;
+        this.httpClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(6))
+                .build();
+    }
+
+    private static final Pattern GSHEET_PUB_PATTERN = Pattern.compile("docs\\.google\\.com/spreadsheets/d/e/([a-zA-Z0-9_-]+)");
+    private static final Pattern GSHEET_ID_PATTERN = Pattern.compile("docs\\.google\\.com/spreadsheets/d/([a-zA-Z0-9_-]+)");
+    private static final Pattern GSHEET_GID_PATTERN = Pattern.compile("[?&#]gid=(\\d+)");
+
+    public String fetchGoogleSheetCsv(String sheetUrl) {
+        if (sheetUrl == null || sheetUrl.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_SHEET_URL", "Please paste a Google Sheets URL.");
+        }
+        String trimmed = sheetUrl.trim();
+        Matcher gidMatcher = GSHEET_GID_PATTERN.matcher(trimmed);
+        String gid = gidMatcher.find() ? gidMatcher.group(1) : null;
+
+        List<String> candidateUrls = new ArrayList<>();
+        Matcher pubMatcher = GSHEET_PUB_PATTERN.matcher(trimmed);
+        if (pubMatcher.find()) {
+            String pubId = pubMatcher.group(1);
+            String base = "https://docs.google.com/spreadsheets/d/e/" + pubId + "/pub?output=csv";
+            candidateUrls.add(gid != null ? base + "&single=true&gid=" + gid : base);
+        } else {
+            Matcher idMatcher = GSHEET_ID_PATTERN.matcher(trimmed);
+            if (!idMatcher.find()) {
+                throw new AppException(Response.Status.BAD_REQUEST, "INVALID_SHEET_URL", "Invalid Google Sheets link. Expected docs.google.com/spreadsheets/d/...");
+            }
+            String sheetId = idMatcher.group(1);
+            if (gid != null) {
+                candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/export?format=csv&gid=" + gid);
+                candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/gviz/tq?tqx=out:csv&gid=" + gid);
+            }
+            candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/export?format=csv");
+            candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/gviz/tq?tqx=out:csv");
+        }
+
+        int lastStatus = 0;
+        for (String exportUrl : candidateUrls) {
+            try {
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create(exportUrl))
+                        .timeout(Duration.ofSeconds(12))
+                        .header("User-Agent", "Mozilla/5.0 (compatible; Portal-SheetImporter/1.0)")
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                lastStatus = resp.statusCode();
+                if (lastStatus >= 200 && lastStatus < 300 && resp.body() != null && !resp.body().isBlank()) {
+                    String body = resp.body();
+                    if (body.trim().startsWith("<!DOCTYPE html") || body.contains("accounts.google.com")) {
+                        throw new AppException(Response.Status.BAD_REQUEST, "SHEET_PRIVATE",
+                                "This Google Sheet is private. Please set Share -> Anyone with the link (Viewer) and try again.");
+                    }
+                    return body;
+                }
+            } catch (AppException e) {
+                throw e;
+            } catch (Exception ignored) {
+                // Try next export fallback URL
+            }
+        }
+        if (lastStatus == 400) {
+            throw new AppException(Response.Status.BAD_REQUEST, "SHEET_XLSX_NOT_CONVERTED",
+                    "Google returned HTTP 400 — if this is an uploaded .xlsx file on Google Drive, click File -> Save as Google Sheets and paste the new link, or upload the .xlsx file directly below.");
+        }
+        throw new AppException(Response.Status.BAD_REQUEST, "SHEET_ACCESS_DENIED",
+                "Cannot read Google Sheet (HTTP " + lastStatus + "). Make sure sharing is set to 'Anyone with the link (Viewer)'.");
+    }
+
+    @Transactional
+    public AiAutomationJobEntity launchBrand(BrandLaunchRequest req, String triggerMode) {
+        AiAutomationJobEntity job = new AiAutomationJobEntity();
+        job.jobType = "BRAND_LAUNCH";
+        job.triggerMode = triggerMode;
+        job.writingRuleId = req.writingRuleId();
+        job.storeName = req.storeName();
+        job.sourceUrl = req.affiliateUrl();
+        job.status = "PENDING";
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("storeName", req.storeName() != null ? req.storeName() : "");
+        input.put("affiliateUrl", req.affiliateUrl() != null ? req.affiliateUrl() : "");
+        input.put("targetKeyword", req.targetKeyword() != null ? req.targetKeyword() : "");
+        input.put("couponCount", Math.max(0, req.couponCount()));
+        input.put("reviewCount", Math.max(1, req.reviewCount()));
+        input.put("storeExists", req.storeExists());
+        if (req.publishMode() != null && !req.publishMode().isBlank()) input.put("publishMode", req.publishMode().toUpperCase());
+        if (req.socialPublishMode() != null && !req.socialPublishMode().isBlank()) input.put("socialPublishMode", req.socialPublishMode().toUpperCase());
+        if (req.manualOffers() != null && !req.manualOffers().isEmpty()) {
+            List<Map<String, String>> moList = new ArrayList<>();
+            for (ManualOfferInput mo : req.manualOffers()) {
+                if (mo == null) continue;
+                Map<String, String> m = new LinkedHashMap<>();
+                m.put("name", mo.name() != null ? mo.name().trim() : "");
+                m.put("discountValue", mo.discountValue() != null ? mo.discountValue().trim() : "DEAL");
+                m.put("code", mo.code() != null ? mo.code().trim() : "");
+                m.put("urlRef", mo.urlRef() != null ? mo.urlRef().trim() : "");
+                m.put("description", mo.description() != null ? mo.description().trim() : "");
+                moList.add(m);
+            }
+            if (!moList.isEmpty()) input.put("manualOffers", moList);
+        }
+        job.inputPayload = input;
+        jobRepo.persist(job);
+
+        dispatchToSharedResearch(job, "BRAND_LAUNCH", "MANUAL".equals(triggerMode) ? 1 : 5, "post_writer");
+        return job;
+    }
+
+    @Transactional
+    public List<AiAutomationJobEntity> launchBrandBatch(List<BrandLaunchRequest> rows) {
+        List<AiAutomationJobEntity> created = new ArrayList<>();
+        for (BrandLaunchRequest r : rows) {
+            if (r.storeName() == null || r.storeName().isBlank()) continue;
+            created.add(launchBrand(r, "BATCH"));
+        }
+        return created;
+    }
+
+    @Transactional
+    public AiAutomationJobEntity launchNewsRewrite(NewsRewriteRequest req) {
+        AiAutomationJobEntity job = new AiAutomationJobEntity();
+        job.jobType = "NEWS_REWRITE";
+        job.triggerMode = "MANUAL";
+        job.storeName = req.title() != null ? req.title() : "US News Article";
+        job.sourceUrl = req.sourceUrl();
+        job.status = "PENDING";
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("sourceUrl", req.sourceUrl() != null ? req.sourceUrl() : "");
+        input.put("title", req.title() != null ? req.title() : "");
+        if (req.publishMode() != null && !req.publishMode().isBlank()) input.put("publishMode", req.publishMode().toUpperCase());
+        if (req.socialPublishMode() != null && !req.socialPublishMode().isBlank()) input.put("socialPublishMode", req.socialPublishMode().toUpperCase());
+        job.inputPayload = input;
+        jobRepo.persist(job);
+
+        dispatchToSharedResearch(job, "NEWS_REWRITE", 1, "news_rewrite");
+        return job;
+    }
+
+    @Transactional
+    public AiAutomationJobEntity retryJob(Long id) {
+        AiAutomationJobEntity job = jobRepo.findById(id);
+        if (job == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Job not found");
+        job.status = "PENDING";
+        job.errorCode = null;
+        job.errorMessage = null;
+        dispatchToSharedResearch(job, job.jobType, 1, "NEWS_REWRITE".equals(job.jobType) ? "news_rewrite" : "post_writer");
+        return job;
+    }
+
+    @Transactional
+    public void handleResearchCallback(String signatureHeader, String rawBody) {
+        if (callbackSecret != null && !callbackSecret.isBlank()) {
+            String expected = hmacSha256Hex(callbackSecret, rawBody);
+            if (signatureHeader == null || !MessageDigest.isEqual(
+                    expected.getBytes(StandardCharsets.UTF_8),
+                    signatureHeader.trim().toLowerCase().getBytes(StandardCharsets.UTF_8))) {
+                throw new AppException(Response.Status.UNAUTHORIZED, "INVALID_SIGNATURE", "Invalid research callback HMAC");
+            }
+        }
+        try {
+            JsonNode root = objectMapper.readTree(rawBody);
+            Long localJobId = Long.parseLong(root.path("external_job_id").asText("0"));
+            AiAutomationJobEntity job = jobRepo.findById(localJobId);
+            if (job == null) return;
+
+            String status = root.path("status").asText("COMPLETED");
+            job.status = status;
+            job.creditsUsed = root.path("credits_charged").asInt(job.creditsUsed);
+            if (!root.path("error_message").isMissingNode() && !root.path("error_message").isNull()) {
+                job.errorMessage = root.path("error_message").asText();
+            }
+
+            JsonNode result = root.path("result");
+            if (result.isObject()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> summary = new LinkedHashMap<>(objectMapper.convertValue(result, Map.class));
+                JsonNode usage = result.path("usage");
+                job.tokensUsed = usage.path("prompt_tokens").asInt(0) + usage.path("completion_tokens").asInt(0);
+                if (result.has("researched_urls") && result.get("researched_urls").isArray()) {
+                    List<String> urls = new ArrayList<>();
+                    result.get("researched_urls").forEach(n -> urls.add(n.asText()));
+                    job.researchedUrls = urls;
+                }
+
+                if ("COMPLETED".equalsIgnoreCase(status)) {
+                    persistGeneratedEntities(job, result, summary);
+                }
+                job.resultSummary = summary;
+            }
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AppException(Response.Status.BAD_REQUEST, "CALLBACK_PARSE_ERROR", e.getMessage());
+        }
+    }
+
+    public List<AiAutomationJobEntity> listJobs(String status, int page, int size) {
+        return jobRepo.listRecent(status, page, Math.min(size, 100));
+    }
+
+    public List<AiAutomationJobEntity> listErrors() {
+        return jobRepo.listFailedOrPaused(50);
+    }
+
+    public Map<String, Object> getAnalytics() {
+        return Map.of(
+                "totalJobs", jobRepo.count(),
+                "completedJobs", jobRepo.count("status = 'COMPLETED'"),
+                "failedJobs", jobRepo.count("status in ('FAILED','PAUSED_OUT_OF_CREDITS','NEEDS_MANUAL_INPUT')"),
+                "totalCreditsUsed", jobRepo.sumCreditsUsed(),
+                "totalTokensUsed", jobRepo.sumTokensUsed()
+        );
+    }
+
+    public BatchCheckSummary checkBrandBatch(List<BrandLaunchRequest> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return new BatchCheckSummary(List.of(), 0, 0, 0, 0);
+        }
+        List<BatchCheckRowResult> results = new ArrayList<>();
+        int existingStores = 0;
+        int duplicateOffers = 0;
+        int estimatedTotal = 0;
+
+        for (BrandLaunchRequest row : rows) {
+            if (row == null || row.storeName() == null || row.storeName().isBlank()) continue;
+            String slug = toSlug(row.storeName());
+            StoreEntity existingStore = storeRepo.find("slug", slug).firstResult();
+            boolean exists = existingStore != null;
+            if (exists) existingStores++;
+
+            List<String> dupCodes = new ArrayList<>();
+            int newOffers = 0;
+            if (row.manualOffers() != null) {
+                for (ManualOfferInput mo : row.manualOffers()) {
+                    if (mo == null) continue;
+                    String code = mo.code() != null ? mo.code().trim() : "";
+                    if (exists && !code.isEmpty()) {
+                        long cnt = offerRepo.count("storeId = ?1 and lower(code) = ?2", existingStore.id, code.toLowerCase());
+                        if (cnt > 0) {
+                            dupCodes.add(code);
+                            duplicateOffers++;
+                            continue;
+                        }
+                    }
+                    newOffers++;
+                }
+            }
+            int estCredits = 8; // Average 7-9 credits per full 1-shot Store + Offers + Review + 4 Social Captions
+            estimatedTotal += estCredits;
+            results.add(new BatchCheckRowResult(
+                    row.storeName().trim(),
+                    slug,
+                    exists,
+                    exists ? existingStore.id : null,
+                    dupCodes,
+                    newOffers,
+                    estCredits
+            ));
+        }
+        return new BatchCheckSummary(results, results.size(), existingStores, duplicateOffers, estimatedTotal);
+    }
+
+    public Map<String, Object> getResearchHealth() {
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(researchBaseUrl + "/health"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            return Map.of("online", resp.statusCode() == 200, "detail", resp.body());
+        } catch (Exception e) {
+            return Map.of("online", false, "detail", e.getMessage());
+        }
+    }
+
+    // ---- Settings, Writing Rules & News Sources ----
+    public AiPromptSettingsEntity getPromptSettings() {
+        return settingsRepo.findFirst().orElseGet(AiPromptSettingsEntity::new);
+    }
+
+    @Transactional
+    public AiPromptSettingsEntity savePromptSettings(AiPromptSettingsEntity req) {
+        AiPromptSettingsEntity s = settingsRepo.findFirst().orElseGet(AiPromptSettingsEntity::new);
+        s.persona = req.persona;
+        s.locale = req.locale;
+        s.tone = req.tone;
+        s.minWords = req.minWords;
+        s.maxWords = req.maxWords;
+        s.imagesPerPost = req.imagesPerPost;
+        s.allowAiImageGen = req.allowAiImageGen;
+        s.maxAiImagesPerPost = req.maxAiImagesPerPost;
+        s.internalLinksPerPost = req.internalLinksPerPost;
+        s.defaultCta = req.defaultCta;
+        if (req.forbiddenPhrases != null) s.forbiddenPhrases = req.forbiddenPhrases;
+        s.extraSystemInstructions = req.extraSystemInstructions;
+        if (req.socialVoiceOverrides != null) s.socialVoiceOverrides = new LinkedHashMap<>(req.socialVoiceOverrides);
+        if (s.id == null) settingsRepo.persist(s);
+        return s;
+    }
+
+    public List<AiWritingRuleEntity> listWritingRules() {
+        return ruleRepo.listOrdered();
+    }
+
+    @Transactional
+    public AiWritingRuleEntity saveWritingRule(AiWritingRuleEntity req) {
+        AiWritingRuleEntity r = req.id != null ? ruleRepo.findById(req.id) : new AiWritingRuleEntity();
+        if (r == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Writing rule not found");
+        r.code = req.code.trim().toUpperCase();
+        r.name = req.name.trim();
+        r.targetType = req.targetType != null ? req.targetType : "BRAND_REVIEW";
+        r.outlinePrompt = req.outlinePrompt;
+        r.active = req.active;
+        if (r.id == null) ruleRepo.persist(r);
+        return r;
+    }
+
+    public List<AiNewsSourceEntity> listNewsSources() {
+        return newsSourceRepo.listOrdered();
+    }
+
+    @Transactional
+    public AiNewsSourceEntity saveNewsSource(AiNewsSourceEntity req) {
+        AiNewsSourceEntity s = req.id != null ? newsSourceRepo.findById(req.id) : new AiNewsSourceEntity();
+        if (s == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "News source not found");
+        s.name = req.name.trim();
+        s.category = req.category != null ? req.category : "Tech & Deals";
+        s.rssUrl = req.rssUrl.trim();
+        s.autoEnabled = req.autoEnabled;
+        s.maxArticlesPerDay = Math.max(1, req.maxArticlesPerDay);
+        s.publishMode = req.publishMode != null ? req.publishMode : "DRAFT";
+        s.autoShareSocial = req.autoShareSocial;
+        if (s.id == null) newsSourceRepo.persist(s);
+        return s;
+    }
+
+    private void persistGeneratedEntities(AiAutomationJobEntity job, JsonNode result, Map<String, Object> summary) {
+        JsonNode article = result.path("article");
+        if (!article.isObject()) return;
+
+        Long storeId = null;
+        if ("BRAND_LAUNCH".equalsIgnoreCase(job.jobType) && job.storeName != null && !job.storeName.isBlank()) {
+            String baseSlug = toSlug(job.storeName);
+            StoreEntity store = storeRepo.find("slug", baseSlug).firstResult();
+            if (store == null) {
+                store = new StoreEntity();
+                store.name = job.storeName.trim();
+                store.slug = baseSlug;
+                store.afWebsite = job.sourceUrl;
+                try {
+                    if (job.sourceUrl != null && !job.sourceUrl.isBlank()) {
+                        store.displayDomain = URI.create(job.sourceUrl).getHost();
+                    }
+                } catch (Exception ignored) {}
+                JsonNode storeNode = article.path("store");
+                store.aboutStore = storeNode.path("about_store").asText(article.path("meta_description").asText(""));
+                store.socialTitle = job.storeName.trim() + " Coupons & Reviews";
+                store.socialDescription = storeNode.path("social_description").asText(article.path("meta_description").asText(""));
+                if (store.displayDomain != null && !store.displayDomain.isBlank()) {
+                    String logoMinio = ingestImageToMinio(
+                            "https://www.google.com/s2/favicons?domain=" + store.displayDomain + "&sz=256",
+                            "stores",
+                            baseSlug + "-logo"
+                    );
+                    if (logoMinio != null) store.logo = logoMinio;
+                }
+                store.isActive = true;
+                storeRepo.persist(store);
+            } else if ((store.logo == null || store.logo.isBlank()) && store.displayDomain != null && !store.displayDomain.isBlank()) {
+                String logoMinio = ingestImageToMinio(
+                        "https://www.google.com/s2/favicons?domain=" + store.displayDomain + "&sz=256",
+                        "stores",
+                        baseSlug + "-logo"
+                );
+                if (logoMinio != null) store.logo = logoMinio;
+            }
+            storeId = store.id;
+            summary.put("createdStoreId", storeId);
+
+            // Create Offers / Coupons: prioritize exact manualOffers from Excel (skip duplicate storeId+code!)
+            List<Long> offerIds = new ArrayList<>();
+            Object manualObj = job.inputPayload != null ? job.inputPayload.get("manualOffers") : null;
+            if (manualObj instanceof List<?> manualList && !manualList.isEmpty()) {
+                int idx = 0;
+                for (Object item : manualList) {
+                    if (!(item instanceof Map<?, ?> m)) continue;
+                    String oName = m.get("name") != null ? String.valueOf(m.get("name")).trim() : "";
+                    String oDiscount = m.get("discountValue") != null && !String.valueOf(m.get("discountValue")).isBlank()
+                            ? String.valueOf(m.get("discountValue")).trim() : "DEAL";
+                    String oCode = m.get("code") != null ? String.valueOf(m.get("code")).trim() : "";
+                    if (!oCode.isEmpty() && offerRepo.count("storeId = ?1 and lower(code) = ?2", storeId, oCode.toLowerCase()) > 0) {
+                        continue; // Skip duplicate coupon code for same store
+                    }
+                    String oUrl = m.get("urlRef") != null && !String.valueOf(m.get("urlRef")).isBlank()
+                            ? String.valueOf(m.get("urlRef")).trim()
+                            : ((job.sourceUrl != null && !job.sourceUrl.isBlank()) ? job.sourceUrl : siteUrl);
+                    String oDesc = m.get("description") != null ? String.valueOf(m.get("description")).trim() : "";
+                    if (oName.isEmpty()) {
+                        oName = oCode.isEmpty() ? (oDiscount + " " + job.storeName) : (oDiscount + " " + job.storeName + " (" + oCode + ")");
+                    }
+                    OfferEntity offer = new OfferEntity();
+                    offer.storeId = storeId;
+                    offer.name = oName;
+                    offer.discountValue = oDiscount;
+                    offer.code = oCode.isEmpty() ? null : oCode;
+                    offer.urlRef = oUrl;
+                    offer.description = oDesc;
+                    offer.isActive = true;
+                    offer.sortOrder = idx++;
+                    offerRepo.persist(offer);
+                    offerIds.add(offer.id);
+                }
+            } else {
+                JsonNode offers = article.path("offers");
+                if (offers.isArray()) {
+                    int idx = 0;
+                    for (JsonNode o : offers) {
+                        String oName = o.path("name").asText("").trim();
+                        if (oName.isEmpty()) continue;
+                        OfferEntity offer = new OfferEntity();
+                        offer.storeId = storeId;
+                        offer.name = oName;
+                        offer.discountValue = o.path("discount_value").asText("DEAL");
+                        String code = o.path("code").asText("").trim();
+                        offer.code = code.isEmpty() ? null : code;
+                        offer.urlRef = (job.sourceUrl != null && !job.sourceUrl.isBlank()) ? job.sourceUrl : siteUrl;
+                        offer.description = o.path("description").asText("");
+                        offer.isActive = true;
+                        offer.sortOrder = idx++;
+                        offerRepo.persist(offer);
+                        offerIds.add(offer.id);
+                    }
+                }
+            }
+            summary.put("createdOfferIds", offerIds);
+        }
+
+        // Resolve Approval / Auto-Publish / Auto-Social policy (per-job override -> site default -> DRAFT)
+        AiPromptSettingsEntity ps = getPromptSettings();
+        String defaultMode = ps.socialVoiceOverrides != null
+                ? ps.socialVoiceOverrides.getOrDefault("default_publish_mode", "DRAFT")
+                : "DRAFT";
+        String defaultSocialMode = ps.socialVoiceOverrides != null
+                ? ps.socialVoiceOverrides.getOrDefault("default_social_publish_mode", "QUEUE")
+                : "QUEUE";
+        String effectivePublishMode = job.inputPayload != null && job.inputPayload.get("publishMode") != null
+                ? String.valueOf(job.inputPayload.get("publishMode")).toUpperCase()
+                : defaultMode.toUpperCase();
+        String effectiveSocialMode = job.inputPayload != null && job.inputPayload.get("socialPublishMode") != null
+                ? String.valueOf(job.inputPayload.get("socialPublishMode")).toUpperCase()
+                : defaultSocialMode.toUpperCase();
+        boolean autoPublish = "AUTO_PUBLISH".equals(effectivePublishMode) || "AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode);
+
+        // Create PostEntity (DRAFT for manual approval, or PUBLISHED if auto-publish configured)
+        String title = article.path("title").asText("").trim();
+        String md = article.path("markdown_content").asText("").trim();
+        if (!title.isEmpty() && !md.isEmpty()) {
+            String postSlug = toSlug(title);
+            if (postRepo.find("slug", postSlug).firstResult() != null) {
+                postSlug = postSlug + "-" + job.id;
+            }
+            PostEntity post = new PostEntity();
+            post.title = title;
+            post.slug = postSlug;
+            post.storeId = storeId;
+            post.excerpt = article.path("meta_description").asText("");
+            post.content = markdownToSimpleHtml(md);
+            post.status = autoPublish ? "PUBLISHED" : "DRAFT";
+            post.isActive = true;
+            post.publishedAt = Instant.now();
+            post.readTime = Math.max(3, md.split("\\s+").length / 200) + " min read";
+            if (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty()) {
+                String rawImg = result.get("images").get(0).asText("").trim();
+                if (!rawImg.isEmpty()) {
+                    String minioImg = ingestImageToMinio(rawImg, "posts", postSlug + "-hero");
+                    post.image = minioImg != null ? minioImg : rawImg;
+                }
+            }
+            postRepo.persist(post);
+            summary.put("createdPostId", post.id);
+            summary.put("createdPostSlug", post.slug);
+            summary.put("postStatus", post.status);
+
+            if ("AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode)) {
+                Map<String, String> snippets = null;
+                if (article.has("social_snippets") && article.get("social_snippets").isObject()) {
+                    snippets = new LinkedHashMap<>();
+                    var fields = article.get("social_snippets").fields();
+                    while (fields.hasNext()) {
+                        var entry = fields.next();
+                        snippets.put(entry.getKey().toLowerCase(), entry.getValue().asText(""));
+                    }
+                }
+                java.util.Set<Long> configuredChannelIds = resolveConfiguredSocialChannelIds(ps);
+                java.util.Set<String> allowedPlatforms = resolveConfiguredSocialPlatforms(ps);
+                // Strictly opt-in: if user explicitly configured channel IDs as empty, skip auto-share
+                boolean skipBecauseNoneSelected = ps.socialVoiceOverrides != null
+                        && ps.socialVoiceOverrides.containsKey("default_social_channel_ids")
+                        && configuredChannelIds.isEmpty();
+                if (!skipBecauseNoneSelected) {
+                    socialService.autoSharePostIfNotExists(
+                            post.id, post.title, post.excerpt, post.slug, post.image,
+                            effectiveSocialMode, "STORY", snippets,
+                            allowedPlatforms,
+                            configuredChannelIds.isEmpty() ? null : configuredChannelIds
+                    );
+                    summary.put("socialAutoShared", true);
+                }
+            }
+        }
+    }
+
+    private String ingestImageToMinio(String remoteUrl, String folder, String slugBase) {
+        if (remoteUrl == null || remoteUrl.isBlank() || remoteUrl.startsWith("/media/")) {
+            return remoteUrl;
+        }
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(remoteUrl.trim()))
+                    .timeout(Duration.ofSeconds(6))
+                    .header("User-Agent", "Mozilla/5.0 (compatible; HeyGoodlyMediaBot/1.0)")
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) return null;
+            byte[] bytes = resp.body();
+            if (bytes == null || bytes.length < 256 || bytes.length > 5 * 1024 * 1024) return null;
+            String ct = resp.headers().firstValue("content-type").orElse("image/png").split(";")[0].trim().toLowerCase();
+            if (!ct.startsWith("image/")) return null;
+            String ext = ct.contains("jpeg") || ct.contains("jpg") ? ".jpg"
+                    : ct.contains("webp") ? ".webp"
+                    : ct.contains("svg") ? ".svg" : ".png";
+            String key = folder + "/" + slugBase + "-" + (System.currentTimeMillis() % 100000) + ext;
+            return minioStorage.uploadBytes(key, bytes, ct);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private java.util.Set<Long> resolveConfiguredSocialChannelIds(AiPromptSettingsEntity ps) {
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        if (ps != null && ps.socialVoiceOverrides != null) {
+            String raw = ps.socialVoiceOverrides.get("default_social_channel_ids");
+            if (raw != null && !raw.isBlank()) {
+                for (String token : raw.split(",")) {
+                    try {
+                        ids.add(Long.parseLong(token.trim()));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return ids;
+    }
+
+    private java.util.Set<String> resolveConfiguredSocialPlatforms(AiPromptSettingsEntity ps) {
+        java.util.Set<String> set = new java.util.LinkedHashSet<>();
+        if (ps != null && ps.socialVoiceOverrides != null) {
+            String raw = ps.socialVoiceOverrides.get("default_social_platforms");
+            if (raw != null && !raw.isBlank()) {
+                for (String p : raw.split(",")) {
+                    String cleaned = p.trim().toLowerCase();
+                    if (!cleaned.isEmpty()) set.add(cleaned);
+                }
+            }
+        }
+        return set;
+    }
+
+    private String toSlug(String input) {
+        String s = input.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        return s.isEmpty() ? "item-" + System.currentTimeMillis() : s;
+    }
+
+    private String markdownToSimpleHtml(String md) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : md.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (t.startsWith("### ")) sb.append("<h3>").append(t.substring(4)).append("</h3>\n");
+            else if (t.startsWith("## ")) sb.append("<h2>").append(t.substring(3)).append("</h2>\n");
+            else if (t.startsWith("# ")) sb.append("<h1>").append(t.substring(2)).append("</h1>\n");
+            else if (t.startsWith("- ") || t.startsWith("* ")) sb.append("<p>• ").append(t.substring(2)).append("</p>\n");
+            else sb.append("<p>").append(t).append("</p>\n");
+        }
+        return sb.toString();
+    }
+
+    private void dispatchToSharedResearch(AiAutomationJobEntity job, String jobType, int priority, String actionTag) {
+        AiPromptSettingsEntity ps = getPromptSettings();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("external_job_id", String.valueOf(job.id));
+        body.put("site_slug", siteSlug);
+        body.put("job_type", jobType);
+        body.put("priority", priority);
+        body.put("store_name", job.storeName != null ? job.storeName : "");
+        body.put("affiliate_url", job.sourceUrl != null ? job.sourceUrl : "");
+        body.put("source_url", job.sourceUrl != null ? job.sourceUrl : "");
+        body.put("target_keyword", String.valueOf(job.inputPayload.getOrDefault("targetKeyword", "")));
+        body.put("action_tag", actionTag);
+        body.put("site_api_key", siteApiKey);
+        body.put("callback_url", siteUrl + "/api/v1/webhooks/research-callback");
+
+        // Only request platform-specific social_snippets from LLM when Auto-Social is enabled
+        String defaultMode = ps.socialVoiceOverrides != null
+                ? ps.socialVoiceOverrides.getOrDefault("default_publish_mode", "DRAFT")
+                : "DRAFT";
+        String effectivePublishMode = job.inputPayload != null && job.inputPayload.get("publishMode") != null
+                ? String.valueOf(job.inputPayload.get("publishMode")).toUpperCase()
+                : defaultMode.toUpperCase();
+        boolean includeSocial = "AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode);
+        List<String> selectedPlatforms = new ArrayList<>();
+        if (includeSocial) {
+            java.util.Set<Long> configuredChannelIds = resolveConfiguredSocialChannelIds(ps);
+            boolean hasExplicitChannelConfig = ps.socialVoiceOverrides != null
+                    && ps.socialVoiceOverrides.containsKey("default_social_channel_ids");
+            java.util.Set<String> configuredPlatforms = resolveConfiguredSocialPlatforms(ps);
+
+            selectedPlatforms = socialService.listChannels().stream()
+                    .filter(ch -> "ACTIVE".equalsIgnoreCase(ch.status) && ch.platform != null && !ch.platform.isBlank())
+                    .filter(ch -> !hasExplicitChannelConfig || configuredChannelIds.contains(ch.id))
+                    .filter(ch -> hasExplicitChannelConfig || configuredPlatforms.isEmpty()
+                            || configuredPlatforms.stream().anyMatch(p -> ch.platform.toLowerCase().contains(p)))
+                    .map(ch -> ch.platform.trim().toLowerCase())
+                    .distinct()
+                    .toList();
+        }
+        // Strictly opt-in: only ask LLM for social_snippets when at least 1 connected channel is enabled
+        body.put("include_social", includeSocial && !selectedPlatforms.isEmpty());
+        if (includeSocial && !selectedPlatforms.isEmpty()) {
+            body.put("social_platforms", selectedPlatforms);
+            if (ps.socialVoiceOverrides != null && !ps.socialVoiceOverrides.isEmpty()) {
+                Map<String, String> voiceMap = new LinkedHashMap<>();
+                for (Map.Entry<String, String> e : ps.socialVoiceOverrides.entrySet()) {
+                    if (e.getKey() != null && e.getKey().startsWith("voice_") && e.getValue() != null && !e.getValue().isBlank()) {
+                        voiceMap.put(e.getKey().toLowerCase(), e.getValue().trim());
+                    }
+                }
+                if (!voiceMap.isEmpty()) {
+                    body.put("social_voice_overrides", voiceMap);
+                }
+            }
+        }
+        Map<String, Object> promptSettingsMap = new LinkedHashMap<>();
+        promptSettingsMap.put("persona", ps.persona != null ? ps.persona : "Senior Affiliate Editorial Reviewer");
+        promptSettingsMap.put("tone", ps.tone != null ? ps.tone : "objective, helpful, trustworthy");
+        promptSettingsMap.put("locale", ps.locale != null ? ps.locale : "en-US");
+        promptSettingsMap.put("minWords", ps.minWords > 0 ? ps.minWords : 900);
+        promptSettingsMap.put("maxWords", ps.maxWords > 0 ? ps.maxWords : 1200);
+        if (ps.defaultCta != null && !ps.defaultCta.isBlank()) {
+            promptSettingsMap.put("defaultCta", ps.defaultCta.trim());
+        }
+        if (ps.forbiddenPhrases != null && !ps.forbiddenPhrases.isEmpty()) {
+            promptSettingsMap.put("forbiddenPhrases", ps.forbiddenPhrases);
+        }
+        if (ps.extraSystemInstructions != null && !ps.extraSystemInstructions.isBlank()) {
+            promptSettingsMap.put("extraSystemInstructions", ps.extraSystemInstructions.trim());
+        }
+        if (job.writingRuleId != null) {
+            AiWritingRuleEntity rule = ruleRepo.findById(job.writingRuleId);
+            if (rule != null && rule.outlinePrompt != null && !rule.outlinePrompt.isBlank()) {
+                promptSettingsMap.put("writingRuleOutline", rule.outlinePrompt.trim());
+            }
+        }
+        body.put("prompt_settings", promptSettingsMap);
+        if (job.inputPayload != null && job.inputPayload.get("manualOffers") != null) {
+            body.put("manual_offers", job.inputPayload.get("manualOffers"));
+        }
+
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(researchBaseUrl + "/v1/jobs"))
+                    .timeout(Duration.ofSeconds(4))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 202 || resp.statusCode() == 200) {
+                JsonNode n = objectMapper.readTree(resp.body());
+                job.researchJobId = n.path("job_id").asLong(0);
+                job.status = "RUNNING";
+            } else {
+                job.status = "FAILED";
+                job.stepFailed = "ENQUEUE";
+                job.errorMessage = "shared-research HTTP " + resp.statusCode();
+            }
+        } catch (Exception e) {
+            job.status = "FAILED";
+            job.stepFailed = "ENQUEUE";
+            job.errorCode = "RESEARCH_UNREACHABLE";
+            job.errorMessage = e.getMessage();
+        }
+    }
+
+    private String hmacSha256Hex(String secret, String payload) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

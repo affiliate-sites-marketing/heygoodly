@@ -8,6 +8,7 @@ import com.heygoodly.portal.modules.post.entity.PostEntity;
 import com.heygoodly.portal.modules.post.repository.PostRepository;
 import com.heygoodly.portal.modules.post.service.PostPublicService.PostDetailResponse;
 import com.heygoodly.portal.modules.post.service.PostPublicService.PostSummaryResponse;
+import com.heygoodly.portal.modules.social.service.SocialService;
 import io.quarkus.hibernate.orm.panache.PanacheQuery;
 import io.quarkus.panache.common.Page;
 import io.quarkus.panache.common.Parameters;
@@ -26,23 +27,28 @@ import java.util.Map;
 @ApplicationScoped
 public class PostAdminService {
 
+    public record SocialShareOption(Boolean enabled, String publishMode, String tonePreset) {}
+
     public record PostRequest(
             @NotBlank(message = "Post title is required") String title, String slug, Long categoryId, Long storeId, String authorName, String authorRole,
             String image, String excerpt, @NotBlank(message = "Post content is required") String content, String readTime, BigDecimal rating,
             String status, Boolean isFeatured, Boolean isHero, Boolean isActive, Integer sortOrder,
             Instant publishedAt, List<String> tags, Map<String, Object> sidebarConfig,
-            String metaTitle, String metaKeywords, String metaDescription, String canonicalUrl
+            String metaTitle, String metaKeywords, String metaDescription, String canonicalUrl,
+            SocialShareOption socialShare
     ) {}
 
     private final PostRepository postRepo;
     private final JsonUtils jsonUtils;
     private final PostPublicService postPublicService;
+    private final SocialService socialService;
 
     @Inject
-    public PostAdminService(PostRepository postRepo, JsonUtils jsonUtils, PostPublicService postPublicService) {
+    public PostAdminService(PostRepository postRepo, JsonUtils jsonUtils, PostPublicService postPublicService, SocialService socialService) {
         this.postRepo = postRepo;
         this.jsonUtils = jsonUtils;
         this.postPublicService = postPublicService;
+        this.socialService = socialService;
     }
 
     public Map<String, Object> stats() {
@@ -87,6 +93,7 @@ public class PostAdminService {
         apply(p, req);
         if (p.publishedAt == null) p.publishedAt = Instant.now();
         postRepo.persist(p);
+        triggerSocialAutoShare(p, req);
         return postPublicService.toSummaries(List.of(p)).getFirst();
     }
 
@@ -94,7 +101,21 @@ public class PostAdminService {
     public PostSummaryResponse update(Long id, PostRequest req) {
         PostEntity p = findActive(id);
         apply(p, req);
+        triggerSocialAutoShare(p, req);
         return postPublicService.toSummaries(List.of(p)).getFirst();
+    }
+
+    private void triggerSocialAutoShare(PostEntity p, PostRequest req) {
+        if (req == null || req.socialShare() == null || !Boolean.TRUE.equals(req.socialShare().enabled())) {
+            return;
+        }
+        if (!"PUBLISHED".equalsIgnoreCase(p.status)) {
+            return;
+        }
+        socialService.autoSharePostIfNotExists(
+                p.id, p.title, p.excerpt, p.slug, p.image,
+                req.socialShare().publishMode(), req.socialShare().tonePreset()
+        );
     }
 
     @Transactional

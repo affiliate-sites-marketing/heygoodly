@@ -20,6 +20,9 @@ import {
   Mail,
   Sparkles,
   Bot,
+  Activity,
+  Share2,
+  Rocket,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
@@ -170,6 +173,14 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
           count: String(counts.subscribersCount),
           permission: 'feedback.view',
         },
+      ],
+    },
+    {
+      group: t('GROWTH & AI'),
+      items: [
+        { label: t('AI Content & Credits'), icon: Rocket, href: '/admin/ai-automation' },
+        { label: t('Social Publishing'), icon: Share2, href: '/admin/social' },
+        { label: t('Ads & S2S Tracking'), icon: Activity, href: '/admin/tracking' },
       ],
     },
     {

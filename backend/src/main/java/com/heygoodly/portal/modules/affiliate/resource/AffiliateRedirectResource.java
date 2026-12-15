@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.affiliate.resource;
 import com.heygoodly.portal.modules.affiliate.service.AffiliateRedirectService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.CookieParam;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.Path;
@@ -29,13 +30,41 @@ public class AffiliateRedirectResource {
             @HeaderParam("X-Forwarded-For") String xff,
             @HeaderParam("User-Agent") String userAgent,
             @HeaderParam("Referer") String referer,
+            @HeaderParam("Host") String host,
             @QueryParam("utm_source") String utmSource,
             @QueryParam("utm_medium") String utmMedium,
             @QueryParam("utm_campaign") String utmCampaign,
             @QueryParam("utm_term") String utmTerm,
-            @QueryParam("utm_content") String utmContent
+            @QueryParam("utm_content") String utmContent,
+            @QueryParam("sp_id") Long spId,
+            @QueryParam("fbclid") String fbclid,
+            @QueryParam("fbc") String fbc,
+            @QueryParam("fbp") String fbp,
+            @QueryParam("ttclid") String ttclid,
+            @CookieParam("hg_sp_id") String cSpId,
+            @CookieParam("hg_fbclid") String cFbclid,
+            @CookieParam("_fbc") String cFbc,
+            @CookieParam("_fbp") String cFbp,
+            @CookieParam("hg_ttclid") String cTtclid,
+            @CookieParam("hg_utm_source") String cUtmSource,
+            @CookieParam("hg_utm_medium") String cUtmMedium,
+            @CookieParam("hg_utm_campaign") String cUtmCampaign
     ) {
-        String target = affiliateRedirectService.resolveStoreRedirect(slug, xff, userAgent, referer, utmSource, utmMedium, utmCampaign, utmTerm, utmContent);
+        AffiliateRedirectService.ClickAttribution attr = new AffiliateRedirectService.ClickAttribution(
+                spId != null ? spId : parseLong(cSpId),
+                firstNonBlank(fbclid, cFbclid),
+                firstNonBlank(fbc, cFbc),
+                firstNonBlank(fbp, cFbp),
+                firstNonBlank(ttclid, cTtclid),
+                host
+        );
+        String target = affiliateRedirectService.resolveStoreRedirect(
+                slug, xff, userAgent, referer,
+                firstNonBlank(utmSource, cUtmSource),
+                firstNonBlank(utmMedium, cUtmMedium),
+                firstNonBlank(utmCampaign, cUtmCampaign),
+                utmTerm, utmContent, attr
+        );
         return cloakedRedirect(target);
     }
 
@@ -45,14 +74,57 @@ public class AffiliateRedirectResource {
             @HeaderParam("X-Forwarded-For") String xff,
             @HeaderParam("User-Agent") String userAgent,
             @HeaderParam("Referer") String referer,
+            @HeaderParam("Host") String host,
             @QueryParam("utm_source") String utmSource,
             @QueryParam("utm_medium") String utmMedium,
             @QueryParam("utm_campaign") String utmCampaign,
             @QueryParam("utm_term") String utmTerm,
-            @QueryParam("utm_content") String utmContent
+            @QueryParam("utm_content") String utmContent,
+            @QueryParam("sp_id") Long spId,
+            @QueryParam("fbclid") String fbclid,
+            @QueryParam("fbc") String fbc,
+            @QueryParam("fbp") String fbp,
+            @QueryParam("ttclid") String ttclid,
+            @CookieParam("hg_sp_id") String cSpId,
+            @CookieParam("hg_fbclid") String cFbclid,
+            @CookieParam("_fbc") String cFbc,
+            @CookieParam("_fbp") String cFbp,
+            @CookieParam("hg_ttclid") String cTtclid,
+            @CookieParam("hg_utm_source") String cUtmSource,
+            @CookieParam("hg_utm_medium") String cUtmMedium,
+            @CookieParam("hg_utm_campaign") String cUtmCampaign
     ) {
-        String target = affiliateRedirectService.resolveOfferRedirect(offerId, xff, userAgent, referer, utmSource, utmMedium, utmCampaign, utmTerm, utmContent);
+        AffiliateRedirectService.ClickAttribution attr = new AffiliateRedirectService.ClickAttribution(
+                spId != null ? spId : parseLong(cSpId),
+                firstNonBlank(fbclid, cFbclid),
+                firstNonBlank(fbc, cFbc),
+                firstNonBlank(fbp, cFbp),
+                firstNonBlank(ttclid, cTtclid),
+                host
+        );
+        String target = affiliateRedirectService.resolveOfferRedirect(
+                offerId, xff, userAgent, referer,
+                firstNonBlank(utmSource, cUtmSource),
+                firstNonBlank(utmMedium, cUtmMedium),
+                firstNonBlank(utmCampaign, cUtmCampaign),
+                utmTerm, utmContent, attr
+        );
         return cloakedRedirect(target);
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        if (a != null && !a.isBlank()) return a.trim();
+        if (b != null && !b.isBlank()) return b.trim();
+        return null;
+    }
+
+    private static Long parseLong(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return Long.parseLong(s.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private Response cloakedRedirect(String targetUrl) {

@@ -7,17 +7,28 @@ import com.heygoodly.portal.modules.offer.entity.OfferEntity;
 import com.heygoodly.portal.modules.offer.repository.OfferRepository;
 import com.heygoodly.portal.modules.store.entity.StoreEntity;
 import com.heygoodly.portal.modules.store.repository.StoreRepository;
+import com.heygoodly.portal.modules.tracking.service.TrackingService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 @ApplicationScoped
 public class AffiliateRedirectService {
+
+    public record ClickAttribution(
+            Long socialPostId,
+            String fbclid,
+            String fbc,
+            String fbp,
+            String ttclid,
+            String sourceDomain
+    ) {}
 
     @ConfigProperty(name = "app.affiliate.default-fallback-url", defaultValue = "https://heygoodly.com")
     String defaultFallbackUrl;
@@ -25,17 +36,25 @@ public class AffiliateRedirectService {
     private final StoreRepository storeRepo;
     private final OfferRepository offerRepo;
     private final AffiliateClickRepository clickRepo;
+    private final TrackingService trackingService;
 
     @Inject
-    public AffiliateRedirectService(StoreRepository storeRepo, OfferRepository offerRepo, AffiliateClickRepository clickRepo) {
+    public AffiliateRedirectService(
+            StoreRepository storeRepo,
+            OfferRepository offerRepo,
+            AffiliateClickRepository clickRepo,
+            TrackingService trackingService
+    ) {
         this.storeRepo = storeRepo;
         this.offerRepo = offerRepo;
         this.clickRepo = clickRepo;
+        this.trackingService = trackingService;
     }
 
     @Transactional
     public String resolveStoreRedirect(String slug, String xff, String ua, String ref,
-                                       String src, String med, String camp, String term, String content) {
+                                       String src, String med, String camp, String term, String content,
+                                       ClickAttribution attr) {
         StoreEntity store = storeRepo.find("slug = ?1 and isDeleted = false", slug).firstResult();
 
         String target = (store != null && store.afWebsite != null && !store.afWebsite.isBlank())
@@ -44,14 +63,17 @@ public class AffiliateRedirectService {
         target = appendUtms(target, src, med, camp, term, content);
         if (store != null) {
             store.afVisitCount = (store.afVisitCount == null ? 0L : store.afVisitCount) + 1L;
-            logClick(store.id, null, target, xff, ua, ref, src, med, camp, term, content);
+            String clickId = recordS2sClick(store.id, null, target, xff, ua, ref, src, med, camp, content, attr);
+            target = appendAffiliateSubId(target, clickId);
+            logClick(store.id, null, target, xff, ua, ref, src, med, camp, term, content, clickId);
         }
         return target;
     }
 
     @Transactional
     public String resolveOfferRedirect(Long offerId, String xff, String ua, String ref,
-                                       String src, String med, String camp, String term, String content) {
+                                       String src, String med, String camp, String term, String content,
+                                       ClickAttribution attr) {
         OfferEntity offer = offerRepo.findActiveById(offerId).orElse(null);
 
         String target = defaultFallbackUrl;
@@ -65,9 +87,54 @@ public class AffiliateRedirectService {
                 }
             }
             target = appendUtms(target, src, med, camp, term, content);
-            logClick(offer.storeId, offer.id, target, xff, ua, ref, src, med, camp, term, content);
+            String clickId = recordS2sClick(offer.storeId, offer.id, target, xff, ua, ref, src, med, camp, content, attr);
+            target = appendAffiliateSubId(target, clickId);
+            logClick(offer.storeId, offer.id, target, xff, ua, ref, src, med, camp, term, content, clickId);
         }
         return target;
+    }
+
+    private String recordS2sClick(
+            Long storeId, Long offerId, String target, String xff, String ua, String ref,
+            String src, String med, String camp, String content, ClickAttribution attr
+    ) {
+        String ip = (xff != null && !xff.isBlank()) ? xff.split(",")[0].trim() : null;
+        return trackingService.recordViewOrClick(
+                attr != null ? attr.socialPostId() : null,
+                storeId,
+                offerId,
+                attr != null ? attr.sourceDomain() : null,
+                false,
+                src, med, camp, content,
+                attr != null ? attr.fbclid() : null,
+                attr != null ? attr.fbc() : null,
+                attr != null ? attr.fbp() : null,
+                attr != null ? attr.ttclid() : null,
+                ip, ua,
+                ref != null && !ref.isBlank() ? ref : target
+        );
+    }
+
+    private String appendAffiliateSubId(String url, String clickId) {
+        if (clickId == null || clickId.isBlank() || url == null || url.isBlank()) {
+            return url;
+        }
+        String lower = url.toLowerCase(Locale.ROOT);
+        String paramName;
+        if (lower.contains("partnerboost") || lower.contains("pboost") || lower.contains("pb.")) {
+            paramName = "subid";
+        } else if (lower.contains("shareasale")) {
+            paramName = "afftrack";
+        } else if (lower.contains("cj.com") || lower.contains("anrdoezrs") || lower.contains("dpbolvw") || lower.contains("tkqlhce")) {
+            paramName = "sid";
+        } else {
+            // Impact (sjv.io / pxf.io / evyy.net / ojrq.net) & standard affiliate networks
+            paramName = "subId1";
+        }
+        if (lower.contains(paramName.toLowerCase(Locale.ROOT) + "=")) {
+            return url;
+        }
+        return UrlUtils.appendQueryParams(url, Map.of(paramName, clickId));
     }
 
     private String appendUtms(String url, String src, String med, String camp, String term, String content) {
@@ -81,9 +148,11 @@ public class AffiliateRedirectService {
     }
 
     private void logClick(Long storeId, Long offerId, String target, String xff, String ua, String ref,
-                          String src, String med, String camp, String term, String content) {
+                          String src, String med, String camp, String term, String content, String clickId) {
         AffiliateClickEntity click = new AffiliateClickEntity();
-        click.clickCode = UUID.randomUUID().toString().replace("-", "");
+        click.clickCode = (clickId != null && !clickId.isBlank())
+                ? clickId
+                : UUID.randomUUID().toString().replace("-", "");
         click.storeId = storeId;
         click.offerId = offerId;
         click.targetUrl = target;

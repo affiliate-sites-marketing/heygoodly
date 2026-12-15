@@ -1264,3 +1264,279 @@ DROP INDEX IF EXISTS public.idx_pages_active;
 DROP INDEX IF EXISTS public.idx_users_active;
 DROP INDEX IF EXISTS public.idx_categories_active;
 DROP INDEX IF EXISTS public.idx_tags_is_active;
+
+
+--changeset heygoodly:016-affiliate-ads-tracking
+CREATE TABLE IF NOT EXISTS ad_pixels (
+    id                      BIGSERIAL PRIMARY KEY,
+    platform                VARCHAR(24)  NOT NULL, -- META, TIKTOK
+    name                    VARCHAR(160) NOT NULL,
+    pixel_id                VARCHAR(120) NOT NULL,
+    access_token            TEXT         NOT NULL,
+    test_event_code         VARCHAR(80),
+    scope                   VARCHAR(24)  NOT NULL DEFAULT 'GLOBAL', -- GLOBAL, STORE
+    store_id                BIGINT,
+    filter_mode             VARCHAR(24)  NOT NULL DEFAULT 'ALL_CLICK_ID', -- PAID_ONLY, ALL_CLICK_ID
+    click_event_name        VARCHAR(64)  NOT NULL DEFAULT 'ViewContent',
+    conversion_event_name   VARCHAR(64)  NOT NULL DEFAULT 'Purchase',
+    is_active               BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ad_pixels_active ON ad_pixels (is_active, platform);
+
+CREATE TABLE IF NOT EXISTS affiliate_tracking_clicks (
+    id                  BIGSERIAL PRIMARY KEY,
+    click_id            VARCHAR(64)  NOT NULL UNIQUE,
+    social_post_id      BIGINT,
+    store_id            BIGINT,
+    offer_id            BIGINT,
+    network             VARCHAR(64),
+    source_domain       VARCHAR(255),
+    is_landing_page     BOOLEAN      NOT NULL DEFAULT FALSE,
+    platform            VARCHAR(24),
+    utm_source          VARCHAR(120),
+    utm_medium          VARCHAR(120),
+    utm_campaign        VARCHAR(160),
+    utm_content         VARCHAR(160),
+    fbclid              VARCHAR(255),
+    fbc                 VARCHAR(255),
+    fbp                 VARCHAR(255),
+    ttclid              VARCHAR(255),
+    client_ip           VARCHAR(64),
+    user_agent          TEXT,
+    landing_url         TEXT,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_tracking_clicks_created ON affiliate_tracking_clicks (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tracking_clicks_sp ON affiliate_tracking_clicks (social_post_id);
+
+CREATE TABLE IF NOT EXISTS affiliate_conversions (
+    id                  BIGSERIAL PRIMARY KEY,
+    click_id            VARCHAR(64),
+    social_post_id      BIGINT,
+    network             VARCHAR(64)    NOT NULL,
+    order_id            VARCHAR(160)   NOT NULL,
+    order_status        VARCHAR(24)    NOT NULL DEFAULT 'PENDING', -- PENDING, APPROVED, REJECTED
+    amount              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    payout              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    currency            VARCHAR(12)    NOT NULL DEFAULT 'USD',
+    raw_query           TEXT,
+    capi_status         VARCHAR(24)    NOT NULL DEFAULT 'PENDING', -- PENDING, SENT, FAILED, SKIPPED
+    capi_response       TEXT,
+    retry_count         INT            NOT NULL DEFAULT 0,
+    sent_at             TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_conversion_network_order UNIQUE (network, order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversions_created ON affiliate_conversions (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversions_click ON affiliate_conversions (click_id);
+
+--changeset heygoodly:017-social-publishing-postiz
+CREATE TABLE IF NOT EXISTS social_connections (
+    id                  BIGSERIAL PRIMARY KEY,
+    api_base_url        VARCHAR(500) NOT NULL DEFAULT 'http://shared-postiz:5000/api/public/v1',
+    api_key             TEXT         NOT NULL,
+    default_timezone    VARCHAR(64)  NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
+    queue_time_slots    JSONB        NOT NULL DEFAULT '["09:00","13:00","20:00"]'::jsonb,
+    is_active           BOOLEAN      NOT NULL DEFAULT TRUE,
+    last_synced_at      TIMESTAMPTZ,
+    last_status         VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS social_channels (
+    id                      BIGSERIAL PRIMARY KEY,
+    connection_id           BIGINT       NOT NULL,
+    external_id             VARCHAR(160) NOT NULL,
+    platform                VARCHAR(32)  NOT NULL, -- facebook, threads, instagram, tiktok, x, pinterest
+    name                    VARCHAR(180) NOT NULL,
+    handle                  VARCHAR(160),
+    avatar_url              TEXT,
+    status                  VARCHAR(24)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE, EXPIRED
+    is_active               BOOLEAN      NOT NULL DEFAULT TRUE,
+    is_default_auto_share   BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_social_channels_conn ON social_channels (connection_id, is_active);
+
+CREATE TABLE IF NOT EXISTS social_share_rules (
+    id                              BIGSERIAL PRIMARY KEY,
+    target_type                     VARCHAR(24) NOT NULL DEFAULT 'ALL', -- REVIEW, NEWS, STORE, ALL
+    category_id                     BIGINT,
+    auto_enabled                    BOOLEAN     NOT NULL DEFAULT FALSE,
+    tone_preset                     VARCHAR(32) NOT NULL DEFAULT 'STORY',
+    caption_templates_by_platform   JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    first_comment_template          TEXT,
+    default_channel_ids             JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    utm_campaign                    VARCHAR(120),
+    use_ai_caption                  BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS social_posts (
+    id                  BIGSERIAL PRIMARY KEY,
+    source_type         VARCHAR(24)    NOT NULL DEFAULT 'MANUAL', -- POST, STORE, OFFER, MANUAL
+    source_id           BIGINT,
+    base_caption        TEXT           NOT NULL,
+    tone_preset         VARCHAR(32)    NOT NULL DEFAULT 'STORY',
+    first_comment       TEXT,
+    media_type          VARCHAR(24)    NOT NULL DEFAULT 'IMAGE',
+    media_urls          JSONB          NOT NULL DEFAULT '[]'::jsonb,
+    link_url            TEXT,
+    publish_mode        VARCHAR(24)    NOT NULL DEFAULT 'QUEUE', -- NOW, QUEUE, SCHEDULE, DRAFT
+    scheduled_at        TIMESTAMPTZ,
+    status              VARCHAR(24)    NOT NULL DEFAULT 'DRAFT', -- DRAFT, SCHEDULED, PUBLISHED, PARTIAL, FAILED
+    clicks_count        INT            NOT NULL DEFAULT 0,
+    conversions_count   INT            NOT NULL DEFAULT 0,
+    revenue_amount      NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_social_posts_status_sched ON social_posts (status, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS social_post_targets (
+    id                      BIGSERIAL PRIMARY KEY,
+    social_post_id          BIGINT       NOT NULL,
+    channel_id              BIGINT       NOT NULL,
+    platform                VARCHAR(32)  NOT NULL,
+    custom_caption          TEXT,
+    custom_first_comment    TEXT,
+    platform_media_urls     JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    utm_url                 TEXT,
+    status                  VARCHAR(24)  NOT NULL DEFAULT 'PENDING', -- PENDING, SCHEDULED, PUBLISHED, FAILED
+    external_post_id        VARCHAR(160),
+    published_url           TEXT,
+    error_message           TEXT,
+    retry_count             INT          NOT NULL DEFAULT 0,
+    published_at            TIMESTAMPTZ,
+    created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_social_targets_post ON social_post_targets (social_post_id);
+
+
+--changeset heygoodly:018-ai-automation-factory
+CREATE TABLE IF NOT EXISTS ai_prompt_settings (
+    id                          BIGSERIAL PRIMARY KEY,
+    persona                     VARCHAR(255) NOT NULL DEFAULT 'Senior Editorial & Affiliate Product Reviewer',
+    locale                      VARCHAR(16)  NOT NULL DEFAULT 'en-US',
+    tone                        VARCHAR(160) NOT NULL DEFAULT 'objective, practical, trustworthy',
+    min_words                   INT          NOT NULL DEFAULT 850,
+    max_words                   INT          NOT NULL DEFAULT 1100,
+    images_per_post             INT          NOT NULL DEFAULT 3,
+    allow_ai_image_gen          BOOLEAN      NOT NULL DEFAULT FALSE,
+    max_ai_images_per_post      INT          NOT NULL DEFAULT 1,
+    internal_links_per_post     INT          NOT NULL DEFAULT 3,
+    default_cta                 TEXT         DEFAULT 'Check Latest Price & Verified Deals',
+    forbidden_phrases           JSONB        NOT NULL DEFAULT '["in conclusion","delve into","game-changer","tapestry"]'::jsonb,
+    extra_system_instructions   TEXT,
+    social_voice_overrides      JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    updated_at                  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ai_writing_rules (
+    id                  BIGSERIAL PRIMARY KEY,
+    code                VARCHAR(64)  NOT NULL UNIQUE,
+    name                VARCHAR(180) NOT NULL,
+    target_type         VARCHAR(32)  NOT NULL DEFAULT 'BRAND_REVIEW', -- BRAND_REVIEW, PRODUCT_REVIEW, US_NEWS
+    outline_prompt      TEXT         NOT NULL,
+    is_active           BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ai_automation_jobs (
+    id                  BIGSERIAL PRIMARY KEY,
+    job_type            VARCHAR(32)  NOT NULL DEFAULT 'BRAND_LAUNCH', -- BRAND_LAUNCH, NEWS_REWRITE
+    trigger_mode        VARCHAR(24)  NOT NULL DEFAULT 'MANUAL',       -- MANUAL, BATCH, AUTO_CRON
+    writing_rule_id     BIGINT,
+    research_job_id     BIGINT,
+    store_name          VARCHAR(180),
+    source_url          TEXT,
+    input_payload       JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    researched_urls     JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    result_summary      JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    status              VARCHAR(32)  NOT NULL DEFAULT 'PENDING', -- PENDING, RUNNING, COMPLETED, PAUSED_OUT_OF_CREDITS, NEEDS_MANUAL_INPUT, FAILED
+    step_failed         VARCHAR(40),
+    error_code          VARCHAR(64),
+    error_message       TEXT,
+    step_trace          JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    tokens_used         INT          NOT NULL DEFAULT 0,
+    credits_used        INT          NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_jobs_status_created ON ai_automation_jobs (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_news_sources (
+    id                      BIGSERIAL PRIMARY KEY,
+    name                    VARCHAR(160) NOT NULL,
+    category                VARCHAR(64)  NOT NULL DEFAULT 'Tech & Deals',
+    rss_url                 TEXT         NOT NULL UNIQUE,
+    auto_enabled            BOOLEAN      NOT NULL DEFAULT FALSE,
+    max_articles_per_day    INT          NOT NULL DEFAULT 2,
+    target_category_id      BIGINT,
+    publish_mode            VARCHAR(24)  NOT NULL DEFAULT 'DRAFT', -- DRAFT, PUBLISHED
+    auto_share_social       BOOLEAN      NOT NULL DEFAULT FALSE,
+    last_fetched_at         TIMESTAMPTZ,
+    created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ai_news_fetched_items (
+    id                  BIGSERIAL PRIMARY KEY,
+    source_id           BIGINT       NOT NULL,
+    source_url          TEXT         NOT NULL,
+    source_url_hash     VARCHAR(64)  NOT NULL UNIQUE,
+    title               VARCHAR(300) NOT NULL,
+    status              VARCHAR(24)  NOT NULL DEFAULT 'FETCHED', -- FETCHED, QUEUED, REWRITTEN, SKIPPED, FAILED
+    generated_post_id   BIGINT,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE posts  ADD COLUMN IF NOT EXISTS ai_generated BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE posts  ADD COLUMN IF NOT EXISTS ai_credits_used INT NOT NULL DEFAULT 0;
+ALTER TABLE posts  ADD COLUMN IF NOT EXISTS ai_usage_detail JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE posts  ADD COLUMN IF NOT EXISTS ai_job_id BIGINT;
+
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS ai_generated BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS ai_credits_used INT NOT NULL DEFAULT 0;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS ai_usage_detail JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+INSERT INTO ai_prompt_settings (persona, locale, tone)
+SELECT 'Senior Editorial & Affiliate Product Reviewer', 'en-US', 'objective, practical, trustworthy'
+WHERE NOT EXISTS (SELECT 1 FROM ai_prompt_settings);
+
+INSERT INTO ai_writing_rules (code, name, target_type, outline_prompt, is_active) VALUES
+('HONEST_REVIEW', 'Honest Hands-On Brand Review', 'BRAND_REVIEW', 'H1 Review -> Quick Verdict -> Pros & Cons -> Pricing & Value -> Real User Feedback -> Final Verdict & FAQ', TRUE),
+('FIVE_REASONS', '5 Reasons Worth Buying (or Skipping)', 'BRAND_REVIEW', 'H1 5 Reasons -> Reason 1..5 with concrete evidence -> Who Should Buy -> Verdict', TRUE),
+('AUDIENCE_FIT', 'Who Is This Brand Best For?', 'BRAND_REVIEW', 'H1 Audience Fit -> Best Use Cases -> Not Ideal For -> Alternatives -> Verdict', TRUE),
+('BUYING_GUIDE', 'Complete Buying Guide & Best Sellers', 'PRODUCT_REVIEW', 'H1 Buying Guide -> Top Products Comparison -> Key Specs -> How to Save -> FAQ', TRUE),
+('PROS_CONS_DURABILITY', 'Long-Term Durability & Pros/Cons', 'PRODUCT_REVIEW', 'H1 Durability Test -> Build Quality -> Warranty & Support -> Pros/Cons -> Verdict', TRUE),
+('VS_COMPETITORS', 'Brand vs Top Competitors Breakdown', 'BRAND_REVIEW', 'H1 Comparison -> Comparison Table -> Price vs Quality -> Winner by Category -> Verdict', TRUE)
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO ai_news_sources (name, category, rss_url, auto_enabled, max_articles_per_day) VALUES
+('The Verge', 'Tech & Gadgets', 'https://www.theverge.com/rss/index.xml', FALSE, 2),
+('TechCrunch', 'Tech & Startups', 'https://techcrunch.com/feed/', FALSE, 2),
+('Wired', 'Tech & Lifestyle', 'https://www.wired.com/feed/rss', FALSE, 2),
+('CNET Deals & Tech', 'Deals & Reviews', 'https://www.cnet.com/rss/news/', FALSE, 2),
+('Lifehacker', 'Consumer & Home', 'https://lifehacker.com/rss', FALSE, 2)
+ON CONFLICT (rss_url) DO NOTHING;
+
+--changeset heygoodly:019-social-postiz-pro-features
+ALTER TABLE social_channels ADD COLUMN IF NOT EXISTS platform_settings JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS first_comment_delay_minutes INT NOT NULL DEFAULT 0;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS thread_parts JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS use_postiz_slot BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS evergreen_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS evergreen_interval_days INT NOT NULL DEFAULT 21;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS evergreen_next_at TIMESTAMPTZ;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS evergreen_repost_count INT NOT NULL DEFAULT 0;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS impressions_count BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS engagements_count BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS last_analytics_sync_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_social_posts_evergreen ON social_posts (evergreen_enabled, evergreen_next_at);

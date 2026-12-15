@@ -1,0 +1,1716 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import {
+  Sparkles,
+  Rocket,
+  Newspaper,
+  ListChecks,
+  Wallet,
+  Settings,
+  CheckCircle2,
+  XCircle,
+  RotateCcw,
+  Coins,
+  CreditCard,
+  Save,
+  Upload,
+  RefreshCw,
+  HelpCircle,
+  ExternalLink,
+  Share2,
+  FileSpreadsheet,
+  Download,
+  Trash2,
+  Copy,
+  QrCode,
+  ShieldCheck,
+  Clock,
+  X,
+} from 'lucide-react';
+import { apiClient } from '@/lib/api/axios-client';
+import { CORE_HUB_PUBLIC_URL } from '@/constants/site';
+import { useAdminI18n } from '@/context/AdminI18nContext';
+import {
+  downloadBatchTemplateXlsx,
+  parsePastedBatchText,
+  parseSpreadsheetFile,
+  type BatchBrandRow,
+} from '@/lib/excelParser';
+import AdminPageHeader from '@/components/admin/AdminPageHeader';
+import AdminTableShell from '@/components/admin/AdminTableShell';
+import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
+import ClientCreditUsagePanel from '@/components/admin/ClientCreditUsagePanel';
+import Pagination from '@/components/admin/Pagination';
+
+type MainTab = 'create' | 'jobs' | 'billing' | 'settings';
+type CreateMode = 'brand' | 'news' | 'batch';
+
+interface WritingRule { id: number; code: string; name: string; }
+interface JobRow {
+  id: number; jobType: string; triggerMode: string; storeName?: string;
+  sourceUrl?: string; status: string; creditsUsed: number; tokensUsed: number;
+  errorMessage?: string; createdAt: string;
+  resultSummary?: {
+    postId?: number;
+    storeId?: number;
+    offersCreated?: number;
+    title?: string;
+    slug?: string;
+  };
+}
+interface AnalyticsData { totalJobs: number; completedJobs: number; failedJobs: number; totalCreditsUsed: number; totalTokensUsed: number; }
+interface QuotaData {
+  configured?: boolean; planCode?: string; planName?: string; status?: string; monthlyQuota?: number;
+  monthlyUsedCredits?: number; monthlyCreditsRemaining?: number; bonusCreditsRemaining?: number;
+  totalRemainingCredits?: number; percentUsed?: number; planExpiresAt?: string;
+}
+interface PlanRow { id: number; code: string; name: string; planType: string; creditsAmount: number; priceVnd: number; priceUsdt: number; durationDays: number; }
+interface OrderRow { id: number; orderCode: string; planCode: string; amountVnd: number; paymentMethod: string; paymentQrUrl?: string; paymentPayAddress?: string; status: string; }
+
+export default function AdminAiAutomationHubPage() {
+  const { t, locale } = useAdminI18n();
+  const isVi = locale === 'vi';
+  const [tab, setTab] = useState<MainTab>('create');
+  const [billingSubTab, setBillingSubTab] = useState<'plans' | 'usage' | 'orders'>('plans');
+  const [createMode, setCreateMode] = useState<CreateMode>('brand');
+  const [health, setHealth] = useState<{ online: boolean } | null>(null);
+  const [rules, setRules] = useState<WritingRule[]>([]);
+  const [jobs, setJobs] = useState<JobRow[]>([]);
+  const [onlyErrors, setOnlyErrors] = useState(false);
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [quota, setQuota] = useState<QuotaData | null>(null);
+  const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [activeOrder, setActiveOrder] = useState<OrderRow | null>(null);
+  const [qrZoomOpen, setQrZoomOpen] = useState(false);
+  const [creatingPlan, setCreatingPlan] = useState<string | null>(null);
+  const [showCancelledOrders, setShowCancelledOrders] = useState(false);
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderPageSize, setOrderPageSize] = useState(10);
+  const [orderTotalItems, setOrderTotalItems] = useState(0);
+  const [orderTotalPages, setOrderTotalPages] = useState(1);
+  const [cancellingOrderCode, setCancellingOrderCode] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Quick Brand Form (only 2 required fields!)
+  const [storeName, setStoreName] = useState('');
+  const [affiliateUrl, setAffiliateUrl] = useState('');
+  const [targetKeyword, setTargetKeyword] = useState('');
+  const [couponCount, setCouponCount] = useState(4);
+  const [writingRuleId, setWritingRuleId] = useState('');
+  const [jobPublishMode, setJobPublishMode] = useState<'' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL'>('');
+  const [jobSocialMode, setJobSocialMode] = useState<'QUEUE' | 'NOW'>('QUEUE');
+
+  // Quick News Form (1 required field!)
+  const [newsUrl, setNewsUrl] = useState('');
+  const [newsTitle, setNewsTitle] = useState('');
+
+  // Quick Batch Excel / CSV
+  const [batchText, setBatchText] = useState('');
+  const [batchRows, setBatchRows] = useState<BatchBrandRow[]>([]);
+  const [batchCheck, setBatchCheck] = useState<{
+    items: Array<{
+      storeName: string;
+      storeSlug: string;
+      storeExists: boolean;
+      existingStoreId?: number | null;
+      duplicateOfferCodes: string[];
+      newOfferCount: number;
+      estimatedCredits: number;
+    }>;
+    totalBrands: number;
+    existingStoresCount: number;
+    duplicateOffersCount: number;
+    estimatedTotalCredits: number;
+  } | null>(null);
+  const [batchFileName, setBatchFileName] = useState('');
+  const [batchError, setBatchError] = useState('');
+  const [googleSheetUrl, setGoogleSheetUrl] = useState('');
+  const [importingSheet, setImportingSheet] = useState(false);
+  const [autoRunOnImport, setAutoRunOnImport] = useState(true);
+
+  // Prompt Settings
+  const [settingsForm, setSettingsForm] = useState({
+    persona: 'Senior Editorial & Affiliate Product Reviewer',
+    locale: 'en-US',
+    tone: 'objective, practical, trustworthy',
+    minWords: 900,
+    maxWords: 1200,
+    imagesPerPost: 3,
+    allowAiImageGen: false,
+    maxAiImagesPerPost: 1,
+    internalLinksPerPost: 3,
+    defaultCta: 'Check Latest Price & Verified Deals',
+    extraSystemInstructions: '',
+    socialVoiceOverrides: {
+      default_publish_mode: 'DRAFT',
+      default_social_publish_mode: 'QUEUE',
+      default_social_platforms: 'facebook,instagram,threads,tiktok',
+    } as Record<string, string>,
+  });
+  const [socialChannels, setSocialChannels] = useState<Array<{ id: number; platform: string; name: string; status: string }>>([]);
+
+  function notify(text: string, type: 'ok' | 'err' = 'ok') {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4500);
+  }
+
+  async function loadAll() {
+    const [hRes, rRes, jRes, aRes, qRes, pRes, oRes, sRes, chRes] = await Promise.all([
+      apiClient.get('/api/v1/admin/ai/automation/health').catch(() => ({ data: { data: { online: false } } })),
+      apiClient.get('/api/v1/admin/ai/automation/writing-rules').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/ai/automation/jobs?size=50').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/ai/automation/analytics').catch(() => ({ data: { data: null } })),
+      apiClient.get('/api/v1/admin/ai-billing/quota').catch(() => ({ data: { data: null } })),
+      apiClient.get('/api/v1/admin/ai-billing/plans').catch(() => ({ data: { data: [] } })),
+      apiClient
+        .get(`/api/v1/admin/ai-billing/orders?page=${Math.max(0, orderPage - 1)}&size=${orderPageSize}&includeCancelled=${showCancelledOrders}`)
+        .catch(() => ({ data: { data: { items: [], totalElements: 0, totalPages: 1 } } })),
+      apiClient.get('/api/v1/admin/ai/automation/settings').catch(() => ({ data: { data: null } })),
+      apiClient.get('/api/v1/admin/social/channels').catch(() => ({ data: { data: [] } })),
+    ]);
+    setHealth(hRes.data?.data ?? { online: false });
+    setRules(rRes.data?.data ?? []);
+    setJobs(jRes.data?.data ?? []);
+    setAnalytics(aRes.data?.data ?? null);
+    setQuota(qRes.data?.data ?? null);
+    setPlans(Array.isArray(pRes.data?.data) ? pRes.data.data : []);
+    const orderPageData = oRes.data?.data ?? {};
+    setOrders(orderPageData.items ?? []);
+    setOrderTotalItems(Number(orderPageData.totalElements ?? (orderPageData.items ?? []).length ?? 0));
+    setOrderTotalPages(Math.max(1, Number(orderPageData.totalPages ?? 1)));
+    if (sRes.data?.data) setSettingsForm((prev) => ({ ...prev, ...sRes.data.data }));
+    setSocialChannels(Array.isArray(chRes.data?.data) ? chRes.data.data : []);
+  }
+
+  async function loadOrdersPage(targetPage = orderPage, targetSize = orderPageSize, includeCancelled = showCancelledOrders) {
+    try {
+      const oRes = await apiClient.get(
+        `/api/v1/admin/ai-billing/orders?page=${Math.max(0, targetPage - 1)}&size=${targetSize}&includeCancelled=${includeCancelled}`
+      );
+      const d = oRes.data?.data ?? {};
+      setOrders(d.items ?? []);
+      setOrderTotalItems(Number(d.totalElements ?? (d.items ?? []).length ?? 0));
+      setOrderTotalPages(Math.max(1, Number(d.totalPages ?? 1)));
+    } catch {
+      // ignore transient error
+    }
+  }
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  useEffect(() => {
+    loadOrdersPage(orderPage, orderPageSize, showCancelledOrders);
+  }, [orderPage, orderPageSize, showCancelledOrders]);
+
+  // Pre-flight DB duplicate check & credit estimate immediately when Excel/Sheet rows load (0 crawl, <50ms)
+  useEffect(() => {
+    if (batchRows.length === 0) {
+      setBatchCheck(null);
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .post(
+        '/api/v1/admin/ai/automation/brand/batch/check',
+        batchRows.map((r) => ({
+          storeName: r.storeName,
+          affiliateUrl: r.affiliateUrl,
+          targetKeyword: r.targetKeyword,
+          couponCount: r.couponCount,
+          reviewCount: 1,
+          storeExists: false,
+          manualOffers: r.manualOffers,
+        }))
+      )
+      .then((res) => {
+        if (!cancelled) setBatchCheck(res.data?.data ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setBatchCheck(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [batchRows]);
+
+  // Auto-refresh every 5s while any job is PENDING or RUNNING
+  useEffect(() => {
+    const hasActive = jobs.some((j) => j.status === 'PENDING' || j.status === 'RUNNING');
+    if (!hasActive) return;
+    const timer = setInterval(() => { loadAll(); }, 5000);
+    return () => clearInterval(timer);
+  }, [jobs]);
+
+  // Auto-poll payment status every 5s while VietQR order is PENDING (lightweight /status endpoint)
+  useEffect(() => {
+    if (!activeOrder || activeOrder.status !== 'PENDING') return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await apiClient.get(`/api/v1/admin/ai-billing/orders/${activeOrder.orderCode}/status`);
+        const updated: OrderRow | null = res.data?.data ?? null;
+        if (updated && updated.status !== activeOrder.status) {
+          setActiveOrder(updated);
+          const qRes = await apiClient.get('/api/v1/admin/ai-billing/quota').catch(() => null);
+          if (qRes?.data?.data) setQuota(qRes.data.data);
+          await loadOrdersPage(orderPage, orderPageSize, showCancelledOrders);
+          if (updated.status === 'PAID') {
+            notify(t('Payment confirmed! Credits have been added to your wallet.'));
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [activeOrder, orderPage, orderPageSize, showCancelledOrders]);
+
+  async function handleLaunchBrand(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await apiClient.post('/api/v1/admin/ai/automation/brand', {
+        storeName,
+        affiliateUrl,
+        targetKeyword,
+        couponCount: Number(couponCount),
+        reviewCount: 1,
+        writingRuleId: writingRuleId ? Number(writingRuleId) : null,
+        storeExists: false,
+        publishMode: jobPublishMode || null,
+        socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+      });
+      setStoreName('');
+      setAffiliateUrl('');
+      setTargetKeyword('');
+      notify(t('Queued for AI Research & Writing! Track live progress in the Queue tab.'));
+      setTab('jobs');
+      await loadAll();
+    } catch {
+      notify(t('Failed to start AI job. Please check your connection & Credits.'), 'err');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleLaunchNews(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await apiClient.post('/api/v1/admin/ai/automation/news/rewrite', {
+        sourceUrl: newsUrl,
+        title: newsTitle,
+        publishMode: jobPublishMode || null,
+        socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+      });
+      setNewsUrl('');
+      setNewsTitle('');
+      notify(t('News URL queued for SEO AI rewrite!'));
+      setTab('jobs');
+      await loadAll();
+    } catch {
+      notify(t('Failed to start news rewrite job.'), 'err');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function enqueueBatchRows(rows: BatchBrandRow[], sourceLabel?: string) {
+    const merged = rows.map((r) => ({
+      storeName: r.storeName,
+      affiliateUrl: r.affiliateUrl,
+      targetKeyword: r.targetKeyword,
+      couponCount: r.couponCount,
+      reviewCount: 1,
+      writingRuleId: writingRuleId ? Number(writingRuleId) : null,
+      storeExists: false,
+      publishMode: jobPublishMode || null,
+      socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+      manualOffers: r.manualOffers,
+    }));
+    if (!merged.length) {
+      setBatchError('Vui lòng tải lên file Excel (.xlsx/.csv) hoặc dán ít nhất 1 dòng Brand.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiClient.post('/api/v1/admin/ai/automation/brand/batch', merged);
+      setBatchText('');
+      setBatchRows([]);
+      setBatchCheck(null);
+      setBatchFileName('');
+      setBatchError('');
+      notify(
+        isVi
+          ? `Đã tự động đẩy ${merged.length} Brand${sourceLabel ? ` (${sourceLabel})` : ''} vào AI — đang tạo Store, Offer & Bài Review!`
+          : `Auto-queued ${merged.length} Brand(s)${sourceLabel ? ` (${sourceLabel})` : ''} — generating Store, Offers & Review!`
+      );
+      setTab('jobs');
+      await loadAll();
+    } catch {
+      setBatchError(isVi ? 'Không thể đẩy vào hàng đợi AI. Kiểm tra kết nối & số dư Credit.' : 'Failed to enqueue AI batch.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleImportGoogleSheet() {
+    if (!googleSheetUrl.trim()) return;
+    setBatchError('');
+    setImportingSheet(true);
+    try {
+      const res = await apiClient.post('/api/v1/admin/ai/automation/import-sheet', {
+        sheetUrl: googleSheetUrl.trim(),
+      });
+      const csv: string = res.data?.data?.csv || '';
+      const parsed = parsePastedBatchText(csv);
+      if (!parsed.length) {
+        setBatchError(t('Google Sheet has no valid Brand rows.'));
+        return;
+      }
+      if (autoRunOnImport) {
+        await enqueueBatchRows(parsed, 'Google Sheets');
+      } else {
+        setBatchRows(parsed);
+        setBatchFileName('Google Sheets');
+        notify(`Imported ${parsed.length} Brand(s) from Google Sheets!`);
+      }
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setBatchError(msg || t('Failed to import Google Sheet. Check sharing permission (Anyone with link -> Viewer).'));
+    } finally {
+      setImportingSheet(false);
+    }
+  }
+
+  async function handleBatchFileChange(file: File | null) {
+    if (!file) return;
+    setBatchError('');
+    try {
+      const parsed = await parseSpreadsheetFile(file);
+      if (!parsed.length) {
+        setBatchError('File không có dòng dữ liệu hợp lệ (cần ít nhất cột Tên Brand).');
+        return;
+      }
+      if (autoRunOnImport) {
+        await enqueueBatchRows(parsed, file.name);
+      } else {
+        setBatchRows(parsed);
+        setBatchFileName(file.name);
+        notify(`Đã đọc ${parsed.length} Brand từ file "${file.name}"!`);
+      }
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : 'Không thể đọc file Excel/CSV.');
+    }
+  }
+
+  async function handleLaunchBatch(e: FormEvent) {
+    e.preventDefault();
+    const textRows: BatchBrandRow[] = batchText.trim() ? parsePastedBatchText(batchText) : [];
+    await enqueueBatchRows([...batchRows, ...textRows]);
+  }
+
+  async function retryJob(id: number) {
+    await apiClient.post(`/api/v1/admin/ai/automation/jobs/${id}/retry`);
+    notify(`Đã chạy lại Job #${id}`);
+    await loadAll();
+  }
+
+  function copyText(val: string) {
+    if (!val) return;
+    navigator.clipboard.writeText(val);
+    notify(t('Copied to clipboard!'));
+  }
+
+  async function createOrder(planCode: string, paymentMethod: string) {
+    setCreatingPlan(`${planCode}:${paymentMethod}`);
+    try {
+      const res = await apiClient.post('/api/v1/admin/ai-billing/orders', { planCode, paymentMethod });
+      setActiveOrder(res.data?.data ?? null);
+      notify(t('Payment QR generated! Scan with your banking app to complete.'));
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      notify(msg || t('Failed to create payment order. Please check Core Hub connection.'), 'err');
+    } finally {
+      setCreatingPlan(null);
+    }
+  }
+
+  async function cancelOrder(orderCode: string) {
+    setCancellingOrderCode(orderCode);
+    try {
+      await apiClient.post(`/api/v1/admin/ai-billing/orders/${orderCode}/cancel`);
+      if (activeOrder?.orderCode === orderCode) {
+        setActiveOrder(null);
+      }
+      notify(t('Order cancelled.'));
+      await loadAll();
+    } catch {
+      notify(t('Failed to cancel order.'), 'err');
+    } finally {
+      setCancellingOrderCode(null);
+    }
+  }
+
+  async function saveSettings(e: FormEvent) {
+    e.preventDefault();
+    await apiClient.put('/api/v1/admin/ai/automation/settings', settingsForm);
+    notify('Đã lưu cấu hình giọng văn AI riêng cho website!');
+  }
+
+  const visibleJobs = onlyErrors
+    ? jobs.filter((j) => ['FAILED', 'PAUSED_OUT_OF_CREDITS', 'NEEDS_MANUAL_INPUT'].includes(j.status))
+    : jobs;
+  const pct = quota?.percentUsed ?? 0;
+  const barColor = pct >= 95 ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500';
+
+  return (
+    <div className="space-y-5">
+      <AdminPageHeader
+        icon={Sparkles}
+        title="AI Content Factory & Credit Wallet"
+        description="All-in-one hub: Brand Reviews, US News Rewrites, Excel Batch Queue & Core Hub AI Credits."
+      >
+        <button
+          type="button"
+          onClick={() => setTab('billing')}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer"
+        >
+          <Coins size={14} /> {(quota?.totalRemainingCredits ?? 0).toLocaleString()} Credits
+        </button>
+        <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
+          health?.online ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
+        }`}>
+          {health?.online ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+          Research: {health?.online ? 'ON' : 'OFF'}
+        </span>
+      </AdminPageHeader>
+
+      {/* Main 4 Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2.5">
+        {(
+          [
+            ['create', t('1. Quick Create AI'), Rocket],
+            ['jobs', `${t('2. Queue & Errors')} (${jobs.length})`, ListChecks],
+            ['billing', t('3. Credits & Billing'), Wallet],
+            ['settings', t('4. Voice & Rules'), Settings],
+          ] as const
+        ).map(([key, label, Icon]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              tab === key ? 'bg-brand-primary text-white shadow-xs' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </div>
+
+      {toast && (
+        <div className={`p-3 rounded-xl border text-xs font-bold ${
+          toast.type === 'err' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+        }`}>
+          {toast.text}
+        </div>
+      )}
+
+      {/* TAB 1: CREATE AI CONTENT */}
+      {tab === 'create' && (
+        <div className="space-y-5">
+          {/* Quick 3-step guide */}
+          <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-950">
+            <div className="flex items-start gap-2.5">
+              <HelpCircle size={16} className="text-indigo-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-black">Quy trình 3 bước (ít thao tác nhất): </span>
+                <span>① Dán Tên Brand + Link đích (hoặc Link báo Mỹ) → ② Bấm <strong>Chạy AI</strong> (tự cào web $0 + viết bài chuẩn SEO) → ③ Bài xong tự vào mục <strong>Articles &amp; Reviews (DRAFT)</strong> để bạn duyệt 1-click.</span>
+              </div>
+            </div>
+            <Link href="/admin/posts" className="inline-flex items-center gap-1 text-indigo-700 font-bold whitespace-nowrap hover:underline">
+              Mở Bài Viết <ExternalLink size={12} />
+            </Link>
+          </div>
+
+          {/* Mode Selector Pills */}
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['brand', t('Brand / Product Review'), Rocket],
+                ['news', t('Rewrite US News (1 URL)'), Newspaper],
+                ['batch', t('Batch Upload (Excel / CSV)'), Upload],
+              ] as const
+            ).map(([m, label, Icon]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setCreateMode(m)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  createMode === m ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
+                }`}
+              >
+                <Icon size={13} /> {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Per-job Approval vs Auto-Social Policy Bar */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-wrap items-center gap-3 text-xs max-w-4xl">
+            <span className="text-[11px] font-black uppercase text-slate-600">After AI finishes:</span>
+            <div className="w-76">
+              <AdminSearchableSelect
+                value={jobPublishMode}
+                onChange={(val) => setJobPublishMode(val as '' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL')}
+                searchable={false}
+                options={[
+                  { value: '', label: 'Use Site Default Policy' },
+                  { value: 'DRAFT', label: 'Save as DRAFT (Require Approval)' },
+                  { value: 'AUTO_PUBLISH', label: 'Auto-Publish to Website' },
+                  { value: 'AUTO_PUBLISH_AND_SOCIAL', label: 'Full Auto: Publish Web + Auto-Post Social' },
+                ]}
+              />
+            </div>
+            {jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' && (
+              <div className="w-48">
+                <AdminSearchableSelect
+                  value={jobSocialMode}
+                  onChange={(val) => setJobSocialMode(val as 'QUEUE' | 'NOW')}
+                  searchable={false}
+                  options={[
+                    { value: 'QUEUE', label: 'Auto-Queue Peak Slot' },
+                    { value: 'NOW', label: 'Publish Immediately' },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+
+          {createMode === 'brand' && (
+            <form onSubmit={handleLaunchBrand} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-3xl">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Tên Brand / Sản phẩm *</label>
+                  <input required value={storeName} onChange={(e) => setStoreName(e.target.value)} placeholder="vd: Nilight LED Light Bar" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Link Trang Chủ / Link Affiliate *</label>
+                  <input required value={affiliateUrl} onChange={(e) => setAffiliateUrl(e.target.value)} placeholder="https://nilight.com" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Từ khóa SEO (tùy chọn)</label>
+                  <input value={targetKeyword} onChange={(e) => setTargetKeyword(e.target.value)} placeholder="Tự suy ra nếu để trống" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Dàn ý bài viết</label>
+                  <AdminSearchableSelect
+                    value={writingRuleId}
+                    onChange={setWritingRuleId}
+                    options={[
+                      { value: '', label: 'Auto-select default outline' },
+                      ...rules.map((r) => ({ value: String(r.id), label: r.name })),
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Số Coupon kèm theo</label>
+                  <input type="number" min={0} max={10} value={couponCount} onChange={(e) => setCouponCount(Number(e.target.value))} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+                </div>
+              </div>
+
+              <button type="submit" disabled={submitting} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50">
+                <Rocket size={15} /> {submitting ? t('Submitting...') : t('Run AI Research & Write Now (~7-9 Credits)')}
+              </button>
+            </form>
+          )}
+
+          {createMode === 'news' && (
+            <form onSubmit={handleLaunchNews} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-3xl">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Dán URL bài báo Mỹ *</label>
+                <input required value={newsUrl} onChange={(e) => setNewsUrl(e.target.value)} placeholder="https://www.theverge.com/..." className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Góc viết / Tiêu đề gợi ý (tùy chọn)</label>
+                <input value={newsTitle} onChange={(e) => setNewsTitle(e.target.value)} placeholder="Để trống AI tự đặt tiêu đề SEO mới (<15% trùng lặp)" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+              </div>
+              <button type="submit" disabled={submitting} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white cursor-pointer disabled:opacity-50">
+                <Sparkles size={15} /> {submitting ? t('Submitting...') : t('Rewrite US News Now (~4-6 Credits)')}
+              </button>
+            </form>
+          )}
+
+          {createMode === 'batch' && (
+            <form onSubmit={handleLaunchBatch} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-4xl">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-600">
+                  Excel (<code>.xlsx</code>) / CSV: <code>Brand | Affiliate URL | Keyword | Offer Title | Discount | Code</code>
+                  <span className="block text-[11px] text-emerald-700 font-semibold mt-0.5">
+                    Multiple rows with the same Brand are auto-grouped into 1 AI job + multiple separate Offers (saves Credits!).
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={downloadBatchTemplateXlsx}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer shadow-xs"
+                >
+                  <Download size={13} /> Download Styled Excel (.xlsx)
+                </button>
+              </div>
+
+              {/* Direct Google Sheets Link Importer */}
+              <div className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 space-y-2">
+                <div className="text-[11px] font-black text-emerald-950 uppercase">
+                  Option A: Import directly from Google Sheets Link
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={googleSheetUrl}
+                    onChange={(e) => setGoogleSheetUrl(e.target.value)}
+                    placeholder="https://docs.google.com/spreadsheets/d/.../edit#gid=0"
+                    className="flex-1 min-w-64 text-xs bg-white border border-emerald-200 rounded-xl px-3 py-2"
+                  />
+                  <button
+                    type="button"
+                    disabled={importingSheet || !googleSheetUrl.trim()}
+                    onClick={handleImportGoogleSheet}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                  >
+                    <FileSpreadsheet size={14} /> {importingSheet ? t('Importing...') : t('Load Google Sheet')}
+                  </button>
+                </div>
+                <div className="text-[11px] text-emerald-800/85">
+                  Share your Google Sheet as <strong>Anyone with the link → Viewer</strong>, paste the URL above, and preview immediately.
+                </div>
+              </div>
+
+              {/* Auto-Run Toggle (1-Step Zero-Click Flow ON by default) */}
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200/80 cursor-pointer">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={autoRunOnImport}
+                    onChange={(e) => setAutoRunOnImport(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-600 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-black text-indigo-950">
+                      {isVi
+                        ? 'Tự động chạy AI ngay khi tải Excel / Google Sheet lên (Không cần bấm thêm nút)'
+                        : 'Auto-run AI immediately upon uploading Excel / Google Sheet (0 extra clicks)'}
+                    </div>
+                    <div className="text-[11px] text-indigo-800/80">
+                      {isVi
+                        ? 'Chọn file xong là tự động crawl + search báo Mỹ + viết bài Review + tạo Store & Offer luôn. Bỏ tích nếu muốn xem trước danh sách trước khi chạy.'
+                        : 'Automatically crawls, researches, and creates Store, Offers & Review right away. Uncheck to preview rows first.'}
+                    </div>
+                  </div>
+                </div>
+              </label>
+
+              {/* File Upload Dropzone */}
+              <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-300 hover:border-brand-primary bg-slate-50/70 rounded-2xl p-6 text-center cursor-pointer transition-colors">
+                <FileSpreadsheet size={28} className="text-emerald-600" />
+                <div className="text-xs font-bold text-slate-800">
+                  {batchFileName
+                    ? `Đã chọn: ${batchFileName} (${batchRows.length} Brand)`
+                    : 'Bấm để chọn file Excel (.xlsx) hoặc CSV (.csv)'}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Tự động đọc trực tiếp trên trình duyệt &amp; xem trước danh sách trước khi chạy AI
+                </div>
+                <input
+                  type="file"
+                  accept=".xlsx,.csv,.tsv,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleBatchFileChange(e.target.files?.[0] ?? null);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              {batchError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {batchError}
+                </div>
+              )}
+
+              {/* Parsed Excel Preview Table */}
+              {batchRows.length > 0 && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-700">
+                        {isVi
+                          ? `Xem trước (${batchRows.length} Brand sẵn sàng chạy AI)`
+                          : `Preview (${batchRows.length} Brands ready)`}
+                      </span>
+                      {batchCheck && (
+                        <>
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black">
+                            ~{batchCheck.estimatedTotalCredits} Credits
+                          </span>
+                          {batchCheck.existingStoresCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                              {isVi
+                                ? `${batchCheck.existingStoresCount} Store đã có`
+                                : `${batchCheck.existingStoresCount} Existing Stores`}
+                            </span>
+                          )}
+                          {batchCheck.duplicateOffersCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                              {isVi
+                                ? `${batchCheck.duplicateOffersCount} mã trùng (tự bỏ qua)`
+                                : `${batchCheck.duplicateOffersCount} duplicate codes (auto-skip)`}
+                            </span>
+                          )}
+                          {quota && (quota.totalRemainingCredits ?? 0) < batchCheck.estimatedTotalCredits && (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
+                              {isVi ? 'Ví Credit có thể không đủ!' : 'Insufficient Credits!'}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setBatchRows([]); setBatchCheck(null); setBatchFileName(''); }}
+                      className="text-rose-600 font-bold hover:underline cursor-pointer"
+                    >
+                      {isVi ? 'Xóa file' : 'Clear'}
+                    </button>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-white border-b border-slate-100 text-[10px] uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2 px-3 text-left">#</th>
+                          <th className="py-2 px-3 text-left">Brand / Store</th>
+                          <th className="py-2 px-3 text-left">Link Affiliate</th>
+                          <th className="py-2 px-3 text-left">Từ khóa</th>
+                          <th className="py-2 px-3 text-center">Coupon</th>
+                          <th className="py-2 px-3 text-right">Bỏ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {batchRows.map((row, idx) => {
+                          const rowCheck = batchCheck?.items?.[idx];
+                          const dupSet = new Set((rowCheck?.duplicateOfferCodes || []).map((c) => c.toLowerCase()));
+                          return (
+                            <tr key={`${row.storeName}-${idx}`} className="hover:bg-slate-50/70">
+                              <td className="py-1.5 px-3 font-mono text-slate-400">{idx + 1}</td>
+                              <td className="py-1.5 px-3">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold text-slate-900">{row.storeName}</span>
+                                  {rowCheck && (
+                                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                      rowCheck.storeExists
+                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    }`}>
+                                      {rowCheck.storeExists
+                                        ? isVi ? 'Store đã có' : 'Existing'
+                                        : isVi ? 'Store mới' : 'New'}
+                                    </span>
+                                  )}
+                                </div>
+                                {row.manualOffers.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {row.manualOffers.map((mo, oi) => {
+                                      const isDup = Boolean(mo.code && dupSet.has(mo.code.toLowerCase()));
+                                      return (
+                                        <span
+                                          key={oi}
+                                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                                            isDup
+                                              ? 'bg-rose-50 text-rose-600 border-rose-200 line-through'
+                                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          }`}
+                                          title={isDup ? (isVi ? 'Mã đã tồn tại trên web — sẽ tự bỏ qua' : 'Code already exists — auto-skipped') : ''}
+                                        >
+                                          {mo.discountValue}{mo.code ? ` · ${mo.code}` : ''}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-3 text-slate-500 max-w-xs truncate">{row.affiliateUrl || '—'}</td>
+                              <td className="py-1.5 px-3 text-slate-600">{row.targetKeyword || 'Auto'}</td>
+                              <td className="py-1.5 px-3 text-center font-bold">
+                                {row.manualOffers.length > 0 ? `${row.manualOffers.length} real` : row.couponCount}
+                              </td>
+                              <td className="py-1.5 px-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setBatchRows((prev) => prev.filter((_, i) => i !== idx))}
+                                  className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                                  title="Xóa dòng này"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Optional quick paste from Excel */}
+              <details className="text-xs">
+                <summary className="cursor-pointer font-bold text-slate-600 hover:text-slate-900">
+                  Hoặc copy-paste nhanh trực tiếp từ Excel / Google Sheets (tùy chọn)
+                </summary>
+                <textarea
+                  rows={4}
+                  value={batchText}
+                  onChange={(e) => setBatchText(e.target.value)}
+                  placeholder={"Anker, https://www.anker.com, anker gan charger review, 4\nNilight, https://www.nilight.com, nilight led review, 4"}
+                  className="mt-2 w-full text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl p-3"
+                />
+              </details>
+
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-slate-900 text-white hover:opacity-90 cursor-pointer"
+              >
+                <Upload size={15} /> Đẩy {batchRows.length > 0 ? `${batchRows.length} Brand` : 'Toàn Bộ'} Vào Hàng Đợi Tự Động
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: JOBS + ANALYTICS + ERRORS */}
+      {tab === 'jobs' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[10px] font-bold text-slate-500 uppercase">Credit đã dùng</div>
+              <div className="text-xl font-black text-brand-primary mt-1">{(analytics?.totalCreditsUsed ?? 0).toLocaleString()} cr</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[10px] font-bold text-slate-500 uppercase">Tổng Jobs</div>
+              <div className="text-xl font-black text-slate-900 mt-1">{analytics?.totalJobs ?? 0}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[10px] font-bold text-slate-500 uppercase">Hoàn tất</div>
+              <div className="text-xl font-black text-emerald-700 mt-1">{analytics?.completedJobs ?? 0}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[10px] font-bold text-slate-500 uppercase">Lỗi / Tạm dừng</div>
+              <div className="text-xl font-black text-rose-600 mt-1">{analytics?.failedJobs ?? 0}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={onlyErrors} onChange={(e) => setOnlyErrors(e.target.checked)} />
+              Chỉ hiển thị Job lỗi / hết Credit
+            </label>
+            <button type="button" onClick={loadAll} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 cursor-pointer">
+              <RefreshCw size={13} /> Làm mới
+            </button>
+          </div>
+
+          <AdminTableShell
+            columns={[
+              { label: 'ID' },
+              { label: 'Brand / Chủ đề' },
+              { label: 'Luồng' },
+              { label: 'Trạng thái' },
+              { label: 'Credit' },
+              { label: 'Thao tác', className: 'text-right' },
+            ]}
+            isEmpty={visibleJobs.length === 0}
+            emptyMessage="Chưa có job nào."
+          >
+            {visibleJobs.map((j) => (
+              <tr key={j.id} className="hover:bg-slate-50/70">
+                <td className="py-2.5 px-4 font-mono font-bold">#{j.id}</td>
+                <td className="py-2.5 px-4">
+                  <div className="font-bold text-slate-900">{j.storeName || '—'}</div>
+                  <div className="text-[10px] text-slate-400 max-w-xs truncate">{j.sourceUrl}</div>
+                </td>
+                <td className="py-2.5 px-4 text-slate-600">{j.jobType}</td>
+                <td className="py-2.5 px-4">
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    j.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700' : j.status === 'RUNNING' ? 'bg-sky-50 text-sky-700' : 'bg-rose-50 text-rose-700'
+                  }`}>
+                    {j.status}
+                  </span>
+                  {j.errorMessage && <div className="text-[10px] text-rose-500 max-w-xs truncate mt-0.5">{j.errorMessage}</div>}
+                </td>
+                <td className="py-2.5 px-4 font-bold">{j.creditsUsed} cr</td>
+                <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                  {j.status === 'COMPLETED' ? (
+                    <>
+                      <Link
+                        href={j.resultSummary?.postId ? `/admin/posts/${j.resultSummary.postId}/edit` : '/admin/posts'}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <ExternalLink size={12} /> Open Post
+                      </Link>
+                      <Link
+                        href={`/admin/social?title=${encodeURIComponent(j.resultSummary?.title || j.storeName || '')}&url=${encodeURIComponent(j.resultSummary?.slug ? `/posts/${j.resultSummary.slug}` : (j.sourceUrl || ''))}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Share2 size={12} /> Post Social
+                      </Link>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => retryJob(j.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 cursor-pointer">
+                      <RotateCcw size={12} /> Retry
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </AdminTableShell>
+        </div>
+      )}
+
+      {/* TAB 3: CREDIT WALLET & BILLING */}
+      {tab === 'billing' && (
+        <div className="space-y-5">
+          <details className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-4 text-xs text-indigo-950">
+            <summary className="font-black cursor-pointer flex items-center gap-1.5">
+              <HelpCircle size={15} className="text-indigo-600" />
+              Core Hub &amp; AI Provider Connection Guide (for admins)
+            </summary>
+            <div className="mt-2.5 space-y-1.5 text-[11px] leading-relaxed">
+              <div>
+                1. Open <strong>Core Hub Admin</strong>{' '}
+                {CORE_HUB_PUBLIC_URL && (
+                  <a href={`${CORE_HUB_PUBLIC_URL}/admin/tenants`} target="_blank" rel="noreferrer" className="underline font-bold text-indigo-700">
+                    ({t('Open Core Hub Admin')})
+                  </a>
+                )}{' '}
+                → create a Tenant for this site → copy its <code>SITE_API_KEY</code>.
+              </div>
+              <div>2. Set <code>SITE_API_KEY</code> and <code>CORE_HUB_URL</code> in this site&apos;s environment config so Credit Quota syncs automatically.</div>
+              <div>3. Configure your AI Provider (OpenAI / OpenRouter / Gemini / EraAPI) under Core Hub <strong>AI Models &amp; Providers</strong> for <code>post_writer</code>, <code>news_rewrite</code>, and <code>social_4_tones</code>.</div>
+              <div>4. Web search &amp; crawling via <code>SearXNG + shared-research</code> costs <strong>0 Credits</strong>; only final LLM generation deducts Credits.</div>
+            </div>
+          </details>
+
+          {quota && quota.configured === false ? (
+            <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+              <Wallet size={16} /> <span>SITE_API_KEY from Core Hub is not configured yet.</span>
+            </div>
+          ) : (
+            /* Hero Credit Wallet Card */
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-6 shadow-md">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                    <Wallet size={13} /> Available AI Credit Balance
+                  </div>
+                  <div className="text-4xl font-black tracking-tight">
+                    {(quota?.totalRemainingCredits ?? 0).toLocaleString()}{' '}
+                    <span className="text-base font-bold text-indigo-300">Credits</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-end gap-1.5 text-xs">
+                  <span className="px-3 py-1 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 font-black">
+                    {quota?.planName || 'Active Plan'}
+                  </span>
+                  <span className="text-[11px] text-slate-300 inline-flex items-center gap-1">
+                    <Clock size={12} /> Expires: {quota?.planExpiresAt ? new Date(quota.planExpiresAt).toLocaleDateString() : '—'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={loadAll}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw size={11} /> Refresh Balance
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">
+                <div className="rounded-2xl bg-white/10 backdrop-blur-xs border border-white/10 p-3.5">
+                  <div className="text-[10px] font-bold uppercase text-indigo-200">Monthly Quota Left</div>
+                  <div className="text-lg font-black mt-0.5">{(quota?.monthlyCreditsRemaining ?? 0).toLocaleString()}</div>
+                </div>
+                <div className="rounded-2xl bg-white/10 backdrop-blur-xs border border-white/10 p-3.5">
+                  <div className="text-[10px] font-bold uppercase text-emerald-300">90-Day Bonus Top-up</div>
+                  <div className="text-lg font-black text-emerald-300 mt-0.5">{(quota?.bonusCreditsRemaining ?? 0).toLocaleString()}</div>
+                </div>
+                <div className="rounded-2xl bg-white/10 backdrop-blur-xs border border-white/10 p-3.5">
+                  <div className="text-[10px] font-bold uppercase text-slate-300">Monthly Usage</div>
+                  <div className="text-lg font-black mt-0.5">{pct}%</div>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-1">
+                <div className="h-2 bg-white/15 rounded-full overflow-hidden">
+                  <div className={`h-full transition-all duration-500 ${barColor}`} style={{ width: `${Math.min(100, pct)}%` }} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Billing Sub-Tabs: 1. Plans & Top-up | 2. AI Usage Details | 3. Order History */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2.5">
+            {(
+              [
+                ['plans', isVi ? 'Gói & Nạp Credit' : 'Plans & Top-up'],
+                ['usage', isVi ? 'Chi tiết tiêu thụ AI' : 'AI Usage Details'],
+                [
+                  'orders',
+                  `${isVi ? 'Lịch sử đơn hàng' : 'Order History'} (${orderTotalItems})`,
+                ],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setBillingSubTab(k)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  billingSubTab === k
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Full-Size Click-to-Zoom VietQR Lightbox */}
+          {qrZoomOpen && activeOrder?.paymentQrUrl && (
+            <div
+              className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={() => setQrZoomOpen(false)}
+            >
+              <div
+                className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-200 flex flex-col items-center gap-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="w-full flex items-center justify-between">
+                  <div className="text-sm font-black text-slate-900">VietQR — {activeOrder.planCode}</div>
+                  <button
+                    type="button"
+                    onClick={() => setQrZoomOpen(false)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <img
+                  src={activeOrder.paymentQrUrl}
+                  alt="VietQR Full Size"
+                  className="w-80 h-80 sm:w-96 sm:h-96 object-contain rounded-2xl bg-white p-2 border border-slate-200"
+                />
+                <div className="w-full grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Memo</div>
+                    <div className="font-mono font-black text-slate-900">{activeOrder.orderCode}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Amount</div>
+                    <div className="font-black text-emerald-700">{activeOrder.amountVnd.toLocaleString('vi-VN')} đ</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Interactive VietQR / Bank Transfer Checkout Card */}
+          {activeOrder && (
+            <div className="bg-white border-2 border-indigo-500/80 rounded-3xl p-6 shadow-lg space-y-4">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                    <QrCode size={18} />
+                  </div>
+                  <div>
+                    <div className="text-sm font-black text-slate-900">
+                      Bank Transfer Checkout (VietQR) — {activeOrder.planCode}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Scan with any Vietnamese banking app · Credits top up automatically within seconds
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`px-3 py-1 rounded-full text-[11px] font-black inline-flex items-center gap-1.5 ${
+                    activeOrder.status === 'PAID'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                  }`}>
+                    {activeOrder.status === 'PAID' ? <CheckCircle2 size={13} /> : <Clock size={13} className="animate-pulse" />}
+                    {activeOrder.status === 'PAID' ? t('Payment Confirmed') : t('Waiting for Transfer...')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveOrder(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                {/* QR Column */}
+                <div className="md:col-span-5 flex flex-col items-center justify-center p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                  {activeOrder.paymentQrUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => setQrZoomOpen(true)}
+                      className="group relative cursor-zoom-in rounded-2xl focus:outline-none"
+                      title="Click to enlarge QR code"
+                    >
+                      <img
+                        src={activeOrder.paymentQrUrl}
+                        alt="VietQR Payment Code"
+                        className="w-56 h-56 rounded-2xl bg-white p-2 border border-slate-200 shadow-xs object-contain transition-transform group-hover:scale-[1.03]"
+                      />
+                      <span className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-slate-900/80 text-white text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
+                        Click to Zoom
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-56 h-56 rounded-2xl bg-white border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                      <QrCode size={36} />
+                      <span>QR Code</span>
+                    </div>
+                  )}
+                  <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                    <ShieldCheck size={14} className="text-emerald-600" />
+                    Napas 247 · VietQR Instant Top-up
+                  </div>
+                </div>
+
+                {/* Bank Transfer Info Column */}
+                <div className="md:col-span-7 space-y-3 text-xs">
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-indigo-700">Transfer Memo (Required Exact Match)</div>
+                      <div className="text-base font-mono font-black text-indigo-950 mt-0.5">{activeOrder.orderCode}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(activeOrder.orderCode)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-[11px] hover:bg-indigo-700 cursor-pointer"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-slate-500">Exact Transfer Amount</div>
+                      <div className="text-lg font-black text-emerald-700 mt-0.5">
+                        {activeOrder.amountVnd.toLocaleString('vi-VN')} VND
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(String(activeOrder.amountVnd))}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-bold text-[11px] hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
+                  </div>
+
+                  {activeOrder.paymentPayAddress && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Account / Payment Address</div>
+                        <div className="font-mono font-bold text-slate-900 mt-0.5 truncate">{activeOrder.paymentPayAddress}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText(activeOrder.paymentPayAddress || '')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 font-bold text-[11px] hover:bg-slate-100 cursor-pointer shrink-0"
+                      >
+                        <Copy size={12} /> Copy
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-slate-500 leading-relaxed pt-1">
+                    Keep this window open — status refreshes automatically every 5 seconds once transfer completes.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SUB-TAB 1: Plan & Top-up Pricing Cards */}
+          {billingSubTab === 'plans' && (() => {
+            const currentPlan = plans.find(
+              (pl) => pl.code === quota?.planCode && !pl.planType.toUpperCase().includes('TOPUP')
+            );
+            const hasActiveSub = Boolean(
+              currentPlan &&
+                quota?.planExpiresAt &&
+                new Date(quota.planExpiresAt).getTime() > Date.now() &&
+                (quota.monthlyCreditsRemaining ?? 0) > 0
+            );
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {plans.map((p) => {
+                  const isPro = p.code.toUpperCase() === 'PRO';
+                  const isTopup = p.planType.toUpperCase().includes('TOPUP');
+                  const isCurrent = !isTopup && quota?.planCode === p.code;
+                  const isUpgrade = Boolean(
+                    !isTopup && hasActiveSub && currentPlan && p.creditsAmount > currentPlan.creditsAmount
+                  );
+                  const isDowngradeBlocked = Boolean(
+                    !isTopup && hasActiveSub && currentPlan && p.creditsAmount < currentPlan.creditsAmount
+                  );
+
+                  const primaryCtaLabel = isTopup
+                    ? t('Top-up via VietQR')
+                    : isCurrent
+                    ? t('Renew (+30 days)')
+                    : isUpgrade
+                    ? t('Upgrade (Keep Credits)')
+                    : t('Pay via VietQR');
+
+                  return (
+                    <div
+                      key={p.id}
+                      className={`relative rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all ${
+                        isCurrent
+                          ? 'bg-emerald-50/40 border-2 border-emerald-500 shadow-sm'
+                          : isPro
+                          ? 'bg-indigo-50/40 border-2 border-indigo-500 shadow-sm'
+                          : 'bg-white border border-slate-200 hover:border-slate-300'
+                      } ${isDowngradeBlocked ? 'opacity-65' : ''}`}
+                    >
+                      {isCurrent ? (
+                        <span className="absolute -top-2.5 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white uppercase shadow-xs">
+                          {t('Current Plan')}
+                        </span>
+                      ) : isPro ? (
+                        <span className="absolute -top-2.5 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white uppercase shadow-xs">
+                          {t('Most Popular')}
+                        </span>
+                      ) : null}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                            isTopup ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'
+                          }`}>
+                            {isTopup ? t('Top-up Pack') : t('Monthly Plan')}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-400">{p.durationDays}d</span>
+                        </div>
+                        <div className="text-lg font-black text-slate-900">{p.name}</div>
+                        <div className="inline-flex items-center gap-1 text-xs font-black text-brand-primary bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
+                          <Coins size={13} /> +{p.creditsAmount.toLocaleString()} Credits
+                        </div>
+                        <div className="pt-2">
+                          <div className="text-2xl font-black text-slate-900">
+                            {p.priceVnd.toLocaleString('vi-VN')} <span className="text-xs font-bold text-slate-500">VND</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">≈ ${Number(p.priceUsdt).toFixed(2)} USDT</div>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {isDowngradeBlocked ? (
+                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-center text-[11px] font-bold text-slate-500">
+                            {t('Available after current plan expires')}
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={creatingPlan !== null}
+                              onClick={() => createOrder(p.code, 'VIETQR')}
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                            >
+                              <QrCode size={14} /> {creatingPlan === `${p.code}:VIETQR` ? t('Generating QR...') : primaryCtaLabel}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={creatingPlan !== null}
+                              onClick={() => createOrder(p.code, 'USDT_NOWPAYMENTS')}
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                            >
+                              <CreditCard size={13} /> {creatingPlan === `${p.code}:USDT_NOWPAYMENTS` ? t('Creating...') : t('Pay via USDT')}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {/* SUB-TAB 3: Order History Table (Server-side BE pagination via Core Hub) */}
+          {billingSubTab === 'orders' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                  {t('Order History')} ({orderTotalItems})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCancelledOrders((prev) => !prev);
+                    setOrderPage(1);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer"
+                >
+                  {showCancelledOrders ? t('Hide cancelled') : t('Show cancelled')}
+                </button>
+              </div>
+              <AdminTableShell
+                columns={[
+                  { label: 'Order Code' },
+                  { label: 'Plan' },
+                  { label: 'Amount' },
+                  { label: 'Method' },
+                  { label: 'Status' },
+                  { label: 'Actions', className: 'text-right' },
+                ]}
+                isEmpty={orders.length === 0}
+                emptyMessage={t('No active or paid orders yet.')}
+                footer={
+                  <Pagination
+                    currentPage={orderPage}
+                    totalItems={orderTotalItems}
+                    pageSize={orderPageSize}
+                    totalPages={orderTotalPages}
+                    onPageChange={setOrderPage}
+                    onPageSizeChange={(newSize) => {
+                      setOrderPageSize(newSize);
+                      setOrderPage(1);
+                    }}
+                    itemName="orders"
+                  />
+                }
+              >
+                {orders.map((o) => (
+                  <tr key={o.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-4 font-mono font-bold text-slate-900">{o.orderCode}</td>
+                    <td className="py-2.5 px-4 font-bold">{o.planCode}</td>
+                    <td className="py-2.5 px-4 font-bold text-emerald-700">{o.amountVnd.toLocaleString('vi-VN')} đ</td>
+                    <td className="py-2.5 px-4 text-slate-600">{o.paymentMethod}</td>
+                    <td className="py-2.5 px-4">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        o.status === 'PAID'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : o.status === 'PENDING'
+                          ? 'bg-amber-50 text-amber-800'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}>
+                        {o.status}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                      {o.status === 'PENDING' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setActiveOrder(o)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                          >
+                            <QrCode size={12} /> {t('Show QR')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cancellingOrderCode === o.orderCode}
+                            onClick={() => cancelOrder(o.orderCode)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+                          >
+                            <X size={12} /> {cancellingOrderCode === o.orderCode ? t('Cancelling...') : t('Cancel Order')}
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </AdminTableShell>
+            </div>
+          )}
+
+          {/* SUB-TAB 2: Detailed AI Credit Consumption Breakdown & Logs from Core Hub */}
+          {billingSubTab === 'usage' && <ClientCreditUsagePanel onOpenJob={() => setTab('jobs')} />}
+        </div>
+      )}
+
+      {/* TAB 4: PROMPT & AUTOMATION POLICY SETTINGS */}
+      {tab === 'settings' && (
+        <form onSubmit={saveSettings} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-3xl">
+          <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-2.5">
+            <div className="text-xs font-black text-emerald-950">Default AI Publishing &amp; Social Policy</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">When AI Finishes Writing</label>
+                <AdminSearchableSelect
+                  value={settingsForm.socialVoiceOverrides?.default_publish_mode || 'DRAFT'}
+                  onChange={(val) =>
+                    setSettingsForm({
+                      ...settingsForm,
+                      socialVoiceOverrides: {
+                        ...(settingsForm.socialVoiceOverrides || {}),
+                        default_publish_mode: val,
+                      },
+                    })
+                  }
+                  searchable={false}
+                  options={[
+                    { value: 'DRAFT', label: 'Save as DRAFT (Require Approval)' },
+                    { value: 'AUTO_PUBLISH', label: 'Auto-Publish to Website' },
+                    { value: 'AUTO_PUBLISH_AND_SOCIAL', label: 'Full Auto: Publish Web + Auto-Post Social' },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">Auto-Social Schedule Mode</label>
+                <AdminSearchableSelect
+                  value={settingsForm.socialVoiceOverrides?.default_social_publish_mode || 'QUEUE'}
+                  onChange={(val) =>
+                    setSettingsForm({
+                      ...settingsForm,
+                      socialVoiceOverrides: {
+                        ...(settingsForm.socialVoiceOverrides || {}),
+                        default_social_publish_mode: val,
+                      },
+                    })
+                  }
+                  searchable={false}
+                  options={[
+                    { value: 'QUEUE', label: 'Auto-Queue Peak Slot' },
+                    { value: 'NOW', label: 'Publish Immediately' },
+                  ]}
+                />
+              </div>
+            </div>
+
+            {/* Dynamic Postiz Channels Selector (Zero Hardcoded Platforms — Strictly Opt-in) */}
+            <div className="pt-2.5 border-t border-emerald-200/70 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase text-emerald-950">
+                  {isVi
+                    ? `Kênh MXH tự động đăng (Động theo Postiz · ${socialChannels.length} kênh đã đồng bộ)`
+                    : `Auto-Post Social Channels (Dynamic from Postiz · ${socialChannels.length} synced)`}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href="/admin/social/guide"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 text-[11px] font-black"
+                  >
+                    <HelpCircle size={12} className="text-amber-600" />
+                    {isVi ? 'Tài liệu hướng dẫn kết nối' : 'Setup Guide Docs'}
+                    <ExternalLink size={11} />
+                  </Link>
+                  <Link
+                    href="/admin/social"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 text-[11px] font-bold"
+                  >
+                    {isVi ? 'Quản lý & Đồng bộ Postiz →' : 'Manage & Sync Postiz →'}
+                  </Link>
+                </div>
+              </div>
+
+              {socialChannels.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-white/80 border border-dashed border-emerald-300 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {isVi
+                      ? 'Chưa có kênh MXH nào được đồng bộ từ Postiz. Kết nối bất kỳ mạng xã hội nào trên Postiz (Facebook, Instagram, Pinterest, X, TikTok, Threads, LinkedIn...) rồi bấm Đồng bộ để hiện tự động tại đây.'
+                      : 'No Postiz channels synced yet. Connect any social network in Postiz (Facebook, Instagram, Pinterest, X, TikTok, Threads, LinkedIn...) and sync to configure it here.'}
+                  </span>
+                  <Link
+                    href="/admin/social"
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold text-[11px] hover:bg-indigo-700 shrink-0"
+                  >
+                    {isVi ? 'Kết nối Postiz ngay' : 'Connect Postiz'}
+                  </Link>
+                </div>
+              ) : (() => {
+                const overrides = settingsForm.socialVoiceOverrides || {};
+                const hasExplicitIds = overrides.default_social_channel_ids !== undefined;
+                const selectedChannelIds = hasExplicitIds
+                  ? overrides.default_social_channel_ids
+                      .split(',')
+                      .map((x) => Number(x.trim()))
+                      .filter((n) => !Number.isNaN(n) && n > 0)
+                  : socialChannels.filter((c) => c.status?.toUpperCase() === 'ACTIVE').map((c) => c.id);
+
+                const toggleChannelId = (channelId: number) => {
+                  const next = selectedChannelIds.includes(channelId)
+                    ? selectedChannelIds.filter((id) => id !== channelId)
+                    : [...selectedChannelIds, channelId];
+                  setSettingsForm({
+                    ...settingsForm,
+                    socialVoiceOverrides: {
+                      ...overrides,
+                      default_social_channel_ids: next.join(','),
+                    },
+                  });
+                };
+
+                const selectedPlatforms = Array.from(
+                  new Set(
+                    socialChannels
+                      .filter((c) => selectedChannelIds.includes(c.id) && c.platform)
+                      .map((c) => c.platform.trim().toLowerCase())
+                  )
+                );
+
+                return (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {socialChannels.map((ch) => {
+                        const isChecked = selectedChannelIds.includes(ch.id);
+                        const isActive = ch.status?.toUpperCase() === 'ACTIVE';
+                        return (
+                          <label
+                            key={ch.id}
+                            className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
+                              isChecked
+                                ? 'bg-white border-emerald-400 shadow-2xs'
+                                : 'bg-white/60 border-slate-200 opacity-75'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleChannelId(ch.id)}
+                                className="w-4 h-4 accent-emerald-600 cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 truncate">{ch.name}</div>
+                                <div className="text-[10px] font-bold uppercase text-indigo-600 truncate">
+                                  {ch.platform}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${
+                                isActive
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              }`}
+                            >
+                              {isActive ? (isVi ? 'Đã nối' : 'Active') : ch.status}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {selectedPlatforms.length > 0 && (
+                      <details className="rounded-xl bg-white/80 border border-emerald-200/80 p-3 text-xs">
+                        <summary className="font-bold text-emerald-950 cursor-pointer select-none">
+                          {isVi
+                            ? `Tùy chỉnh văn phong AI riêng cho ${selectedPlatforms.length} nền tảng đã chọn (tùy chọn)`
+                            : `Custom AI Voice Prompt per Selected Platform (${selectedPlatforms.length}) — Optional`}
+                        </summary>
+                        <div className="mt-2.5 space-y-2">
+                          {selectedPlatforms.map((plat) => {
+                            const key = `voice_${plat}`;
+                            return (
+                              <div key={plat}>
+                                <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">
+                                  {plat}
+                                </label>
+                                <input
+                                  value={overrides[key] || ''}
+                                  onChange={(e) =>
+                                    setSettingsForm({
+                                      ...settingsForm,
+                                      socialVoiceOverrides: {
+                                        ...overrides,
+                                        [key]: e.target.value,
+                                      },
+                                    })
+                                  }
+                                  placeholder={
+                                    isVi
+                                      ? `Để trống để dùng văn phong chuẩn bản địa của ${plat}...`
+                                      : `Leave empty for native ${plat} default voice...`
+                                  }
+                                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
+                    )}
+
+                    <div className="text-[10px] text-emerald-900/80">
+                      {isVi
+                        ? 'Cơ chế Opt-in: AI CHỈ tốn token sinh caption cho đúng các kênh bạn tích chọn ở trên. Bỏ tích hết = 0 token cho Social.'
+                        : 'Strictly opt-in: AI ONLY generates captions for the exact channels checked above. Uncheck all = 0 Social tokens.'}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Vai trò biên tập viên (Persona)</label>
+              <input value={settingsForm.persona} onChange={(e) => setSettingsForm({ ...settingsForm, persona: e.target.value })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Giọng văn (Tone)</label>
+              <input value={settingsForm.tone} onChange={(e) => setSettingsForm({ ...settingsForm, tone: e.target.value })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Min từ</label>
+              <input type="number" value={settingsForm.minWords} onChange={(e) => setSettingsForm({ ...settingsForm, minWords: Number(e.target.value) })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Max từ</label>
+              <input type="number" value={settingsForm.maxWords} onChange={(e) => setSettingsForm({ ...settingsForm, maxWords: Number(e.target.value) })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Ảnh / bài</label>
+              <input type="number" value={settingsForm.imagesPerPost} onChange={(e) => setSettingsForm({ ...settingsForm, imagesPerPost: Number(e.target.value) })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Internal links</label>
+              <input type="number" value={settingsForm.internalLinksPerPost} onChange={(e) => setSettingsForm({ ...settingsForm, internalLinksPerPost: Number(e.target.value) })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Lưu ý riêng cho AI của web này</label>
+            <textarea rows={3} value={settingsForm.extraSystemInstructions || ''} onChange={(e) => setSettingsForm({ ...settingsForm, extraSystemInstructions: e.target.value })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl p-3" />
+          </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+            <input type="checkbox" checked={settingsForm.allowAiImageGen} onChange={(e) => setSettingsForm({ ...settingsForm, allowAiImageGen: e.target.checked })} />
+            Cho phép AI tự vẽ ảnh 4:5 khi kho ảnh miễn phí không có ảnh phù hợp
+          </label>
+          <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-brand-primary text-white cursor-pointer">
+            <Save size={14} /> Lưu Cài Đặt
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}

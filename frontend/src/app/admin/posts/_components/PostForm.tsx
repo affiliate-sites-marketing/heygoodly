@@ -555,6 +555,9 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
   );
   const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit');
   const [aiModalOpen, setAiModalOpen] = useState<boolean>(false);
+  const [socialShareEnabled, setSocialShareEnabled] = useState<boolean>(false);
+  const [socialPublishMode, setSocialPublishMode] = useState<'QUEUE' | 'NOW'>('QUEUE');
+  const [socialTonePreset, setSocialTonePreset] = useState<'STORY' | 'DEAL_ALERT' | 'REVIEW_HONEST'>('STORY');
   const [stores, setStores] = useState<StoreOption[]>(() => {
     if (existing?.storeName) {
       return [
@@ -899,6 +902,9 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
       metaTitle: form.title.trim(),
       metaDescription: resolvedExcerpt,
       metaKeywords: parsedTags.join(', '),
+      socialShare: form.status === 'PUBLISHED' && socialShareEnabled
+        ? { enabled: true, publishMode: socialPublishMode, tonePreset: socialTonePreset }
+        : undefined,
     };
 
     try {
@@ -1225,6 +1231,47 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
                     </button>
                   </div>
                 </div>
+
+                {/* Social Auto-Share via Postiz (only when Publish Live) */}
+                {form.status === 'PUBLISHED' && (
+                  <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-200/80 space-y-2.5">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={socialShareEnabled}
+                        onChange={(e) => setSocialShareEnabled(e.target.checked)}
+                        className="mt-0.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span className="text-xs leading-snug">
+                        <strong className="text-emerald-950 block">Auto-Share to Social (Postiz)</strong>
+                        <span className="text-[11px] text-emerald-800/80">
+                          Queues this article to all active channels with a First Comment containing <code>sp_id</code> (duplicate-protected).
+                        </span>
+                      </span>
+                    </label>
+                    {socialShareEnabled && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <select
+                          value={socialPublishMode}
+                          onChange={(e) => setSocialPublishMode(e.target.value as 'QUEUE' | 'NOW')}
+                          className="text-[11px] font-semibold bg-white border border-emerald-200 rounded-lg px-2 py-1.5"
+                        >
+                          <option value="QUEUE">Auto-Queue Peak Slot</option>
+                          <option value="NOW">Publish Immediately</option>
+                        </select>
+                        <select
+                          value={socialTonePreset}
+                          onChange={(e) => setSocialTonePreset(e.target.value as 'STORY' | 'DEAL_ALERT' | 'REVIEW_HONEST')}
+                          className="text-[11px] font-semibold bg-white border border-emerald-200 rounded-lg px-2 py-1.5"
+                        >
+                          <option value="STORY">Storytelling Tone</option>
+                          <option value="DEAL_ALERT">Urgent Deal Alert</option>
+                          <option value="REVIEW_HONEST">Honest Review</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* If SCHEDULED: Scheduled Publishing Date & Time configuration */}
                 {form.status === 'SCHEDULED' && (
