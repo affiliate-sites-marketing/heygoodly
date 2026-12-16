@@ -20,9 +20,11 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Path("/api/v1/admin/social")
 @Produces(MediaType.APPLICATION_JSON)
@@ -36,10 +38,15 @@ public class SocialAdminResource {
     public record EvergreenRequest(boolean enabled, Integer intervalDays) {}
 
     private final SocialService socialService;
+    private final String postizCookieDomain;
 
     @Inject
-    public SocialAdminResource(SocialService socialService) {
+    public SocialAdminResource(
+            SocialService socialService,
+            @ConfigProperty(name = "app.social.postiz-cookie-domain") Optional<String> postizCookieDomain
+    ) {
         this.socialService = socialService;
+        this.postizCookieDomain = postizCookieDomain.map(String::trim).orElse("");
     }
 
     @GET @Path("/overview")
@@ -68,11 +75,12 @@ public class SocialAdminResource {
                 "syncedChannels", res.syncedChannels(),
                 "connected", true
         )));
+        String domainAttr = !postizCookieDomain.isBlank() ? "; Domain=" + postizCookieDomain + "; Secure" : "";
         if (res.ssoAuthToken() != null && !res.ssoAuthToken().isBlank()) {
-            builder.header("Set-Cookie", "auth=" + res.ssoAuthToken() + "; Path=/; Max-Age=604800; SameSite=Lax");
+            builder.header("Set-Cookie", "auth=" + res.ssoAuthToken() + "; Path=/; Max-Age=604800; SameSite=Lax" + domainAttr);
         }
         if (res.organizationId() != null && !res.organizationId().isBlank()) {
-            builder.header("Set-Cookie", "showorg=" + res.organizationId() + "; Path=/; Max-Age=604800; SameSite=Lax");
+            builder.header("Set-Cookie", "showorg=" + res.organizationId() + "; Path=/; Max-Age=604800; SameSite=Lax" + domainAttr);
         }
         return builder.build();
     }
