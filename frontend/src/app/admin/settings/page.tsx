@@ -1932,6 +1932,24 @@ export default function AdminSettingsPage() {
                     </div>
                   </div>
 
+                  {/* Core Hub Centralized AI Notice */}
+                  <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 max-w-2xl">
+                      <div className="text-xs font-black text-indigo-950">
+                        AI Viết bài &amp; Mạng xã hội đang chạy tập trung qua Core Hub (Credit)
+                      </div>
+                      <div className="text-[11px] text-indigo-800/90">
+                        Bạn không cần tự mua hay nhập API Key OpenAI ở đây. Quản lý số dư Credit, gói cước và giọng văn AI trực tiếp tại mục <strong>AI Viết Bài &amp; Ví Credit</strong>. Phần cấu hình key bên dưới chỉ dành cho trường hợp nâng cao (BYOK / AI Chat nội bộ).
+                      </div>
+                    </div>
+                    <Link
+                      href="/admin/ai-automation"
+                      className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition"
+                    >
+                      <Sparkles size={13} /> Mở AI Viết Bài &amp; Ví Credit
+                    </Link>
+                  </div>
+
                   {/* Saved Configurations Table / Cards */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">

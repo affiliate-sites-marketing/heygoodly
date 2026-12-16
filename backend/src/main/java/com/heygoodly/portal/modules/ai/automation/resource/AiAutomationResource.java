@@ -9,6 +9,7 @@ import com.heygoodly.portal.modules.ai.automation.service.AiAutomationService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -88,6 +89,12 @@ public class AiAutomationResource {
     @POST @Path("/jobs/{id}/retry")
     public ApiResponse<AiAutomationJobEntity> retryJob(@PathParam("id") Long id) {
         return ApiResponse.ok(service.retryJob(id));
+    }
+
+    @DELETE @Path("/jobs/{id}")
+    public ApiResponse<Void> deleteJob(@PathParam("id") Long id) {
+        service.deleteJob(id);
+        return ApiResponse.ok(null);
     }
 
     @GET @Path("/errors")

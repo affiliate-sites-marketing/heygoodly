@@ -96,11 +96,39 @@ html.dark .bg-zinc-100 {
   background-color: #171e2c !important;
 }
 
+/* Crisp, prominent global hover across ALL tables, rows, buttons & dropdowns */
+tbody tr {
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+tbody tr:hover,
+.hover\:bg-slate-50\/50:hover,
+.hover\:bg-slate-50\/60:hover,
+.hover\:bg-slate-50\/70:hover,
+.hover\:bg-slate-50\/80:hover {
+  background-color: #fef2f2 !important;
+  box-shadow: inset 3px 0 0 var(--brand-primary);
+}
+
+html.dark tbody tr:hover,
+html.dark .hover\:bg-slate-50\/50:hover,
+html.dark .hover\:bg-slate-50\/60:hover,
+html.dark .hover\:bg-slate-50\/70:hover,
+html.dark .hover\:bg-slate-50\/80:hover {
+  background-color: #1f2b42 !important;
+  box-shadow: inset 3px 0 0 #ef4444;
+}
+
+html.dark tbody tr:hover td {
+  color: #f8fafc;
+}
+
 html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-zinc-50:hover,
 html.dark .hover\:bg-slate-100:hover,
 html.dark .hover\:bg-zinc-100:hover {
-  background-color: #1d2536 !important;
+  background-color: #24324c !important;
+  color: #ffffff !important;
 }
 
 /* Typography in Dark Mode */

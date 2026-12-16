@@ -21,6 +21,7 @@ import {
   Eye,
   LayoutGrid,
   Sparkles,
+  Share2,
 } from 'lucide-react';
 import Pagination from '@/components/admin/Pagination';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
@@ -615,6 +616,7 @@ function AdminPostsContent() {
               <div className="flex items-center justify-end gap-1.5">
                 <AdminActionButton icon={ExternalLink} href={`/post/${art.slug}`} target="_blank" title="View Live on Client Website" variant="default" />
                 <CopyPublicLinkButton path={`/post/${art.slug}`} compact />
+                <AdminActionButton icon={Share2} href={`/admin/social?postId=${art.id}`} title="Share to Social Media" variant="indigo" />
                 {hasPermission('post.clone') && (
                   <AdminActionButton icon={Copy} onClick={() => handleClone(art)} title="Clone Article" variant="indigo" />
                 )}

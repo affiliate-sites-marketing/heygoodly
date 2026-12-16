@@ -78,6 +78,10 @@ export default function AdminAiAutomationHubPage() {
   const [health, setHealth] = useState<{ online: boolean } | null>(null);
   const [rules, setRules] = useState<WritingRule[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
+  const [jobSearch, setJobSearch] = useState('');
+  const [jobPage, setJobPage] = useState(1);
+  const [jobPageSize, setJobPageSize] = useState(15);
+  const [retryingAll, setRetryingAll] = useState(false);
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [quota, setQuota] = useState<QuotaData | null>(null);
@@ -416,9 +420,79 @@ export default function AdminAiAutomationHubPage() {
   }
 
   async function retryJob(id: number) {
-    await apiClient.post(`/api/v1/admin/ai/automation/jobs/${id}/retry`);
-    notify(`Đã chạy lại Job #${id}`);
-    await loadAll();
+    try {
+      await apiClient.post(`/api/v1/admin/ai/automation/jobs/${id}/retry`);
+      notify(`Đã đưa Job #${id} vào hàng đợi chạy lại.`);
+      await loadAll();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { message?: string } } };
+      notify(err?.response?.data?.message || `Không thể chạy lại Job #${id}`, 'err');
+    }
+  }
+
+  async function deleteJob(id: number) {
+    if (!confirm(`Xóa Job #${id} khỏi hàng đợi?`)) return;
+    try {
+      await apiClient.delete(`/api/v1/admin/ai/automation/jobs/${id}`);
+      notify(`Đã xóa Job #${id}.`);
+      await loadAll();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { message?: string } } };
+      notify(err?.response?.data?.message || `Không thể xóa Job #${id}`, 'err');
+    }
+  }
+
+  function formatJobStatus(status: string): { label: string; cls: string } {
+    switch (status) {
+      case 'COMPLETED':
+        return { label: 'Hoàn tất', cls: 'bg-emerald-50 text-emerald-700' };
+      case 'RUNNING':
+        return { label: 'Đang viết AI', cls: 'bg-sky-50 text-sky-700' };
+      case 'PENDING':
+        return { label: 'Đang chờ', cls: 'bg-slate-100 text-slate-700' };
+      case 'PAUSED_OUT_OF_CREDITS':
+        return { label: 'Hết Credit', cls: 'bg-amber-50 text-amber-800' };
+      case 'NEEDS_MANUAL_INPUT':
+        return { label: 'Cần nhập tay', cls: 'bg-amber-50 text-amber-800' };
+      default:
+        return { label: 'Thất bại', cls: 'bg-rose-50 text-rose-700' };
+    }
+  }
+
+  function formatJobError(raw?: string): string {
+    if (!raw) return '';
+    const lower = raw.toLowerCase();
+    if (lower.includes('connection refused') || lower.includes('research_unreachable')) {
+      return 'Dịch vụ AI Research đang bận hoặc khởi động lại — thử bấm Retry sau vài giây.';
+    }
+    if (lower.includes('402') || lower.includes('out_of_credits') || lower.includes('insufficient')) {
+      return 'Hết Credit AI — vui lòng nạp thêm tại tab 3. Ví Credit rồi bấm Retry.';
+    }
+    if (lower.includes('429') || lower.includes('rate')) {
+      return 'Đang vượt giới hạn tốc độ gọi AI — thử bấm Retry sau 30 giây.';
+    }
+    return raw;
+  }
+
+  async function retryAllFailedJobs() {
+    const failed = jobs.filter((j) => j.status === 'FAILED' || j.status === 'PAUSED_OUT_OF_CREDITS');
+    if (failed.length === 0) return;
+    setRetryingAll(true);
+    try {
+      let okCount = 0;
+      for (const j of failed) {
+        try {
+          await apiClient.post(`/api/v1/admin/ai/automation/jobs/${j.id}/retry`);
+          okCount += 1;
+        } catch {
+          // continue remaining
+        }
+      }
+      notify(`Đã đưa ${okCount}/${failed.length} job lỗi vào hàng đợi chạy lại.`);
+      await loadAll();
+    } finally {
+      setRetryingAll(false);
+    }
   }
 
   function copyText(val: string) {
@@ -917,70 +991,158 @@ export default function AdminAiAutomationHubPage() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between">
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-              <input type="checkbox" checked={onlyErrors} onChange={(e) => setOnlyErrors(e.target.checked)} />
-              Chỉ hiển thị Job lỗi / hết Credit
-            </label>
-            <button type="button" onClick={loadAll} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 cursor-pointer">
-              <RefreshCw size={13} /> Làm mới
-            </button>
-          </div>
-
-          <AdminTableShell
-            columns={[
-              { label: 'ID' },
-              { label: 'Brand / Chủ đề' },
-              { label: 'Luồng' },
-              { label: 'Trạng thái' },
-              { label: 'Credit' },
-              { label: 'Thao tác', className: 'text-right' },
-            ]}
-            isEmpty={visibleJobs.length === 0}
-            emptyMessage="Chưa có job nào."
-          >
-            {visibleJobs.map((j) => (
-              <tr key={j.id} className="hover:bg-slate-50/70">
-                <td className="py-2.5 px-4 font-mono font-bold">#{j.id}</td>
-                <td className="py-2.5 px-4">
-                  <div className="font-bold text-slate-900">{j.storeName || '—'}</div>
-                  <div className="text-[10px] text-slate-400 max-w-xs truncate">{j.sourceUrl}</div>
-                </td>
-                <td className="py-2.5 px-4 text-slate-600">{j.jobType}</td>
-                <td className="py-2.5 px-4">
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    j.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700' : j.status === 'RUNNING' ? 'bg-sky-50 text-sky-700' : 'bg-rose-50 text-rose-700'
-                  }`}>
-                    {j.status}
-                  </span>
-                  {j.errorMessage && <div className="text-[10px] text-rose-500 max-w-xs truncate mt-0.5">{j.errorMessage}</div>}
-                </td>
-                <td className="py-2.5 px-4 font-bold">{j.creditsUsed} cr</td>
-                <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                  {j.status === 'COMPLETED' ? (
-                    <>
-                      <Link
-                        href={j.resultSummary?.postId ? `/admin/posts/${j.resultSummary.postId}/edit` : '/admin/posts'}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+          {(() => {
+            const filteredJobs = visibleJobs.filter((j) => {
+              if (!jobSearch.trim()) return true;
+              const q = jobSearch.trim().toLowerCase();
+              return (
+                (j.storeName || '').toLowerCase().includes(q) ||
+                (j.sourceUrl || '').toLowerCase().includes(q) ||
+                (j.jobType || '').toLowerCase().includes(q) ||
+                String(j.id).includes(q)
+              );
+            });
+            const failedCount = jobs.filter((j) => j.status === 'FAILED' || j.status === 'PAUSED_OUT_OF_CREDITS').length;
+            const pagedJobs = filteredJobs.slice((jobPage - 1) * jobPageSize, jobPage * jobPageSize);
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white border border-slate-200 rounded-2xl p-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      value={jobSearch}
+                      onChange={(e) => {
+                        setJobSearch(e.target.value);
+                        setJobPage(1);
+                      }}
+                      placeholder="Tìm theo Brand, URL hoặc #ID..."
+                      className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 w-56"
+                    />
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={onlyErrors}
+                        onChange={(e) => {
+                          setOnlyErrors(e.target.checked);
+                          setJobPage(1);
+                        }}
+                      />
+                      Chỉ hiển thị Job lỗi / hết Credit ({failedCount})
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {failedCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={retryingAll}
+                        onClick={retryAllFailedJobs}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
                       >
-                        <ExternalLink size={12} /> Open Post
-                      </Link>
-                      <Link
-                        href={`/admin/social?title=${encodeURIComponent(j.resultSummary?.title || j.storeName || '')}&url=${encodeURIComponent(j.resultSummary?.slug ? `/posts/${j.resultSummary.slug}` : (j.sourceUrl || ''))}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                      >
-                        <Share2 size={12} /> Post Social
-                      </Link>
-                    </>
-                  ) : (
-                    <button type="button" onClick={() => retryJob(j.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 cursor-pointer">
-                      <RotateCcw size={12} /> Retry
+                        <RotateCcw size={13} className={retryingAll ? 'animate-spin' : ''} />
+                        {retryingAll ? 'Đang chạy lại...' : `Chạy lại ${failedCount} job lỗi`}
+                      </button>
+                    )}
+                    <button type="button" onClick={loadAll} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 cursor-pointer">
+                      <RefreshCw size={13} /> Làm mới
                     </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </AdminTableShell>
+                  </div>
+                </div>
+
+                <AdminTableShell
+                  columns={[
+                    { label: 'ID' },
+                    { label: 'Brand / Chủ đề' },
+                    { label: 'Luồng' },
+                    { label: 'Trạng thái' },
+                    { label: 'Credit' },
+                    { label: 'Thao tác', className: 'text-right' },
+                  ]}
+                  isEmpty={pagedJobs.length === 0}
+                  emptyMessage="Chưa có job nào."
+                >
+                  {pagedJobs.map((j) => {
+                    const stBadge = formatJobStatus(j.status);
+                    const friendlyErr = formatJobError(j.errorMessage);
+                    return (
+                    <tr key={j.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4 font-mono font-bold whitespace-nowrap">
+                        <div>#{j.id}</div>
+                        {j.createdAt && (
+                          <div className="text-[10px] font-sans font-normal text-slate-400">
+                            {new Date(j.createdAt).toLocaleString('vi-VN', { hour12: false })}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-bold text-slate-900">{j.storeName || '—'}</div>
+                        <div className="text-[10px] text-slate-400 max-w-xs truncate">{j.sourceUrl}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600">
+                        {j.jobType === 'NEWS_REWRITE' ? 'Xào Tin Báo Mỹ' : 'Review Brand'}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stBadge.cls}`}>
+                          {stBadge.label}
+                        </span>
+                        {friendlyErr && (
+                          <div className="text-[10px] text-rose-500 max-w-xs truncate mt-0.5" title={j.errorMessage || friendlyErr}>
+                            {friendlyErr}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 font-bold">{j.creditsUsed} cr</td>
+                      <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                        {j.status === 'COMPLETED' ? (
+                          <>
+                            <Link
+                              href={j.resultSummary?.postId ? `/admin/posts/${j.resultSummary.postId}/edit` : '/admin/posts'}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            >
+                              <ExternalLink size={12} /> Mở bài
+                            </Link>
+                            <Link
+                              href={
+                                j.resultSummary?.postId
+                                  ? `/admin/social?postId=${j.resultSummary.postId}`
+                                  : `/admin/social?title=${encodeURIComponent(j.resultSummary?.title || j.storeName || '')}&url=${encodeURIComponent(j.resultSummary?.slug ? `/posts/${j.resultSummary.slug}` : (j.sourceUrl || ''))}`
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                            >
+                              <Share2 size={12} /> Đăng MXH
+                            </Link>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" onClick={() => retryJob(j.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 cursor-pointer">
+                              <RotateCcw size={12} /> Chạy lại
+                            </button>
+                            <button type="button" onClick={() => deleteJob(j.id)} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer" title="Xóa job này">
+                              <Trash2 size={12} /> Xóa
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </AdminTableShell>
+
+                {filteredJobs.length > 0 && (
+                  <Pagination
+                    currentPage={jobPage}
+                    totalItems={filteredJobs.length}
+                    pageSize={jobPageSize}
+                    onPageChange={setJobPage}
+                    onPageSizeChange={(nextSize) => {
+                      setJobPageSize(nextSize);
+                      setJobPage(1);
+                    }}
+                    pageSizeOptions={[10, 15, 30, 50]}
+                    itemName="jobs"
+                  />
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 

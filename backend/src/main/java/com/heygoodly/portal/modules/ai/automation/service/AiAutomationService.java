@@ -106,6 +106,7 @@ public class AiAutomationService {
     private final HttpClient httpClient;
     private final String siteSlug;
     private final String siteUrl;
+    private final String coreHubBaseUrl;
     private final String siteApiKey;
     private final String researchBaseUrl;
     private final String callbackSecret;
@@ -124,6 +125,7 @@ public class AiAutomationService {
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.site.slug") String siteSlug,
             @ConfigProperty(name = "app.site.url") String siteUrl,
+            @ConfigProperty(name = "app.corehub.base-url") java.util.Optional<String> coreHubBaseUrl,
             @ConfigProperty(name = "app.corehub.site-api-key") java.util.Optional<String> siteApiKey,
             @ConfigProperty(name = "app.research.base-url") String researchBaseUrl,
             @ConfigProperty(name = "app.research.callback-secret") String callbackSecret
@@ -140,6 +142,7 @@ public class AiAutomationService {
         this.objectMapper = objectMapper;
         this.siteSlug = siteSlug;
         this.siteUrl = siteUrl.replaceAll("/+$", "");
+        this.coreHubBaseUrl = coreHubBaseUrl.map(s -> s.trim().replaceAll("/+$", "")).orElse("");
         this.siteApiKey = siteApiKey.orElse("");
         this.researchBaseUrl = researchBaseUrl.replaceAll("/+$", "");
         this.callbackSecret = callbackSecret;
@@ -214,19 +217,70 @@ public class AiAutomationService {
                 "Cannot read Google Sheet (HTTP " + lastStatus + "). Make sure sharing is set to 'Anyone with the link (Viewer)'.");
     }
 
+    private String normalizeUrl(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim();
+        if (cleaned.isEmpty()) return "";
+        if (!cleaned.matches("(?i)^https?://.*")) {
+            return "https://" + cleaned;
+        }
+        return cleaned;
+    }
+
+    private void assertHasCreditsForLaunch() {
+        if (coreHubBaseUrl.isBlank() || siteApiKey.isBlank()) return;
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(coreHubBaseUrl + "/quota"))
+                    .timeout(Duration.ofSeconds(3))
+                    .header("Authorization", "Bearer " + siteApiKey)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 200) {
+                JsonNode data = objectMapper.readTree(resp.body()).path("data");
+                String status = data.path("status").asText("ACTIVE");
+                int remaining = data.path("totalRemainingCredits").asInt(1);
+                if ("SUSPENDED".equalsIgnoreCase(status)) {
+                    throw new AppException(Response.Status.PAYMENT_REQUIRED, "TENANT_SUSPENDED",
+                            "Tài khoản AI của website đang bị tạm khóa — vui lòng liên hệ quản trị viên.");
+                }
+                if ("OUT_OF_CREDITS".equalsIgnoreCase(status) || remaining <= 0) {
+                    throw new AppException(Response.Status.PAYMENT_REQUIRED, "OUT_OF_CREDITS",
+                            "Hết Credit AI (0 cr) — vui lòng nạp thêm tại tab 3. Ví Credit & Gia Hạn trước khi chạy!");
+                }
+            }
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception ignored) {
+            // Fail-open if Core Hub is temporarily unreachable so we don't block local testing
+        }
+    }
+
     @Transactional
     public AiAutomationJobEntity launchBrand(BrandLaunchRequest req, String triggerMode) {
+        return launchBrandInternal(req, triggerMode, true);
+    }
+
+    private AiAutomationJobEntity launchBrandInternal(BrandLaunchRequest req, String triggerMode, boolean checkCredits) {
+        if (req == null || req.storeName() == null || req.storeName().isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "STORE_NAME_REQUIRED", "Vui lòng nhập Tên Brand / Sản phẩm.");
+        }
+        if (checkCredits) {
+            assertHasCreditsForLaunch();
+        }
+        String normalizedUrl = normalizeUrl(req.affiliateUrl());
         AiAutomationJobEntity job = new AiAutomationJobEntity();
         job.jobType = "BRAND_LAUNCH";
         job.triggerMode = triggerMode;
         job.writingRuleId = req.writingRuleId();
-        job.storeName = req.storeName();
-        job.sourceUrl = req.affiliateUrl();
+        job.storeName = req.storeName().trim();
+        job.sourceUrl = normalizedUrl;
         job.status = "PENDING";
         Map<String, Object> input = new LinkedHashMap<>();
-        input.put("storeName", req.storeName() != null ? req.storeName() : "");
-        input.put("affiliateUrl", req.affiliateUrl() != null ? req.affiliateUrl() : "");
-        input.put("targetKeyword", req.targetKeyword() != null ? req.targetKeyword() : "");
+        input.put("storeName", job.storeName);
+        input.put("affiliateUrl", normalizedUrl);
+        input.put("targetKeyword", req.targetKeyword() != null ? req.targetKeyword().trim() : "");
         input.put("couponCount", Math.max(0, req.couponCount()));
         input.put("reviewCount", Math.max(1, req.reviewCount()));
         input.put("storeExists", req.storeExists());
@@ -240,7 +294,7 @@ public class AiAutomationService {
                 m.put("name", mo.name() != null ? mo.name().trim() : "");
                 m.put("discountValue", mo.discountValue() != null ? mo.discountValue().trim() : "DEAL");
                 m.put("code", mo.code() != null ? mo.code().trim() : "");
-                m.put("urlRef", mo.urlRef() != null ? mo.urlRef().trim() : "");
+                m.put("urlRef", normalizeUrl(mo.urlRef()));
                 m.put("description", mo.description() != null ? mo.description().trim() : "");
                 moList.add(m);
             }
@@ -255,25 +309,34 @@ public class AiAutomationService {
 
     @Transactional
     public List<AiAutomationJobEntity> launchBrandBatch(List<BrandLaunchRequest> rows) {
+        if (rows == null || rows.isEmpty()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "EMPTY_BATCH", "Danh sách chạy hàng loạt đang trống.");
+        }
+        assertHasCreditsForLaunch();
         List<AiAutomationJobEntity> created = new ArrayList<>();
         for (BrandLaunchRequest r : rows) {
-            if (r.storeName() == null || r.storeName().isBlank()) continue;
-            created.add(launchBrand(r, "BATCH"));
+            if (r == null || r.storeName() == null || r.storeName().isBlank()) continue;
+            created.add(launchBrandInternal(r, "BATCH", false));
         }
         return created;
     }
 
     @Transactional
     public AiAutomationJobEntity launchNewsRewrite(NewsRewriteRequest req) {
+        String normalizedUrl = req != null ? normalizeUrl(req.sourceUrl()) : "";
+        if (normalizedUrl.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "SOURCE_URL_REQUIRED", "Vui lòng nhập Link bài báo cần viết lại.");
+        }
+        assertHasCreditsForLaunch();
         AiAutomationJobEntity job = new AiAutomationJobEntity();
         job.jobType = "NEWS_REWRITE";
         job.triggerMode = "MANUAL";
-        job.storeName = req.title() != null ? req.title() : "US News Article";
-        job.sourceUrl = req.sourceUrl();
+        job.storeName = (req.title() != null && !req.title().isBlank()) ? req.title().trim() : "US News Article";
+        job.sourceUrl = normalizedUrl;
         job.status = "PENDING";
         Map<String, Object> input = new LinkedHashMap<>();
-        input.put("sourceUrl", req.sourceUrl() != null ? req.sourceUrl() : "");
-        input.put("title", req.title() != null ? req.title() : "");
+        input.put("sourceUrl", normalizedUrl);
+        input.put("title", req.title() != null ? req.title().trim() : "");
         if (req.publishMode() != null && !req.publishMode().isBlank()) input.put("publishMode", req.publishMode().toUpperCase());
         if (req.socialPublishMode() != null && !req.socialPublishMode().isBlank()) input.put("socialPublishMode", req.socialPublishMode().toUpperCase());
         job.inputPayload = input;
@@ -287,11 +350,23 @@ public class AiAutomationService {
     public AiAutomationJobEntity retryJob(Long id) {
         AiAutomationJobEntity job = jobRepo.findById(id);
         if (job == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Job not found");
+        if ("COMPLETED".equalsIgnoreCase(job.status)) {
+            throw new AppException(Response.Status.BAD_REQUEST, "JOB_ALREADY_COMPLETED",
+                    "Job #" + id + " đã hoàn tất và tạo bài viết rồi — không cần chạy lại.");
+        }
+        assertHasCreditsForLaunch();
         job.status = "PENDING";
         job.errorCode = null;
         job.errorMessage = null;
         dispatchToSharedResearch(job, job.jobType, 1, "NEWS_REWRITE".equals(job.jobType) ? "news_rewrite" : "post_writer");
         return job;
+    }
+
+    @Transactional
+    public void deleteJob(Long id) {
+        AiAutomationJobEntity job = jobRepo.findById(id);
+        if (job == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Job not found");
+        jobRepo.delete(job);
     }
 
     @Transactional
@@ -309,6 +384,13 @@ public class AiAutomationService {
             Long localJobId = Long.parseLong(root.path("external_job_id").asText("0"));
             AiAutomationJobEntity job = jobRepo.findById(localJobId);
             if (job == null) return;
+
+            // Idempotency guard: ignore duplicate COMPLETED callbacks so we never create duplicate posts or double-post to social
+            if ("COMPLETED".equalsIgnoreCase(job.status)
+                    && job.resultSummary != null
+                    && job.resultSummary.get("postId") != null) {
+                return;
+            }
 
             String status = root.path("status").asText("COMPLETED");
             job.status = status;

@@ -37,6 +37,7 @@ import { POSTIZ_PUBLIC_URL } from '@/constants/site';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
 import AdminTableShell from '@/components/admin/AdminTableShell';
+import Pagination from '@/components/admin/Pagination';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import PostizPlatformSetupGuide from '@/components/admin/PostizPlatformSetupGuide';
@@ -194,6 +195,10 @@ export default function AdminSocialHubPage() {
   const [channelAnalytics, setChannelAnalytics] = useState<AnalyticsSeriesRow[]>([]);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
   const [detailItem, setDetailItem] = useState<SocialPostDetailedRow | null>(null);
+  const [postSearch, setPostSearch] = useState('');
+  const [postStatusFilter, setPostStatusFilter] = useState('ALL');
+  const [postPage, setPostPage] = useState(1);
+  const [postPageSize, setPostPageSize] = useState(10);
 
   // Smart Channel Management state (Tab 3)
   const [channelFilter, setChannelFilter] = useState<ChannelFilterMode>(ChannelFilterMode.ALL);
@@ -227,9 +232,9 @@ export default function AdminSocialHubPage() {
     const [oRes, chRes, pRes, cRes, spRes] = await Promise.all([
       apiClient.get('/api/v1/admin/social/overview').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/social/channels').catch(() => ({ data: { data: [] } })),
-      apiClient.get('/api/v1/admin/social/posts/detailed?size=50').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/social/posts/detailed?size=200').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/social/connection').catch(() => ({ data: { data: null } })),
-      apiClient.get('/api/v1/admin/posts?size=20').catch(() => ({ data: { data: { content: [] } } })),
+      apiClient.get('/api/v1/admin/posts?size=50').catch(() => ({ data: { data: { content: [] } } })),
     ]);
     setOverview(oRes.data?.data ?? null);
     const chList: ChannelRow[] = chRes.data?.data ?? [];
@@ -460,9 +465,8 @@ export default function AdminSocialHubPage() {
     }
   }, []);
 
-  function pickSitePost(postIdStr: string) {
-    const picked = sitePosts.find((p) => String(p.id) === postIdStr);
-    if (!picked) return;
+  function applyPickedPost(picked: SitePostOption) {
+    setPickedPostId(String(picked.id));
     setTitle(picked.title || '');
     setSummary(picked.excerpt || '');
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -474,6 +478,41 @@ export default function AdminSocialHubPage() {
         : `Loaded "${picked.title}" — click "AI Draft Captions", review media, then publish!`
     );
   }
+
+  function pickSitePost(postIdStr: string) {
+    const picked = sitePosts.find((p) => String(p.id) === postIdStr);
+    if (!picked) return;
+    applyPickedPost(picked);
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const qPostId = params.get('postId');
+    if (!qPostId) return;
+    const found = sitePosts.find((p) => String(p.id) === qPostId);
+    if (found) {
+      setTab(SocialTab.COMPOSE);
+      applyPickedPost(found);
+    } else if (sitePosts.length > 0) {
+      apiClient
+        .get(`/api/v1/admin/posts/${qPostId}`)
+        .then((res) => {
+          const d = res.data?.data;
+          if (d?.id) {
+            setTab(SocialTab.COMPOSE);
+            applyPickedPost({
+              id: d.id,
+              title: d.title || '',
+              slug: d.slug || '',
+              excerpt: d.excerpt || '',
+              featuredImage: d.featuredImage || '',
+            });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [sitePosts]);
 
   function getMissingMediaPlatforms(): string[] {
     const hasShared = parseMediaList().length > 0;
@@ -1408,18 +1447,67 @@ export default function AdminSocialHubPage() {
             </div>
           )}
 
-          <AdminTableShell
-            columns={[
-              { label: 'sp_id' },
-              { label: 'Caption & Link MXH' },
-              { label: 'Trạng thái' },
-              { label: 'Reach / Clicks / $' },
-              { label: 'Evergreen' },
-              { label: 'Thao tác', className: 'text-right' },
-            ]}
-            isEmpty={posts.length === 0}
-          >
-            {posts.map(({ post: p, targets }) => (
+          {(() => {
+            const filteredPosts = posts.filter(({ post: p }) => {
+              if (postStatusFilter !== 'ALL' && p.status !== postStatusFilter) return false;
+              if (postSearch.trim()) {
+                const q = postSearch.trim().toLowerCase();
+                return (
+                  (p.baseCaption || '').toLowerCase().includes(q) ||
+                  (p.linkUrl || '').toLowerCase().includes(q) ||
+                  String(p.id).includes(q)
+                );
+              }
+              return true;
+            });
+            const pagedPosts = filteredPosts.slice((postPage - 1) * postPageSize, postPage * postPageSize);
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5 bg-white border border-slate-200 rounded-2xl p-3">
+                  <input
+                    value={postSearch}
+                    onChange={(e) => {
+                      setPostSearch(e.target.value);
+                      setPostPage(1);
+                    }}
+                    placeholder={isVi ? 'Tìm theo caption, link hoặc #id...' : 'Search caption, link or #id...'}
+                    className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 w-full max-w-xs"
+                  />
+                  <div className="w-48">
+                    <AdminSearchableSelect
+                      value={postStatusFilter}
+                      onChange={(val) => {
+                        setPostStatusFilter(val);
+                        setPostPage(1);
+                      }}
+                      searchable={false}
+                      options={[
+                        { value: 'ALL', label: isVi ? 'Tất cả trạng thái' : 'All statuses' },
+                        { value: 'PUBLISHED', label: 'PUBLISHED' },
+                        { value: 'PARTIAL', label: 'PARTIAL' },
+                        { value: 'SCHEDULED', label: 'SCHEDULED' },
+                        { value: 'QUEUED', label: 'QUEUED' },
+                        { value: 'FAILED', label: 'FAILED' },
+                      ]}
+                    />
+                  </div>
+                  <span className="ml-auto text-xs font-bold text-slate-500">
+                    {filteredPosts.length} / {posts.length} {isVi ? 'bài' : 'posts'}
+                  </span>
+                </div>
+
+                <AdminTableShell
+                  columns={[
+                    { label: 'sp_id' },
+                    { label: 'Caption & Link MXH' },
+                    { label: 'Trạng thái' },
+                    { label: 'Reach / Clicks / $' },
+                    { label: 'Evergreen' },
+                    { label: 'Thao tác', className: 'text-right' },
+                  ]}
+                  isEmpty={pagedPosts.length === 0}
+                >
+                  {pagedPosts.map(({ post: p, targets }) => (
               <tr key={p.id} className="hover:bg-slate-50/70">
                 <td className="py-2.5 px-4 font-mono font-bold">
                   <div>#{p.id}</div>
@@ -1570,6 +1658,23 @@ export default function AdminSocialHubPage() {
               </tr>
             ))}
           </AdminTableShell>
+                {filteredPosts.length > 0 && (
+                  <Pagination
+                    currentPage={postPage}
+                    totalItems={filteredPosts.length}
+                    pageSize={postPageSize}
+                    onPageChange={setPostPage}
+                    onPageSizeChange={(nextSize) => {
+                      setPostPageSize(nextSize);
+                      setPostPage(1);
+                    }}
+                    pageSizeOptions={[10, 20, 30, 50]}
+                    itemName={isVi ? 'bài đăng' : 'posts'}
+                  />
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
