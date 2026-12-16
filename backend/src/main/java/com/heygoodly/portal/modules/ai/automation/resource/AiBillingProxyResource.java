@@ -38,10 +38,10 @@ public class AiBillingProxyResource {
     @Inject
     public AiBillingProxyResource(
             @ConfigProperty(name = "app.corehub.base-url") String coreHubUrl,
-            @ConfigProperty(name = "app.corehub.site-api-key", defaultValue = "") String siteApiKey
+            @ConfigProperty(name = "app.corehub.site-api-key") java.util.Optional<String> siteApiKey
     ) {
         this.coreHubUrl = coreHubUrl.replaceAll("/+$", "");
-        this.siteApiKey = siteApiKey;
+        this.siteApiKey = siteApiKey.orElse("");
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     }
 

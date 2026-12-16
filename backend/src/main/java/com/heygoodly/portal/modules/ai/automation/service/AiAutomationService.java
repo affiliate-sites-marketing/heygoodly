@@ -124,7 +124,7 @@ public class AiAutomationService {
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.site.slug") String siteSlug,
             @ConfigProperty(name = "app.site.url") String siteUrl,
-            @ConfigProperty(name = "app.corehub.site-api-key", defaultValue = "") String siteApiKey,
+            @ConfigProperty(name = "app.corehub.site-api-key") java.util.Optional<String> siteApiKey,
             @ConfigProperty(name = "app.research.base-url") String researchBaseUrl,
             @ConfigProperty(name = "app.research.callback-secret") String callbackSecret
     ) {
@@ -140,7 +140,7 @@ public class AiAutomationService {
         this.objectMapper = objectMapper;
         this.siteSlug = siteSlug;
         this.siteUrl = siteUrl.replaceAll("/+$", "");
-        this.siteApiKey = siteApiKey;
+        this.siteApiKey = siteApiKey.orElse("");
         this.researchBaseUrl = researchBaseUrl.replaceAll("/+$", "");
         this.callbackSecret = callbackSecret;
         this.httpClient = HttpClient.newBuilder()

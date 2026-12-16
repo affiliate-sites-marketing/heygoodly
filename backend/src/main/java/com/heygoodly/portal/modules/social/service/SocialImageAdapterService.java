@@ -7,6 +7,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * GraalVM Native-safe Social Media Adapter (zero java.awt / javax.imageio dependencies
@@ -22,10 +23,10 @@ public class SocialImageAdapterService {
     @Inject
     public SocialImageAdapterService(
             @ConfigProperty(name = "app.social.max-media-per-post", defaultValue = "10") int maxMediaPerPost,
-            @ConfigProperty(name = "app.social.fallback-card-url", defaultValue = "") String fallbackCardUrl
+            @ConfigProperty(name = "app.social.fallback-card-url") Optional<String> fallbackCardUrl
     ) {
         this.maxMediaPerPost = Math.max(1, maxMediaPerPost);
-        this.fallbackCardUrl = fallbackCardUrl != null ? fallbackCardUrl.trim() : "";
+        this.fallbackCardUrl = fallbackCardUrl.map(String::trim).orElse("");
     }
 
     public boolean requiresMedia(String platform) {

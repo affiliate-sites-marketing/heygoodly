@@ -26,6 +26,8 @@ import jakarta.transaction.Transactional;
 import jakarta.ws.rs.core.Response;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
+import java.util.Optional;
+
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -122,7 +124,7 @@ public class SocialService implements SocialAttributionPort {
             SocialImageAdapterService imageAdapter,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.corehub.base-url") String coreHubUrl,
-            @ConfigProperty(name = "app.corehub.site-api-key", defaultValue = "") String siteApiKey,
+            @ConfigProperty(name = "app.corehub.site-api-key") Optional<String> siteApiKey,
             @ConfigProperty(name = "app.affiliate.default-fallback-url", defaultValue = "https://heygoodly.com") String sitePublicUrl,
             @ConfigProperty(name = "app.social.postiz-default-api-url", defaultValue = "http://shared-postiz:5000/api/public/v1") String defaultPostizApiUrl,
             @ConfigProperty(name = "app.social.ai-caption-model", defaultValue = "gpt-6-luna") String aiCaptionModel,
@@ -138,7 +140,7 @@ public class SocialService implements SocialAttributionPort {
         this.imageAdapter = imageAdapter;
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl;
-        this.siteApiKey = siteApiKey;
+        this.siteApiKey = siteApiKey.orElse("");
         this.sitePublicUrl = sitePublicUrl;
         this.defaultPostizApiUrl = defaultPostizApiUrl;
         this.aiCaptionModel = aiCaptionModel;
