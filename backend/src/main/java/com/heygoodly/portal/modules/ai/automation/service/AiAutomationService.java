@@ -147,6 +147,7 @@ public class AiAutomationService {
         this.researchBaseUrl = researchBaseUrl.replaceAll("/+$", "");
         this.callbackSecret = callbackSecret;
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(6))
                 .build();
@@ -911,7 +912,9 @@ public class AiAutomationService {
             } else {
                 job.status = "FAILED";
                 job.stepFailed = "ENQUEUE";
-                job.errorMessage = "shared-research HTTP " + resp.statusCode();
+                String detail = resp.body() != null ? resp.body().trim() : "";
+                if (detail.length() > 240) detail = detail.substring(0, 240);
+                job.errorMessage = "shared-research HTTP " + resp.statusCode() + (detail.isEmpty() ? "" : ": " + detail);
             }
         } catch (Exception e) {
             job.status = "FAILED";
