@@ -37,7 +37,7 @@ public class AiAdminService {
     public record ChatMessageDto(Long id, Long sessionId, String role, String content, String provider, String model, Long latencyMs, Integer totalTokens, Instant createdAt) {}
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record ChatRequest(Long sessionId, Long configId, String model, String message, String persona, String systemPrompt) {}
-    public record ChatResponse(Long sessionId, String reply, String provider, String model, long latencyMs, int totalTokens) {}
+    public record ChatResponse(Long sessionId, String reply, String provider, String model, long latencyMs, int totalTokens, int creditsCharged) {}
 
     @ConfigProperty(name = "app.site.slug", defaultValue = "heygoodly") String siteSlug;
     @ConfigProperty(name = "app.corehub.base-url") Optional<String> coreHubBaseUrl;
@@ -307,6 +307,11 @@ public class AiAdminService {
             String reply = root.path("choices").path(0).path("message").path("content").asText("");
             String resolvedModel = root.path("model").asText(requestedModel);
             int totalTokens = root.path("usage").path("total_tokens").asInt(0);
+            int creditsCharged = resp.headers().firstValue("X-Credits-Charged")
+                    .map(v -> {
+                        try { return Integer.parseInt(v.trim()); } catch (Exception ignored) { return 0; }
+                    })
+                    .orElse(totalTokens > 0 ? Math.max(1, (int) Math.ceil(totalTokens / 1000.0)) : 0);
 
             if (resolvedModel != null && !resolvedModel.isBlank()) {
                 session.model = resolvedModel;
@@ -319,10 +324,10 @@ public class AiAdminService {
             assistantMsg.provider = provider;
             assistantMsg.model = resolvedModel;
             assistantMsg.latencyMs = latency;
-            assistantMsg.totalTokens = totalTokens;
+            assistantMsg.totalTokens = creditsCharged;
             messageRepo.persist(assistantMsg);
 
-            return new ChatResponse(session.id, reply, provider, resolvedModel, latency, totalTokens);
+            return new ChatResponse(session.id, reply, provider, resolvedModel, latency, creditsCharged, creditsCharged);
         } catch (AppException ex) {
             throw ex;
         } catch (Exception ex) {

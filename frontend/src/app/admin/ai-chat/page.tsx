@@ -1391,7 +1391,7 @@ export default function AdminAiChatPage() {
                               {msg.model && (
                                 <span className="ml-auto font-mono text-[10px] text-slate-400 truncate max-w-[280px]">
                                   {msg.model}
-                                  {msg.totalTokens ? ` • ${msg.totalTokens} tok` : ''}
+                                  {msg.totalTokens ? ` • ${msg.totalTokens} cr` : ''}
                                   {msg.latencyMs ? ` • ${(msg.latencyMs / 1000).toFixed(1)}s` : ''}
                                 </span>
                               )}
@@ -1643,7 +1643,7 @@ export default function AdminAiChatPage() {
             <p className="text-center text-[10px] text-slate-400 mt-1.5">
               Core Hub AI Gateway · Dùng chung Ví Credit AI
               {activeSessionId ? ` • Session #${activeSessionId} (${messages.length} msgs)` : ''}
-              {sessionTotalTokens > 0 ? ` • ${t('Tokens used')}: ${sessionTotalTokens.toLocaleString()}` : ''}
+              {sessionTotalTokens > 0 ? ` • Credit đã dùng: ${sessionTotalTokens.toLocaleString()} cr` : ''}
             </p>
           </div>
         </div>
