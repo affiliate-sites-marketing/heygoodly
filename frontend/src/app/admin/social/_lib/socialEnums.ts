@@ -1,4 +1,5 @@
 export enum SocialTab {
+  OVERVIEW = 'overview',
   COMPOSE = 'compose',
   QUEUE = 'queue',
   SETTINGS = 'settings',

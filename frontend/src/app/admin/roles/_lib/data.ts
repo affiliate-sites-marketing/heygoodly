@@ -157,6 +157,41 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
       { code: 'setting.tracking', label: 'Tracking & Analytics', description: 'Manage Google Tag Manager and Google Analytics IDs' },
       { code: 'setting.social', label: 'Social Media Profiles', description: 'Manage brand social channel links and OpenGraph assets' },
       { code: 'setting.ads', label: 'Monetization & Ad Banners', description: 'Manage sponsored banners and advertising placements' },
+      { code: 'setting.holidays', label: 'Holiday & Geo Themes', description: 'Configure seasonal holiday themes and country overrides' },
+    ],
+  },
+  {
+    module: 'AI Assistant & Automation',
+    permissions: [
+      { code: 'ai.chat', label: 'Use AI Assistant Chat', description: 'Chat with Core Hub AI Assistant using site AI Credits' },
+      { code: 'ai.automation', label: 'Run AI Content Automation', description: 'Create AI Brand Reviews, Rewrite US News, run Excel Batch jobs, and manage AI queue' },
+      { code: 'ai.billing', label: 'AI Credit Wallet & Billing', description: 'View AI Credit balance, usage ledger, and create top-up orders' },
+      { code: 'ai.settings', label: 'AI Voice & Publishing Rules', description: 'Configure AI persona, writing tone, custom instructions, and auto-publish policies' },
+    ],
+  },
+  {
+    module: 'Social Publishing (Postiz Hub)',
+    permissions: [
+      { code: 'social.view', label: 'View Social Hub & Analytics', description: 'Inspect social overview, scheduled posts, and Postiz analytics' },
+      { code: 'social.publish', label: 'Compose & Publish Social Posts', description: 'Draft AI captions, attach media, schedule or publish posts to social channels' },
+      { code: 'social.channels', label: 'Manage Postiz Channels & Slots', description: 'Connect, sync, pause, or disconnect Postiz social channels and peak time slots' },
+    ],
+  },
+  {
+    module: 'Ads & S2S Affiliate Tracking',
+    permissions: [
+      { code: 'tracking.view', label: 'View S2S Tracking & Clicks', description: 'Inspect S2S affiliate clicks, postback conversions, and CAPI delivery logs' },
+      { code: 'tracking.manage', label: 'Manage Ad Pixels & CAPI', description: 'Add/delete Meta CAPI & TikTok EAPI Pixels, run test events, and retry failed CAPI' },
+    ],
+  },
+  {
+    module: 'Tags, Subscribers & Audit Logs',
+    permissions: [
+      { code: 'tag.view', label: 'View Tags', description: 'Browse editorial and deal taxonomy tags' },
+      { code: 'tag.manage', label: 'Manage Tags', description: 'Create, edit, and delete content tags' },
+      { code: 'subscriber.view', label: 'View Newsletter Subscribers', description: 'Browse and export newsletter subscriber contacts' },
+      { code: 'subscriber.delete', label: 'Delete Subscribers', description: 'Remove or unsubscribe newsletter contacts' },
+      { code: 'audit.view', label: 'View Audit & Action Tracing', description: 'Inspect staff activity audit logs and system tracing' },
     ],
   },
 ];

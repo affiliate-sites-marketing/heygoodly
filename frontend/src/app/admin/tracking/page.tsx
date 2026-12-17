@@ -13,6 +13,11 @@ import {
   RefreshCw,
   HelpCircle,
   Copy,
+  MousePointerClick,
+  DollarSign,
+  CheckCircle2,
+  XCircle,
+  Info,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import { SITE_URL } from '@/constants/site';
@@ -22,19 +27,57 @@ import AdminTableShell from '@/components/admin/AdminTableShell';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 
 interface TrackingOverview {
-  clicksLast24h: number; totalClicks: number; totalConversions: number;
-  approvedPayoutUsd: number; capiSentCount: number; capiFailedCount: number;
-  lpTotalLast24h: number; lpBrokenLast24h: number; brokenTrackingAlert: boolean;
+  clicksLast24h: number;
+  totalClicks: number;
+  totalConversions: number;
+  approvedPayoutUsd: number;
+  capiSentCount: number;
+  capiFailedCount: number;
+  lpTotalLast24h: number;
+  lpBrokenLast24h: number;
+  brokenTrackingAlert: boolean;
 }
-interface PixelRow { id: number; platform: string; name: string; pixelId: string; testEventCode?: string; clickEventName: string; conversionEventName: string; }
-interface ConversionRow { id: number; network: string; orderId: string; orderStatus: string; payout: number; currency: string; capiStatus: string; capiResponse?: string; socialPostId?: number; }
+interface PixelRow {
+  id: number;
+  platform: string;
+  name: string;
+  pixelId: string;
+  testEventCode?: string;
+  clickEventName: string;
+  conversionEventName: string;
+}
+interface ConversionRow {
+  id: number;
+  network: string;
+  orderId: string;
+  orderStatus: string;
+  payout: number;
+  currency: string;
+  capiStatus: string;
+  capiResponse?: string;
+  socialPostId?: number;
+}
+interface ClickRow {
+  id: number;
+  clickId: string;
+  platform?: string;
+  utmSource?: string;
+  utmCampaign?: string;
+  fbclid?: string;
+  ttclid?: string;
+  landingUrl?: string;
+  createdAt?: string;
+}
 
 export default function AdminTrackingHubPage() {
-  const { t } = useAdminI18n();
+  const { t, locale } = useAdminI18n();
+  const isVi = locale === 'vi';
   const [tab, setTab] = useState<'overview' | 'pixels' | 'guide'>('overview');
+  const [overviewSubTab, setOverviewSubTab] = useState<'conversions' | 'clicks'>('conversions');
   const [overview, setOverview] = useState<TrackingOverview | null>(null);
   const [pixels, setPixels] = useState<PixelRow[]>([]);
   const [conversions, setConversions] = useState<ConversionRow[]>([]);
+  const [recentClicks, setRecentClicks] = useState<ClickRow[]>([]);
   const [postbackCfg, setPostbackCfg] = useState<{ trackJsUrl?: string; postbackTemplates?: Record<string, string> }>({});
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,8 +85,16 @@ export default function AdminTrackingHubPage() {
   const [lastTestResult, setLastTestResult] = useState<{ pixelName: string; ok: boolean; httpStatus: number; detail?: string } | null>(null);
 
   const [form, setForm] = useState({
-    platform: 'META', name: '', pixelId: '', accessToken: '', testEventCode: '',
-    scope: 'GLOBAL', filterMode: 'ALL_CLICK_ID', clickEventName: 'ViewContent', conversionEventName: 'Purchase', active: true,
+    platform: 'META',
+    name: '',
+    pixelId: '',
+    accessToken: '',
+    testEventCode: '',
+    scope: 'GLOBAL',
+    filterMode: 'ALL_CLICK_ID',
+    clickEventName: 'ViewContent',
+    conversionEventName: 'Purchase',
+    active: true,
   });
 
   function notify(text: string, type: 'ok' | 'err' = 'ok') {
@@ -52,15 +103,17 @@ export default function AdminTrackingHubPage() {
   }
 
   async function loadAll() {
-    const [oRes, pRes, cvRes, cfgRes] = await Promise.all([
+    const [oRes, pRes, cvRes, clkRes, cfgRes] = await Promise.all([
       apiClient.get('/api/v1/admin/tracking/overview').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/tracking/pixels').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/conversions?size=40').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/tracking/clicks?size=30').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/postback-config').catch(() => ({ data: { data: {} } })),
     ]);
     setOverview(oRes.data?.data ?? null);
-    setPixels(pRes.data?.data ?? []);
-    setConversions(cvRes.data?.data ?? []);
+    setPixels(Array.isArray(pRes.data?.data) ? pRes.data.data : []);
+    setConversions(Array.isArray(cvRes.data?.data) ? cvRes.data.data : []);
+    setRecentClicks(Array.isArray(clkRes.data?.data) ? clkRes.data.data : []);
     setPostbackCfg(cfgRes.data?.data ?? {});
   }
 
@@ -74,10 +127,10 @@ export default function AdminTrackingHubPage() {
     try {
       await apiClient.post('/api/v1/admin/tracking/pixels', form);
       setForm({ ...form, name: '', pixelId: '', accessToken: '', testEventCode: '' });
-      notify(t('Pixel added successfully!'));
+      notify(isVi ? 'Đã lưu Pixel thành công!' : 'Pixel added successfully!');
       await loadAll();
     } catch {
-      notify(t('Failed to save Pixel. Please check your inputs.'), 'err');
+      notify(isVi ? 'Lưu Pixel thất bại. Kiểm tra lại Pixel ID & Access Token.' : 'Failed to save Pixel. Please check your inputs.', 'err');
     } finally {
       setBusy(false);
     }
@@ -97,7 +150,7 @@ export default function AdminTrackingHubPage() {
       notify(`Test CAPI: ${d?.ok ? 'OK' : 'FAILED'} (HTTP ${d?.httpStatus})`, d?.ok ? 'ok' : 'err');
     } catch {
       setLastTestResult({ pixelName: `${p.name} (${p.platform})`, ok: false, httpStatus: 0, detail: 'Network or server error' });
-      notify(t('Test CAPI request failed.'), 'err');
+      notify(isVi ? 'Gửi sự kiện Test CAPI thất bại.' : 'Test CAPI request failed.', 'err');
     } finally {
       setTestingId(null);
     }
@@ -105,46 +158,72 @@ export default function AdminTrackingHubPage() {
 
   function copyText(text: string) {
     navigator.clipboard.writeText(text);
-    notify(t('Copied to clipboard!'));
+    notify(isVi ? 'Đã sao chép vào bộ nhớ tạm!' : t('Copied to clipboard!'));
   }
 
-  const trackSnippet = `<script src="${postbackCfg.trackJsUrl || `${SITE_URL}/track.js`}" defer></script>`;
+  const publicOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : SITE_URL.replace(/\/+$/, '');
+  const normalizePublicUrl = (raw?: string) => {
+    if (!raw) return '';
+    if (/^https?:\/\/(host\.docker\.internal|127\.0\.0\.1|localhost)(:\d+)?/i.test(raw)) {
+      return raw.replace(/^https?:\/\/(host\.docker\.internal|127\.0\.0\.1|localhost)(:\d+)?/i, publicOrigin);
+    }
+    return raw;
+  };
+  const resolvedTrackJsUrl = normalizePublicUrl(postbackCfg.trackJsUrl) || `${publicOrigin}/track.js`;
+  const trackSnippet = `<script src="${resolvedTrackJsUrl}" defer></script>`;
 
   return (
     <div className="space-y-5">
       <AdminPageHeader
         icon={Activity}
-        title="Ads & S2S Affiliate Tracking"
-        description="Connect Meta CAPI / TikTok EAPI, receive S2S affiliate postbacks, and detect broken landing-page tracking."
+        title={isVi ? 'Quảng Cáo & S2S Tracking' : 'Ads & S2S Affiliate Tracking'}
+        description={
+          isVi
+            ? 'Gắn Meta CAPI / TikTok EAPI (bắn cả ViewContent khi click & Purchase khi có đơn), nhận Postback S2S và tự cảnh báo lỗi track.js.'
+            : 'Connect Meta CAPI / TikTok EAPI (fires ViewContent on click & Purchase on conversion), receive S2S postbacks, and detect broken tracking.'
+        }
       >
-        <button type="button" onClick={loadAll} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 cursor-pointer">
-          <RefreshCw size={13} /> Refresh
+        <button
+          type="button"
+          onClick={loadAll}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-slate-200 hover:bg-slate-50 cursor-pointer"
+        >
+          <RefreshCw size={13} /> {isVi ? 'Làm mới' : 'Refresh'}
         </button>
       </AdminPageHeader>
 
       {overview?.brokenTrackingAlert && (
-        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-          <AlertTriangle size={16} /> Alert: {overview.lpBrokenLast24h}/{overview.lpTotalLast24h} LP visits in last 24h are missing fbclid/ttclid!
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2 font-semibold">
+          <AlertTriangle size={16} />
+          {isVi
+            ? `Cảnh báo: ${overview.lpBrokenLast24h}/${overview.lpTotalLast24h} lượt truy cập Landing Page trong 24h qua bị thiếu fbclid/ttclid!`
+            : `Alert: ${overview.lpBrokenLast24h}/${overview.lpTotalLast24h} LP visits in last 24h are missing fbclid/ttclid!`}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2.5">
+      {/* Framed Main 3-Tab Navigation Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center gap-1.5">
         {(
           [
-            ['overview', `${t('1. Overview & Conversions')} (${conversions.length})`, Activity],
-            ['pixels', `${t('2. Pixel Setup')} (${pixels.length})`, SlidersHorizontal],
-            ['guide', t('3. Connection Guide & Postback'), Code2],
+            ['overview', isVi ? `1. Tổng quan & Đơn hàng (${conversions.length})` : `1. Overview & Conversions (${conversions.length})`, Activity],
+            ['pixels', isVi ? `2. Cấu hình Pixel (${pixels.length})` : `2. Pixel Setup (${pixels.length})`, SlidersHorizontal],
+            ['guide', isVi ? '3. Hướng dẫn Kết nối & Postback' : '3. Connection Guide & Postback', Code2],
           ] as const
         ).map(([k, label, Icon]) => (
           <button
             key={k}
             type="button"
             onClick={() => setTab(k)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-              tab === k ? 'bg-brand-primary text-white' : 'bg-white border border-slate-200 text-slate-600'
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              tab === k
+                ? 'bg-brand-primary text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <Icon size={14} /> {label}
+            <Icon size={15} /> {label}
           </button>
         ))}
       </div>
@@ -152,7 +231,7 @@ export default function AdminTrackingHubPage() {
       {/* Readiness Status Strip */}
       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
         <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-          ✓ Main Site Tracking: Active
+          ✓ {isVi ? 'Tracking Website chính: Đang hoạt động' : 'Main Site Tracking: Active'}
         </span>
         <button
           type="button"
@@ -161,74 +240,181 @@ export default function AdminTrackingHubPage() {
             pixels.length > 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'
           }`}
         >
-          {pixels.length > 0 ? `✓ ${pixels.length} Pixel(s) Configured` : `! No Pixel Yet — Click to Add`}
+          {pixels.length > 0
+            ? isVi ? `✓ Đã cấu hình ${pixels.length} Pixel` : `✓ ${pixels.length} Pixel(s) Configured`
+            : isVi ? '! Chưa có Pixel — Bấm để thêm' : '! No Pixel Yet — Click to Add'}
         </button>
         <button
           type="button"
           onClick={() => setTab('guide')}
           className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer"
         >
-          ? Postback &amp; Webcake Setup
+          ? {isVi ? 'Hướng dẫn Postback & Webcake' : 'Postback & Webcake Setup'}
         </button>
       </div>
 
       {toast && (
-        <div className={`p-3 rounded-xl border text-xs font-bold ${
-          toast.type === 'err' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-        }`}>
+        <div
+          className={`p-3 rounded-xl border text-xs font-bold ${
+            toast.type === 'err' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
           {toast.text}
         </div>
       )}
 
-      {/* TAB 1: OVERVIEW + CONVERSIONS */}
+      {/* TAB 1: OVERVIEW + CONVERSIONS + RECENT CLICKS */}
       {tab === 'overview' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-[10px] font-bold text-slate-500 uppercase">Clicks 24h / Total</div>
-              <div className="text-xl font-black text-slate-900 mt-1">{overview?.clicksLast24h ?? 0} / {overview?.totalClicks ?? 0}</div>
+        <div className="space-y-5">
+          {/* 4 Prominent KPI Cards with Large Circular Icons */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+              <div>
+                <div className="text-3xl font-black text-blue-600 leading-none">
+                  {overview?.clicksLast24h ?? 0} <span className="text-base font-bold text-slate-400">/ {overview?.totalClicks ?? 0}</span>
+                </div>
+                <div className="text-xs font-bold text-slate-700 mt-2">{isVi ? 'Clicks 24h / Tổng' : 'Clicks 24h / Total'}</div>
+              </div>
+              <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <MousePointerClick size={22} />
+              </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-[10px] font-bold text-slate-500 uppercase">Approved Payout</div>
-              <div className="text-xl font-black text-emerald-700 mt-1">${Number(overview?.approvedPayoutUsd ?? 0).toFixed(2)}</div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+              <div>
+                <div className="text-3xl font-black text-emerald-600 leading-none">
+                  ${Number(overview?.approvedPayoutUsd ?? 0).toFixed(2)}
+                </div>
+                <div className="text-xs font-bold text-slate-700 mt-2">{isVi ? 'Hoa hồng Approved' : 'Approved Payout'}</div>
+              </div>
+              <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <DollarSign size={22} />
+              </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-[10px] font-bold text-slate-500 uppercase">CAPI Sent</div>
-              <div className="text-xl font-black text-sky-700 mt-1">{overview?.capiSentCount ?? 0}</div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+              <div>
+                <div className="text-3xl font-black text-sky-600 leading-none">{overview?.capiSentCount ?? 0}</div>
+                <div className="text-xs font-bold text-slate-700 mt-2">{isVi ? 'CAPI Đã bắn thành công' : 'CAPI Events Sent'}</div>
+              </div>
+              <div className="w-12 h-12 rounded-full bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <CheckCircle2 size={22} />
+              </div>
             </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-[10px] font-bold text-slate-500 uppercase">CAPI Failed</div>
-              <div className="text-xl font-black text-rose-600 mt-1">{overview?.capiFailedCount ?? 0}</div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+              <div>
+                <div className="text-3xl font-black text-rose-600 leading-none">{overview?.capiFailedCount ?? 0}</div>
+                <div className="text-xs font-bold text-slate-700 mt-2">{isVi ? 'CAPI Lỗi cần chạy lại' : 'CAPI Failed'}</div>
+              </div>
+              <div className="w-12 h-12 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <XCircle size={22} />
+              </div>
             </div>
           </div>
 
-          <AdminTableShell
-            columns={[
-              { label: 'Network / Order' },
-              { label: 'Order Status' },
-              { label: 'Payout' },
-              { label: 'CAPI' },
-              { label: 'Retry', className: 'text-right' },
-            ]}
-            isEmpty={conversions.length === 0}
-            emptyMessage="No postback conversions recorded yet."
-          >
-            {conversions.map((c) => (
-              <tr key={c.id} className="hover:bg-slate-50/70">
-                <td className="py-2.5 px-4 font-mono font-bold">{c.network.toUpperCase()} · {c.orderId}</td>
-                <td className="py-2.5 px-4 font-bold">{c.orderStatus}</td>
-                <td className="py-2.5 px-4 font-bold text-emerald-700">${Number(c.payout).toFixed(2)}</td>
-                <td className="py-2.5 px-4 font-bold">{c.capiStatus}</td>
-                <td className="py-2.5 px-4 text-right">
-                  {c.capiStatus !== 'SENT' && (
-                    <button type="button" onClick={async () => { await apiClient.post(`/api/v1/admin/tracking/conversions/${c.id}/retry`); await loadAll(); }} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 cursor-pointer">
-                      <RotateCcw size={12} /> Retry
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </AdminTableShell>
+          {/* Sub-tab switcher: Postback Conversions vs Recent Clicks */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOverviewSubTab('conversions')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                overviewSubTab === 'conversions'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {isVi ? `Đơn hàng Postback (${conversions.length})` : `Postback Conversions (${conversions.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOverviewSubTab('clicks')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                overviewSubTab === 'clicks'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {isVi ? `Click ghi nhận gần đây (${recentClicks.length})` : `Recent Clicks (${recentClicks.length})`}
+            </button>
+          </div>
+
+          {overviewSubTab === 'conversions' ? (
+            <AdminTableShell
+              columns={[
+                { label: isVi ? 'Network / Mã đơn' : 'Network / Order' },
+                { label: isVi ? 'Trạng thái đơn' : 'Order Status' },
+                { label: isVi ? 'Hoa hồng' : 'Payout' },
+                { label: 'CAPI' },
+                { label: isVi ? 'Chạy lại' : 'Retry', className: 'text-right' },
+              ]}
+              isEmpty={conversions.length === 0}
+              emptyMessage={isVi ? 'Chưa có đơn hàng Postback nào được ghi nhận.' : 'No postback conversions recorded yet.'}
+            >
+              {conversions.map((c) => (
+                <tr key={c.id} className="hover:bg-slate-50/70">
+                  <td className="py-2.5 px-4 font-mono font-bold">
+                    {c.network.toUpperCase()} · {c.orderId}
+                  </td>
+                  <td className="py-2.5 px-4 font-bold">{c.orderStatus}</td>
+                  <td className="py-2.5 px-4 font-bold text-emerald-700">${Number(c.payout).toFixed(2)}</td>
+                  <td className="py-2.5 px-4 font-bold">{c.capiStatus}</td>
+                  <td className="py-2.5 px-4 text-right">
+                    {c.capiStatus !== 'SENT' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiClient.post(`/api/v1/admin/tracking/conversions/${c.id}/retry`);
+                          await loadAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 cursor-pointer"
+                      >
+                        <RotateCcw size={12} /> {isVi ? 'Bắn lại' : 'Retry'}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </AdminTableShell>
+          ) : (
+            <AdminTableShell
+              columns={[
+                { label: 'Click ID' },
+                { label: isVi ? 'Nền tảng' : 'Platform' },
+                { label: isVi ? 'Tín hiệu Ads / UTM' : 'Ads Signal / UTM' },
+                { label: 'Landing URL' },
+                { label: isVi ? 'Thời gian' : 'Time', className: 'text-right' },
+              ]}
+              isEmpty={recentClicks.length === 0}
+              emptyMessage={isVi ? 'Chưa có lượt click tracking nào được ghi nhận.' : 'No tracking clicks recorded yet.'}
+            >
+              {recentClicks.map((clk) => (
+                <tr key={clk.id} className="hover:bg-slate-50/70">
+                  <td className="py-2.5 px-4 font-mono text-[11px] font-bold text-slate-800">{clk.clickId}</td>
+                  <td className="py-2.5 px-4">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        clk.platform === 'TIKTOK'
+                          ? 'bg-cyan-50 text-cyan-800 border border-cyan-200'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
+                      }`}
+                    >
+                      {clk.platform || 'META'}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-4 text-[11px] text-slate-600">
+                    {clk.fbclid && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-mono text-[10px]">fbclid</span>}
+                    {clk.ttclid && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 font-mono text-[10px]">ttclid</span>}
+                    {clk.utmSource ? `utm: ${clk.utmSource}` : !clk.fbclid && !clk.ttclid ? 'Direct / Organic' : ''}
+                  </td>
+                  <td className="py-2.5 px-4 text-[11px] text-slate-500 max-w-xs truncate">{clk.landingUrl || '—'}</td>
+                  <td className="py-2.5 px-4 text-right text-[11px] text-slate-400 whitespace-nowrap">
+                    {clk.createdAt ? new Date(clk.createdAt).toLocaleString() : '—'}
+                  </td>
+                </tr>
+              ))}
+            </AdminTableShell>
+          )}
         </div>
       )}
 
@@ -238,53 +424,148 @@ export default function AdminTrackingHubPage() {
           <details className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-4 text-xs text-indigo-950">
             <summary className="font-black cursor-pointer flex items-center gap-1.5">
               <HelpCircle size={15} className="text-indigo-600" />
-              Need help finding Pixel ID, Access Token &amp; Test Code? Click for step-by-step guide
+              {isVi
+                ? 'Chưa biết lấy Pixel ID, Access Token & Test Code ở đâu? Bấm xem hướng dẫn chi tiết'
+                : 'Need help finding Pixel ID, Access Token & Test Code? Click for step-by-step guide'}
             </summary>
             <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] leading-relaxed">
               <div className="bg-white/90 rounded-xl p-3 border border-indigo-100 space-y-1">
                 <div className="font-black text-indigo-900">A. Meta Pixel &amp; CAPI (Facebook / Instagram / Threads)</div>
-                <div>1. Open <strong>Meta Events Manager</strong> → <strong>Data Sources</strong> → select your Pixel.</div>
-                <div>2. Copy <strong>Dataset ID / Pixel ID</strong> into the <em>Pixel ID</em> field.</div>
-                <div>3. Open <strong>Settings</strong> → scroll to <strong>Conversions API</strong> → click <strong>Generate access token</strong> → paste into <em>Access Token</em>.</div>
-                <div>4. (Optional) Open <strong>Test Events</strong>, copy <code>TESTxxxxx</code> into <em>Test Code</em>, then click <strong>1-Click Test</strong>.</div>
+                <div>1. {isVi ? 'Mở' : 'Open'} <strong>Meta Events Manager</strong> → <strong>Data Sources</strong> → {isVi ? 'chọn Pixel của bạn.' : 'select your Pixel.'}</div>
+                <div>2. Copy <strong>Dataset ID / Pixel ID</strong> {isVi ? 'dán vào ô' : 'into'} <em>Pixel ID</em>.</div>
+                <div>3. {isVi ? 'Vào' : 'Open'} <strong>Settings</strong> → <strong>Conversions API</strong> → <strong>Generate access token</strong> → {isVi ? 'dán vào ô' : 'paste into'} <em>Access Token</em>.</div>
+                <div>4. ({isVi ? 'Tùy chọn' : 'Optional'}) {isVi ? 'Mở tab' : 'Open'} <strong>Test Events</strong>, copy mã <code>TESTxxxxx</code> {isVi ? 'dán vào' : 'into'} <em>Test Code</em> {isVi ? 'rồi bấm' : 'then click'} <strong>1-Click Test</strong>.</div>
               </div>
               <div className="bg-white/90 rounded-xl p-3 border border-indigo-100 space-y-1">
                 <div className="font-black text-indigo-900">B. TikTok Events API (EAPI v1.3)</div>
-                <div>1. Open <strong>TikTok Ads Manager</strong> → <strong>Tools → Events → Web Events</strong>.</div>
-                <div>2. Select your Pixel → copy <strong>Pixel ID</strong>.</div>
-                <div>3. Open <strong>Settings → Events API</strong> → click <strong>Generate Access Token</strong> → paste into <em>Access Token</em>.</div>
-                <div>4. Remove <em>Test Code</em> after verifying so live ad conversions are recorded.</div>
+                <div>1. {isVi ? 'Mở' : 'Open'} <strong>TikTok Ads Manager</strong> → <strong>Tools → Events → Web Events</strong>.</div>
+                <div>2. {isVi ? 'Chọn Pixel → copy' : 'Select your Pixel → copy'} <strong>Pixel ID</strong>.</div>
+                <div>3. {isVi ? 'Vào' : 'Open'} <strong>Settings → Events API</strong> → <strong>Generate Access Token</strong> → {isVi ? 'dán vào' : 'paste into'} <em>Access Token</em>.</div>
+                <div>4. {isVi ? 'Sau khi test OK thì xóa Test Code để ghi nhận đơn chạy quảng cáo thật.' : 'Remove Test Code after verifying so live conversions are recorded.'}</div>
               </div>
             </div>
           </details>
 
-          <form onSubmit={savePixel} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <form onSubmit={savePixel} autoComplete="off" className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-              <AdminSearchableSelect
-                value={form.platform}
-                onChange={(val) => setForm({ ...form, platform: val })}
-                searchable={false}
-                options={[
-                  { value: 'META', label: 'META (FB / IG)' },
-                  { value: 'TIKTOK', label: 'TIKTOK EAPI' },
-                ]}
-              />
-              <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t('Pixel Name')} className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-              <input required value={form.pixelId} onChange={(e) => setForm({ ...form, pixelId: e.target.value })} placeholder="Pixel ID" className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-              <input value={form.testEventCode} onChange={(e) => setForm({ ...form, testEventCode: e.target.value })} placeholder={t('Test Code (optional)')} className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  {isVi ? 'Nền tảng Ads' : 'Ad Platform'}
+                </label>
+                <AdminSearchableSelect
+                  value={form.platform}
+                  onChange={(val) => setForm({ ...form, platform: val })}
+                  searchable={false}
+                  options={[
+                    { value: 'META', label: 'META (FB / IG)' },
+                    { value: 'TIKTOK', label: 'TIKTOK EAPI' },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  {isVi ? 'Tên gợi nhớ *' : 'Pixel Name *'}
+                </label>
+                <input
+                  required
+                  name="pixel_friendly_name"
+                  autoComplete="off"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder={isVi ? 'vd: Meta Pixel Chính' : 'e.g. Main Meta Pixel'}
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Pixel ID *</label>
+                <input
+                  required
+                  name="ad_pixel_dataset_id"
+                  autoComplete="off"
+                  value={form.pixelId}
+                  onChange={(e) => setForm({ ...form, pixelId: e.target.value })}
+                  placeholder="vd: 123456789012345"
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  {isVi ? 'Test Code (tùy chọn)' : 'Test Code (optional)'}
+                </label>
+                <input
+                  name="ad_pixel_test_code"
+                  autoComplete="off"
+                  value={form.testEventCode}
+                  onChange={(e) => setForm({ ...form, testEventCode: e.target.value })}
+                  placeholder="TEST12345"
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
+                />
+              </div>
             </div>
-            <div className="flex gap-3">
-              <input required type="password" value={form.accessToken} onChange={(e) => setForm({ ...form, accessToken: e.target.value })} placeholder={t('Access Token (Meta CAPI / TikTok)')} className="flex-1 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-              <button type="submit" disabled={busy} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-brand-primary text-white cursor-pointer disabled:opacity-50">
-                <Plus size={14} /> {busy ? t('Saving...') : t('Add Pixel')}
-              </button>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-3">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  {isVi ? 'Sự kiện khi Click Ads (CAPI)' : 'Click CAPI Event'}
+                </label>
+                <AdminSearchableSelect
+                  value={form.clickEventName}
+                  onChange={(val) => setForm({ ...form, clickEventName: val })}
+                  searchable={false}
+                  options={[
+                    { value: 'ViewContent', label: 'ViewContent (Khuyên dùng)' },
+                    { value: 'PageView', label: 'PageView (Xem trang)' },
+                    { value: 'InitiateCheckout', label: 'InitiateCheckout (Bấm mua)' },
+                  ]}
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  {isVi ? 'Sự kiện khi có Đơn (Postback)' : 'Conversion Event'}
+                </label>
+                <AdminSearchableSelect
+                  value={form.conversionEventName}
+                  onChange={(val) => setForm({ ...form, conversionEventName: val })}
+                  searchable={false}
+                  options={[
+                    { value: 'Purchase', label: 'Purchase (Mua hàng)' },
+                    { value: 'Lead', label: 'Lead (Khách tiềm năng)' },
+                  ]}
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Access Token (Meta CAPI / TikTok EAPI) *
+                </label>
+                <input
+                  required
+                  type="password"
+                  name="ad_pixel_access_token"
+                  autoComplete="new-password"
+                  value={form.accessToken}
+                  onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
+                  placeholder="EAA..."
+                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus size={14} /> {busy ? (isVi ? 'Đang lưu...' : 'Saving...') : isVi ? 'Thêm Pixel' : 'Add Pixel'}
+                </button>
+              </div>
             </div>
           </form>
 
           {lastTestResult && (
-            <div className={`p-4 rounded-2xl border text-xs space-y-1 ${
-              lastTestResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
-            }`}>
+            <div
+              className={`p-4 rounded-2xl border text-xs space-y-1 ${
+                lastTestResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
               <div className="font-black">
                 {lastTestResult.ok ? '✓' : '✕'} {lastTestResult.pixelName} — HTTP {lastTestResult.httpStatus}
               </div>
@@ -292,17 +573,49 @@ export default function AdminTrackingHubPage() {
             </div>
           )}
 
-          <AdminTableShell columns={[{ label: 'Pixel' }, { label: 'ID' }, { label: 'Actions', className: 'text-right' }]} isEmpty={pixels.length === 0}>
+          <AdminTableShell
+            columns={[
+              { label: 'Pixel' },
+              { label: 'Pixel ID' },
+              { label: isVi ? 'Sự kiện Click → Đơn' : 'Click → Conv Events' },
+              { label: isVi ? 'Thao tác' : 'Actions', className: 'text-right' },
+            ]}
+            isEmpty={pixels.length === 0}
+            emptyMessage={isVi ? 'Chưa cấu hình Pixel nào.' : 'No pixels configured yet.'}
+          >
             {pixels.map((p) => (
               <tr key={p.id}>
-                <td className="py-2.5 px-4 font-bold">{p.name} <span className="text-[10px] text-brand-primary">({p.platform})</span></td>
+                <td className="py-2.5 px-4 font-bold">
+                  {p.name} <span className="text-[10px] text-brand-primary">({p.platform})</span>
+                </td>
                 <td className="py-2.5 px-4 font-mono">{p.pixelId}</td>
-                <td className="py-2.5 px-4 text-right space-x-1.5">
-                  <button type="button" disabled={testingId === p.id} onClick={() => testPixel(p)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-50 text-sky-700 cursor-pointer disabled:opacity-50">
-                    <Zap size={12} /> {testingId === p.id ? t('Testing...') : t('1-Click Test')}
+                <td className="py-2.5 px-4">
+                  <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold mr-1">
+                    {p.clickEventName || 'ViewContent'}
+                  </span>
+                  →
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold ml-1">
+                    {p.conversionEventName || 'Purchase'}
+                  </span>
+                </td>
+                <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                  <button
+                    type="button"
+                    disabled={testingId === p.id}
+                    onClick={() => testPixel(p)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-50 text-sky-700 cursor-pointer disabled:opacity-50"
+                  >
+                    <Zap size={12} /> {testingId === p.id ? (isVi ? 'Đang test...' : 'Testing...') : '1-Click Test'}
                   </button>
-                  <button type="button" onClick={async () => { await apiClient.delete(`/api/v1/admin/tracking/pixels/${p.id}`); await loadAll(); }} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 cursor-pointer">
-                    <Trash2 size={12} /> Delete
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiClient.delete(`/api/v1/admin/tracking/pixels/${p.id}`);
+                      await loadAll();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 cursor-pointer"
+                  >
+                    <Trash2 size={12} /> {isVi ? 'Xóa' : 'Delete'}
                   </button>
                 </td>
               </tr>
@@ -314,32 +627,81 @@ export default function AdminTrackingHubPage() {
       {/* TAB 3: GUIDE & SNIPPETS */}
       {tab === 'guide' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 text-xs max-w-4xl">
+          {/* Clear FAQ Callout: 1 Postback serves ALL Pixels */}
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 text-emerald-950 flex items-start gap-2.5">
+            <Info size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-black">
+                {isVi
+                  ? '1 link Postback dùng chung cho cả Website (không cần tạo riêng cho từng Pixel)'
+                  : '1 Shared Postback URL serves all Pixels automatically'}
+              </div>
+              <div className="text-[11px] leading-relaxed">
+                {isVi
+                  ? 'Hệ thống tự động gắn mã click_id kèm nguồn quảng cáo (fbclid → META, ttclid → TIKTOK). Khi khách click từ Ads, CAPI tự bắn sự kiện ViewContent; khi Affiliate Network gửi Postback đơn APPROVED về, hệ thống tự tra ngược click_id và bắn Purchase về đúng Pixel của nền tảng đó.'
+                  : 'Every ad visit gets a unique click_id tagged with META (fbclid) or TIKTOK (ttclid). Clicks fire ViewContent asynchronously, and APPROVED S2S postbacks automatically route Purchase events to the matching platform Pixel.'}
+              </div>
+            </div>
+          </div>
+
           <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-xl p-4 text-indigo-950 space-y-1.5">
-            <div className="font-black flex items-center gap-1.5"><HelpCircle size={15} className="text-indigo-600" /> 3-Step Tracking Setup (Beginner-Friendly):</div>
-            <div>• <strong>Main Website:</strong> Built-in <code>AdAttributionTracker</code> already captures ad IDs &amp; appends <code>subId1=clk_...</code> on <code>/go/...</code> — <strong>no extra script required</strong>.</div>
-            <div>• <strong>External Landing Pages (Webcake / LadiPage):</strong> Copy the 1-line <code>track.js</code> snippet below into the page <code>&lt;head&gt;</code>.</div>
-            <div>• <strong>Affiliate Networks (Impact / PartnerBoost / CJ):</strong> Paste the Postback URL below into your network <em>Event Notifications / Postback</em> settings. Lifecycle: <code>PENDING</code> (stored) → <code>APPROVED</code> (fires Meta/TikTok Purchase + credits Social revenue) → <code>REJECTED</code> (reverts refund).</div>
+            <div className="font-black flex items-center gap-1.5">
+              <HelpCircle size={15} className="text-indigo-600" />
+              {isVi ? 'Quy trình cài đặt 3 bước đơn giản:' : '3-Step Tracking Setup (Beginner-Friendly):'}
+            </div>
+            <div>
+              • <strong>{isVi ? 'Website chính:' : 'Main Website:'}</strong>{' '}
+              {isVi
+                ? 'Đã tích hợp sẵn tự động bắt fbclid/ttclid & gắn subId1=clk_... khi chuyển hướng /go/... — không cần gắn thêm script.'
+                : 'Built-in tracker already captures ad IDs & appends subId1=clk_... on /go/... — no extra script required.'}
+            </div>
+            <div>
+              • <strong>{isVi ? 'Landing Page rời (Webcake / LadiPage):' : 'External Landing Pages (Webcake / LadiPage):'}</strong>{' '}
+              {isVi ? 'Copy đoạn script track.js 1 dòng bên dưới dán vào thẻ <head>.' : 'Copy the 1-line track.js snippet below into <head>.'}
+            </div>
+            <div>
+              • <strong>{isVi ? 'Mạng Affiliate (Impact / CJ / ShareASale):' : 'Affiliate Networks (Impact / CJ / ShareASale):'}</strong>{' '}
+              {isVi
+                ? 'Dán link Postback tương ứng bên dưới vào mục Event Notifications / Postback của Network. Vòng đời: PENDING (lưu chờ) → APPROVED (bắn Purchase CAPI + cộng doanh thu MXH) → REJECTED (tự hoàn trừ).'
+                : 'Paste the Postback URL below into your network settings. Lifecycle: PENDING → APPROVED (fires Purchase CAPI + Social revenue) → REJECTED (reverts refund).'}
+            </div>
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-bold text-slate-800">Step 1: External Landing Page Script (Webcake / LadiPage)</div>
+            <div className="font-bold text-slate-800">
+              {isVi ? 'Bước 1: Script cho Landing Page rời (Webcake / LadiPage)' : 'Step 1: External Landing Page Script (Webcake / LadiPage)'}
+            </div>
             <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] flex items-center justify-between gap-2">
               <span className="truncate">{trackSnippet}</span>
-              <button type="button" onClick={() => copyText(trackSnippet)} className="p-1.5 rounded-lg bg-slate-800 text-white cursor-pointer shrink-0"><Copy size={13} /></button>
+              <button type="button" onClick={() => copyText(trackSnippet)} className="p-1.5 rounded-lg bg-slate-800 text-white cursor-pointer shrink-0">
+                <Copy size={13} />
+              </button>
             </div>
           </div>
 
           <div className="space-y-2.5">
-            <div className="font-bold text-slate-800">Step 2: Paste S2S Postback URLs into Affiliate Networks</div>
-            {postbackCfg.postbackTemplates && Object.entries(postbackCfg.postbackTemplates).map(([net, url]) => (
-              <div key={net}>
-                <div className="font-bold uppercase text-[10px] text-slate-500 mb-1">Postback {net}</div>
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] flex items-center justify-between gap-2">
-                  <span className="break-all">{url}</span>
-                  <button type="button" onClick={() => copyText(url)} className="p-1.5 rounded-lg bg-white border border-slate-200 cursor-pointer shrink-0"><Copy size={13} /></button>
-                </div>
-              </div>
-            ))}
+            <div className="font-bold text-slate-800">
+              {isVi ? 'Bước 2: Dán link S2S Postback vào Affiliate Network' : 'Step 2: Paste S2S Postback URLs into Affiliate Networks'}
+            </div>
+            {postbackCfg.postbackTemplates &&
+              Object.entries(postbackCfg.postbackTemplates).map(([net, url]) => {
+                const displayUrl = normalizePublicUrl(url);
+                return (
+                  <div key={net}>
+                    <div className="font-bold uppercase text-[10px] text-slate-500 mb-1">Postback {net}</div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] flex items-center justify-between gap-2">
+                      <span className="break-all">{displayUrl}</span>
+                      <button
+                        type="button"
+                        onClick={() => copyText(displayUrl)}
+                        className="p-1.5 rounded-lg bg-white border border-slate-200 cursor-pointer shrink-0"
+                      >
+                        <Copy size={13} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}

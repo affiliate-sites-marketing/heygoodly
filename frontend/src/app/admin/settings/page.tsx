@@ -94,7 +94,6 @@ function parseTabParam(search: string): SettingsTab | null {
     paramTab === 'ads' ||
     paramTab === 'general' ||
     paramTab === 'newsletter' ||
-    paramTab === 'ai' ||
     paramTab === 'security'
   ) {
     return paramTab;
@@ -645,13 +644,6 @@ export default function AdminSettingsPage() {
           subtitle: 'Homepage email dispatch block',
           icon: Mail,
           status: hasNewsletterActive ? 'active' : undefined,
-        },
-        {
-          id: 'ai',
-          label: 'AI Writer & Auto-Publish',
-          subtitle: 'OpenRouter, DeepSeek, Gemini & RSS cron',
-          icon: Bot,
-          status: hasAiActive ? 'active' : undefined,
         },
       ],
     },

@@ -28,6 +28,13 @@ import {
   ShieldCheck,
   Clock,
   X,
+  LayoutDashboard,
+  Store,
+  AlertTriangle,
+  FileText,
+  SlidersHorizontal,
+  ArrowRight,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import { CORE_HUB_PUBLIC_URL } from '@/constants/site';
@@ -44,8 +51,16 @@ import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 import ClientCreditUsagePanel from '@/components/admin/ClientCreditUsagePanel';
 import Pagination from '@/components/admin/Pagination';
 
-type MainTab = 'create' | 'jobs' | 'billing' | 'settings';
+type MainTab = 'overview' | 'create' | 'jobs' | 'billing' | 'settings';
 type CreateMode = 'brand' | 'news' | 'batch';
+
+interface ExistingStoreOption {
+  id: number;
+  name: string;
+  slug?: string;
+  afWebsite?: string;
+  displayDomain?: string;
+}
 
 interface WritingRule { id: number; code: string; name: string; }
 interface JobRow {
@@ -72,9 +87,12 @@ interface OrderRow { id: number; orderCode: string; planCode: string; amountVnd:
 export default function AdminAiAutomationHubPage() {
   const { t, locale } = useAdminI18n();
   const isVi = locale === 'vi';
-  const [tab, setTab] = useState<MainTab>('create');
+  const [tab, setTab] = useState<MainTab>('overview');
   const [billingSubTab, setBillingSubTab] = useState<'plans' | 'usage' | 'orders'>('plans');
   const [createMode, setCreateMode] = useState<CreateMode>('brand');
+  const [existingStores, setExistingStores] = useState<ExistingStoreOption[]>([]);
+  const [brandInputMode, setBrandInputMode] = useState<'new' | 'existing'>('new');
+  const [selectedExistingStoreId, setSelectedExistingStoreId] = useState('');
   const [health, setHealth] = useState<{ online: boolean } | null>(null);
   const [rules, setRules] = useState<WritingRule[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
@@ -103,7 +121,7 @@ export default function AdminAiAutomationHubPage() {
   const [storeName, setStoreName] = useState('');
   const [affiliateUrl, setAffiliateUrl] = useState('');
   const [targetKeyword, setTargetKeyword] = useState('');
-  const [couponCount, setCouponCount] = useState(4);
+  const [couponCount, setCouponCount] = useState(3);
   const [writingRuleId, setWritingRuleId] = useState('');
   const [jobPublishMode, setJobPublishMode] = useState<'' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL'>('');
   const [jobSocialMode, setJobSocialMode] = useState<'QUEUE' | 'NOW'>('QUEUE');
@@ -163,7 +181,7 @@ export default function AdminAiAutomationHubPage() {
   }
 
   async function loadAll() {
-    const [hRes, rRes, jRes, aRes, qRes, pRes, oRes, sRes, chRes] = await Promise.all([
+    const [hRes, rRes, jRes, aRes, qRes, pRes, oRes, sRes, chRes, stRes] = await Promise.all([
       apiClient.get('/api/v1/admin/ai/automation/health').catch(() => ({ data: { data: { online: false } } })),
       apiClient.get('/api/v1/admin/ai/automation/writing-rules').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/ai/automation/jobs?size=50').catch(() => ({ data: { data: [] } })),
@@ -175,6 +193,7 @@ export default function AdminAiAutomationHubPage() {
         .catch(() => ({ data: { data: { items: [], totalElements: 0, totalPages: 1 } } })),
       apiClient.get('/api/v1/admin/ai/automation/settings').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/social/channels').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/stores?size=200').catch(() => ({ data: { data: { content: [] } } })),
     ]);
     setHealth(hRes.data?.data ?? { online: false });
     setRules(rRes.data?.data ?? []);
@@ -188,6 +207,8 @@ export default function AdminAiAutomationHubPage() {
     setOrderTotalPages(Math.max(1, Number(orderPageData.totalPages ?? 1)));
     if (sRes.data?.data) setSettingsForm((prev) => ({ ...prev, ...sRes.data.data }));
     setSocialChannels(Array.isArray(chRes.data?.data) ? chRes.data.data : []);
+    const rawStores = stRes.data?.data?.content ?? stRes.data?.data ?? [];
+    setExistingStores(Array.isArray(rawStores) ? rawStores : []);
   }
 
   async function loadOrdersPage(targetPage = orderPage, targetSize = orderPageSize, includeCancelled = showCancelledOrders) {
@@ -285,7 +306,7 @@ export default function AdminAiAutomationHubPage() {
         couponCount: Number(couponCount),
         reviewCount: 1,
         writingRuleId: writingRuleId ? Number(writingRuleId) : null,
-        storeExists: false,
+        storeExists: brandInputMode === 'existing',
         publishMode: jobPublishMode || null,
         socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
       });
@@ -554,22 +575,55 @@ export default function AdminAiAutomationHubPage() {
         <button
           type="button"
           onClick={() => setTab('billing')}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer"
+          className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl text-sm font-black bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-lg shadow-orange-500/25 hover:brightness-110 transition-all cursor-pointer"
+          title="Bấm để xem Ví Credit & Gia hạn gói"
         >
-          <Coins size={14} /> {(quota?.totalRemainingCredits ?? 0).toLocaleString()} Credits
+          <Coins size={20} className="shrink-0" />
+          <span>{(quota?.totalRemainingCredits ?? 0).toLocaleString()} Credits</span>
+          {quota?.planCode && (
+            <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black uppercase tracking-wider">
+              {quota.planCode}
+            </span>
+          )}
         </button>
-        <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
-          health?.online ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'
+        <span className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-extrabold border shadow-xs ${
+          health?.online
+            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
+            : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/40'
         }`}>
-          {health?.online ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-          Research: {health?.online ? 'ON' : 'OFF'}
+          {health?.online ? <CheckCircle2 size={18} className="text-emerald-500 shrink-0" /> : <XCircle size={18} className="text-rose-500 shrink-0" />}
+          AI Research: {health?.online ? 'ON' : 'OFF'}
         </span>
       </AdminPageHeader>
 
-      {/* Main 4 Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2.5">
+      {/* Activated Features Checklist Banner */}
+      <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2.5 shadow-2xs">
+        <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 mr-1">
+          Tính năng đã kích hoạt:
+        </span>
+        {[
+          'Tạo Store tự động',
+          'Bài Review SEO tự động',
+          'Tạo Mã Giảm Giá tự động',
+          'Chèn Ảnh & Link SEO',
+          'Chạy Hàng Loạt Excel',
+          'Tự đăng Mạng Xã Hội',
+        ].map((feat) => (
+          <span
+            key={feat}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold"
+          >
+            <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
+            {feat}
+          </span>
+        ))}
+      </div>
+
+      {/* Framed Main 5-Tab Navigation Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center gap-1.5">
         {(
           [
+            ['overview', isVi ? '0. Tổng quan' : '0. Overview', LayoutDashboard],
             ['create', t('1. Quick Create AI'), Rocket],
             ['jobs', `${t('2. Queue & Errors')} (${jobs.length})`, ListChecks],
             ['billing', t('3. Credits & Billing'), Wallet],
@@ -580,11 +634,13 @@ export default function AdminAiAutomationHubPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              tab === key ? 'bg-brand-primary text-white shadow-xs' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+              tab === key
+                ? 'bg-brand-primary text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <Icon size={14} /> {label}
+            <Icon size={15} /> {label}
           </button>
         ))}
       </div>
@@ -597,130 +653,647 @@ export default function AdminAiAutomationHubPage() {
         </div>
       )}
 
+      {/* TAB 0: AI AUTOMATION OVERVIEW */}
+      {tab === 'overview' && (() => {
+        const reviewJobsCount = jobs.filter((j) => j.jobType !== 'NEWS_REWRITE').length;
+        const newsJobsCount = jobs.filter((j) => j.jobType === 'NEWS_REWRITE').length;
+        const activeJobsCount = jobs.filter((j) => j.status === 'PENDING' || j.status === 'RUNNING').length;
+        const completedJobsCount = analytics?.completedJobs ?? jobs.filter((j) => j.status === 'COMPLETED').length;
+        const failedJobsCount = analytics?.failedJobs ?? jobs.filter((j) => j.status === 'FAILED').length;
+        const activeChannelsCount = socialChannels.filter((c) => c.status?.toUpperCase() === 'ACTIVE').length;
+        const defaultPolicy = settingsForm.socialVoiceOverrides?.default_publish_mode || 'DRAFT';
+        const defaultPolicyLabel =
+          defaultPolicy === 'AUTO_PUBLISH_AND_SOCIAL'
+            ? isVi ? 'Tự đăng Web + MXH' : 'Auto Web + Social'
+            : defaultPolicy === 'AUTO_PUBLISH'
+            ? isVi ? 'Tự xuất bản Web' : 'Auto Publish Web'
+            : isVi ? 'Lưu Nháp chờ duyệt' : 'Save as Draft';
+
+        return (
+          <div className="space-y-5">
+            {/* 4 Prominent KPI Cards with Large Circular Icons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-blue-600 leading-none">{existingStores.length}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Thương hiệu (Store)' : 'Brands / Stores'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {reviewJobsCount} Review · {newsJobsCount} {isVi ? 'Tin tức' : 'News'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <Store size={22} />
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-emerald-600 leading-none">{completedJobsCount}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Bài AI đã hoàn tất' : 'Completed AI Articles'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {activeJobsCount > 0
+                      ? isVi ? `${activeJobsCount} bài đang chạy...` : `${activeJobsCount} running...`
+                      : isVi ? 'Không có bài chờ' : 'Queue idle'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <CheckCircle2 size={22} />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyErrors(true);
+                  setTab('jobs');
+                }}
+                className="text-left bg-white border border-slate-200 hover:border-rose-300 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-rose-600 leading-none">{failedJobsCount}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Lỗi / Cần xử lý' : 'Failed / Needs Review'}
+                  </div>
+                  <div className="text-[11px] text-rose-600/80 font-semibold mt-1">
+                    {failedJobsCount > 0
+                      ? isVi ? 'Bấm để xem & chạy lại →' : 'Click to inspect & retry →'
+                      : isVi ? 'Hệ thống hoạt động ổn định' : 'All systems healthy'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <AlertTriangle size={22} />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('billing')}
+                className="text-left bg-white border border-slate-200 hover:border-amber-300 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-amber-600 leading-none">
+                    {(quota?.totalRemainingCredits ?? 0).toLocaleString()}
+                  </div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Credit AI khả dụng' : 'Available AI Credits'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {quota?.planCode ? `${isVi ? 'Gói' : 'Plan'}: ${quota.planCode}` : isVi ? 'Bấm để nạp thêm →' : 'Click to top up →'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <Coins size={22} />
+                </div>
+              </button>
+            </div>
+
+            {/* 70% / 30% Two-Column Dashboard Body */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left 70%: Recent AI Created Articles */}
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs flex flex-col">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-black text-slate-800">
+                    <Clock size={15} className="text-brand-primary" />
+                    {isVi ? 'Bài viết AI tạo gần đây' : 'Recent AI Articles & Jobs'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOnlyErrors(false);
+                      setTab('jobs');
+                    }}
+                    className="text-xs font-bold text-brand-primary hover:underline cursor-pointer"
+                  >
+                    {isVi ? 'Xem toàn bộ' : 'View all'}
+                  </button>
+                </div>
+
+                {jobs.length === 0 ? (
+                  <div className="p-10 text-center flex flex-col items-center justify-center gap-3 flex-1">
+                    <FileText size={32} className="text-slate-300" />
+                    <div className="text-xs text-slate-500">
+                      {isVi ? 'Chưa có bài viết AI nào được tạo.' : 'No AI articles generated yet.'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('create')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer"
+                    >
+                      <Rocket size={14} /> {isVi ? 'Tạo bài AI đầu tiên' : 'Create First AI Article'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50/80 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2.5 px-4 text-left">{isVi ? 'Brand / Tiêu đề' : 'Brand / Title'}</th>
+                          <th className="py-2.5 px-3 text-left">{isVi ? 'Loại' : 'Type'}</th>
+                          <th className="py-2.5 px-3 text-left">{isVi ? 'Trạng thái' : 'Status'}</th>
+                          <th className="py-2.5 px-3 text-right">Credits</th>
+                          <th className="py-2.5 px-4 text-right">{isVi ? 'Truy cập nhanh' : 'Quick Actions'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {jobs.slice(0, 6).map((j) => (
+                          <tr key={j.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-4 max-w-xs">
+                              <div className="font-bold text-slate-900 truncate">
+                                {j.resultSummary?.title || j.storeName || j.sourceUrl || `Job #${j.id}`}
+                              </div>
+                              {j.storeName && j.resultSummary?.title && (
+                                <div className="text-[10px] text-slate-500 truncate">{j.storeName}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                {j.jobType === 'NEWS_REWRITE' ? (isVi ? 'Tin tức' : 'News') : 'Review'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  j.status === 'COMPLETED'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : j.status === 'FAILED'
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {j.status === 'COMPLETED' ? (isVi ? 'Hoàn tất' : 'Done') : j.status === 'FAILED' ? (isVi ? 'Lỗi' : 'Failed') : j.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-700">
+                              {j.creditsUsed ?? 0}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
+                              {j.resultSummary?.postId ? (
+                                <>
+                                  <Link
+                                    href={`/admin/posts`}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[10px] font-bold"
+                                  >
+                                    {isVi ? 'Mở bài' : 'Post'} <ExternalLink size={10} />
+                                  </Link>
+                                  <Link
+                                    href={`/admin/social?postId=${j.resultSummary.postId}`}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[10px] font-bold"
+                                  >
+                                    <Share2 size={10} /> MXH
+                                  </Link>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setTab('jobs')}
+                                  className="text-[10px] font-bold text-slate-500 hover:text-brand-primary cursor-pointer"
+                                >
+                                  {isVi ? 'Chi tiết →' : 'Details →'}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Right 30%: System Status & Quick Actions */}
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs flex flex-col justify-between gap-4">
+                <div className="space-y-3.5">
+                  <div className="text-xs font-black text-slate-800 border-b border-slate-100 pb-2.5">
+                    {isVi ? 'Trạng thái hệ thống AI' : 'AI System Status'}
+                  </div>
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">AI Research Engine</span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                          health?.online
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                      >
+                        {health?.online ? (isVi ? 'Đang hoạt động' : 'Online') : isVi ? 'Mất kết nối' : 'Offline'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">{isVi ? 'Kênh MXH Postiz' : 'Postiz Channels'}</span>
+                      <span className="font-black text-slate-800">{activeChannelsCount} {isVi ? 'kênh bật' : 'active'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">{isVi ? 'Cơ chế duyệt mặc định' : 'Default Policy'}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+                        {defaultPolicyLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">{isVi ? 'Tổng Credit đã dùng' : 'Credits Consumed'}</span>
+                      <span className="font-mono font-black text-indigo-700">
+                        {(analytics?.totalCreditsUsed ?? 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setTab('create')}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer"
+                  >
+                    <Rocket size={14} /> {isVi ? 'Tạo bài AI mới ngay' : 'Create New AI Article'}
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Link
+                      href="/admin/social"
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-[11px] font-bold border border-slate-200 text-slate-700 hover:bg-slate-50"
+                    >
+                      <Share2 size={13} /> {isVi ? 'Quản lý MXH' : 'Social Hub'}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setTab('settings')}
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-[11px] font-bold border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Settings size={13} /> {isVi ? 'Giọng văn AI' : 'Voice Rules'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Compact 3-Card Quick Workflow Shortcuts */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateMode('brand');
+                  setTab('create');
+                }}
+                className="group text-left bg-white border border-slate-200 hover:border-blue-400 rounded-2xl p-4 flex items-center gap-3.5 shadow-2xs transition-all cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                  <Rocket size={18} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-black text-slate-900">
+                    {isVi ? 'Viết Review Brand / Sản phẩm' : 'Brand / Product Review'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                    {isVi ? 'Tự tạo Store SEO + Bài Review + 3 Coupon' : 'Auto SEO Store + Review + 3 Coupons'}
+                  </div>
+                </div>
+                <ArrowRight size={15} className="text-slate-400 group-hover:text-blue-600 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateMode('news');
+                  setTab('create');
+                }}
+                className="group text-left bg-white border border-slate-200 hover:border-indigo-400 rounded-2xl p-4 flex items-center gap-3.5 shadow-2xs transition-all cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                  <Newspaper size={18} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-black text-slate-900">
+                    {isVi ? 'Xào Tin Báo Mỹ (1 URL)' : 'Rewrite US News (1 URL)'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                    {isVi ? 'Viết lại chuẩn SEO · <15% trùng lặp' : 'SEO rewrite · <15% overlap'}
+                  </div>
+                </div>
+                <ArrowRight size={15} className="text-slate-400 group-hover:text-indigo-600 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateMode('batch');
+                  setTab('create');
+                }}
+                className="group text-left bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-4 flex items-center gap-3.5 shadow-2xs transition-all cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                  <FileSpreadsheet size={18} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-black text-slate-900">
+                    {isVi ? 'Chạy Hàng Loạt (Excel / Sheet)' : 'Batch Upload (Excel / Sheet)'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                    {isVi ? 'Đẩy hàng chục Brand & mã tự động 1 lần' : 'Queue dozens of Brands & offers at once'}
+                  </div>
+                </div>
+                <ArrowRight size={15} className="text-slate-400 group-hover:text-emerald-600 shrink-0" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* TAB 1: CREATE AI CONTENT */}
       {tab === 'create' && (
         <div className="space-y-5">
-          {/* Quick 3-step guide */}
-          <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-950">
-            <div className="flex items-start gap-2.5">
-              <HelpCircle size={16} className="text-indigo-600 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-black">Quy trình 3 bước (ít thao tác nhất): </span>
-                <span>① Dán Tên Brand + Link đích (hoặc Link báo Mỹ) → ② Bấm <strong>Chạy AI</strong> (tự cào web $0 + viết bài chuẩn SEO) → ③ Bài xong tự vào mục <strong>Articles &amp; Reviews (DRAFT)</strong> để bạn duyệt 1-click.</span>
-              </div>
-            </div>
-            <Link href="/admin/posts" className="inline-flex items-center gap-1 text-indigo-700 font-bold whitespace-nowrap hover:underline">
-              Mở Bài Viết <ExternalLink size={12} />
-            </Link>
-          </div>
-
-          {/* Mode Selector Pills */}
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                ['brand', t('Brand / Product Review'), Rocket],
-                ['news', t('Rewrite US News (1 URL)'), Newspaper],
-                ['batch', t('Batch Upload (Excel / CSV)'), Upload],
-              ] as const
-            ).map(([m, label, Icon]) => (
+          {/* Mode Selector Header: 2 Primary Side-by-Side Modes (Left) + Prominent Batch Button (Right) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="grid grid-cols-2 gap-2 flex-1 max-w-2xl bg-white border border-slate-200 rounded-2xl p-1.5 shadow-2xs">
               <button
-                key={m}
                 type="button"
-                onClick={() => setCreateMode(m)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                  createMode === m ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
+                onClick={() => setCreateMode('brand')}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  createMode === 'brand'
+                    ? 'bg-brand-primary text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                <Icon size={13} /> {label}
+                <Rocket size={15} /> {isVi ? 'Viết Review Brand / Sản phẩm' : 'Brand / Product Review'}
               </button>
-            ))}
-          </div>
-
-          {/* Per-job Approval vs Auto-Social Policy Bar */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-wrap items-center gap-3 text-xs max-w-4xl">
-            <span className="text-[11px] font-black uppercase text-slate-600">After AI finishes:</span>
-            <div className="w-76">
-              <AdminSearchableSelect
-                value={jobPublishMode}
-                onChange={(val) => setJobPublishMode(val as '' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL')}
-                searchable={false}
-                options={[
-                  { value: '', label: 'Use Site Default Policy' },
-                  { value: 'DRAFT', label: 'Save as DRAFT (Require Approval)' },
-                  { value: 'AUTO_PUBLISH', label: 'Auto-Publish to Website' },
-                  { value: 'AUTO_PUBLISH_AND_SOCIAL', label: 'Full Auto: Publish Web + Auto-Post Social' },
-                ]}
-              />
+              <button
+                type="button"
+                onClick={() => setCreateMode('news')}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  createMode === 'news'
+                    ? 'bg-brand-primary text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Newspaper size={15} /> {isVi ? 'Xào Tin Báo Mỹ (1 URL)' : 'Rewrite US News (1 URL)'}
+              </button>
             </div>
-            {jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' && (
-              <div className="w-48">
-                <AdminSearchableSelect
-                  value={jobSocialMode}
-                  onChange={(val) => setJobSocialMode(val as 'QUEUE' | 'NOW')}
-                  searchable={false}
-                  options={[
-                    { value: 'QUEUE', label: 'Auto-Queue Peak Slot' },
-                    { value: 'NOW', label: 'Publish Immediately' },
-                  ]}
-                />
-              </div>
-            )}
+
+            <button
+              type="button"
+              onClick={() => setCreateMode('batch')}
+              className={`inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-xs font-black transition-all cursor-pointer shadow-xs ${
+                createMode === 'batch'
+                  ? 'bg-emerald-600 text-white ring-2 ring-emerald-400/50'
+                  : 'bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              <Upload size={15} /> {isVi ? 'Chạy Hàng Loạt (Excel / CSV)' : 'Batch Upload (Excel / CSV)'}
+            </button>
           </div>
 
           {createMode === 'brand' && (
-            <form onSubmit={handleLaunchBrand} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-3xl">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Tên Brand / Sản phẩm *</label>
-                  <input required value={storeName} onChange={(e) => setStoreName(e.target.value)} placeholder="vd: Nilight LED Light Bar" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+            <form onSubmit={handleLaunchBrand} className="space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Left Column (7/12): Project / Brand Info */}
+                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                    <div className="flex items-center gap-2 text-xs font-black text-slate-800">
+                      <Store size={15} className="text-brand-primary" />
+                      {isVi ? 'Thông tin Dự án / Brand' : 'Project / Brand Information'}
+                    </div>
+                    <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrandInputMode('new');
+                          setSelectedExistingStoreId('');
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          brandInputMode === 'new' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                      >
+                        {isVi ? 'Tạo Brand mới' : 'New Brand'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBrandInputMode('existing')}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          brandInputMode === 'existing' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                      >
+                        {isVi ? `Chọn Brand có sẵn (${existingStores.length})` : `Existing Brand (${existingStores.length})`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {brandInputMode === 'existing' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        {isVi ? 'Tìm & chọn Brand trong hệ thống' : 'Search & Pick Existing Brand'}
+                      </label>
+                      <AdminSearchableSelect
+                        value={selectedExistingStoreId}
+                        onChange={(val) => {
+                          setSelectedExistingStoreId(val);
+                          const found = existingStores.find((s) => String(s.id) === val);
+                          if (found) {
+                            setStoreName(found.name);
+                            const url = found.afWebsite || (found.displayDomain ? `https://${found.displayDomain.replace(/^https?:\/\//, '')}` : '');
+                            if (url) setAffiliateUrl(url);
+                          }
+                        }}
+                        options={[
+                          { value: '', label: isVi ? '-- Chọn Brand đã tạo --' : '-- Select Existing Brand --' },
+                          ...existingStores.map((s) => ({
+                            value: String(s.id),
+                            label: `${s.name}${s.displayDomain ? ` (${s.displayDomain})` : ''}`,
+                          })),
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Tên Brand / Sản phẩm *</label>
+                      <input
+                        required
+                        value={storeName}
+                        onChange={(e) => setStoreName(e.target.value)}
+                        placeholder="vd: Nilight LED Light Bar"
+                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Link Trang Chủ / Link Affiliate *</label>
+                      <input
+                        required
+                        value={affiliateUrl}
+                        onChange={(e) => setAffiliateUrl(e.target.value)}
+                        placeholder="https://nilight.com"
+                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Từ khóa SEO mục tiêu (tùy chọn)</label>
+                    <input
+                      value={targetKeyword}
+                      onChange={(e) => setTargetKeyword(e.target.value)}
+                      placeholder={isVi ? 'Để trống AI sẽ tự phân tích & chọn từ khóa chính chuẩn SEO' : 'Leave blank for AI auto-keyword research'}
+                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Link Trang Chủ / Link Affiliate *</label>
-                  <input required value={affiliateUrl} onChange={(e) => setAffiliateUrl(e.target.value)} placeholder="https://nilight.com" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+
+                {/* Right Column (5/12): AI Tool & Publishing Settings */}
+                <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                    <div className="flex items-center gap-2 text-xs font-black text-slate-800">
+                      <SlidersHorizontal size={15} className="text-indigo-600" />
+                      {isVi ? 'Cài đặt Công cụ AI' : 'AI Tool Settings'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('settings')}
+                      className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      {isVi ? 'Cài mặc định →' : 'Defaults →'}
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                      {isVi ? 'Cơ chế duyệt & xuất bản' : 'Approval & Publishing Mode'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={jobPublishMode}
+                      onChange={(val) => setJobPublishMode(val as '' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL')}
+                      searchable={false}
+                      options={[
+                        { value: '', label: isVi ? 'Dùng cấu hình mặc định của Website' : 'Use Site Default Policy' },
+                        { value: 'DRAFT', label: isVi ? 'Lưu Nháp (Chờ duyệt tay 1-click)' : 'Save as DRAFT (Require Approval)' },
+                        { value: 'AUTO_PUBLISH', label: isVi ? 'Tự động xuất bản lên Website' : 'Auto-Publish to Website' },
+                        { value: 'AUTO_PUBLISH_AND_SOCIAL', label: isVi ? 'Full Auto: Đăng Web + Tự đăng MXH' : 'Full Auto: Publish Web + Auto-Post Social' },
+                      ]}
+                    />
+                  </div>
+
+                  {jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        {isVi ? 'Lịch đăng MXH tự động' : 'Auto-Social Schedule'}
+                      </label>
+                      <AdminSearchableSelect
+                        value={jobSocialMode}
+                        onChange={(val) => setJobSocialMode(val as 'QUEUE' | 'NOW')}
+                        searchable={false}
+                        options={[
+                          { value: 'QUEUE', label: isVi ? 'Xếp vào khung giờ vàng Postiz' : 'Auto-Queue Peak Slot' },
+                          { value: 'NOW', label: isVi ? 'Đăng ngay sau khi xong bài' : 'Publish Immediately' },
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Dàn ý bài viết</label>
+                      <AdminSearchableSelect
+                        value={writingRuleId}
+                        onChange={setWritingRuleId}
+                        options={[
+                          { value: '', label: isVi ? 'Tự động chọn dàn ý chuẩn' : 'Auto-select default outline' },
+                          ...rules.map((r) => ({ value: String(r.id), label: r.name })),
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Số Coupon</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        value={couponCount}
+                        onChange={(e) => setCouponCount(Number(e.target.value))}
+                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Auto-Image & Social Integration Quick Info */}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 text-slate-700">
+                      <ImageIcon size={14} className="text-emerald-600 shrink-0" />
+                      <span>
+                        {isVi ? 'Tự động chèn ảnh & ảnh MXH:' : 'Auto-images & Social media:'}{' '}
+                        <strong className="text-emerald-700">
+                          {settingsForm.imagesPerPost} {isVi ? 'ảnh/bài' : 'img/post'}
+                          {settingsForm.allowAiImageGen ? ' + AI Gen' : ''}
+                        </strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('settings')}
+                      className="text-indigo-600 font-bold hover:underline shrink-0 cursor-pointer"
+                    >
+                      {isVi ? 'Sửa' : 'Edit'}
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Từ khóa SEO (tùy chọn)</label>
-                  <input value={targetKeyword} onChange={(e) => setTargetKeyword(e.target.value)} placeholder="Tự suy ra nếu để trống" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-5 py-3.5 shadow-2xs">
+                <div className="text-xs text-slate-500">
+                  {isVi
+                    ? 'AI tự động tạo Store SEO + Bài Review (chèn ảnh & link nội bộ) + '
+                    : 'AI automatically creates SEO Store + Review Article (images & internal links) + '}
+                  <strong className="text-slate-800">{couponCount} {isVi ? 'mã giảm giá' : 'coupons'}</strong>.
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Dàn ý bài viết</label>
-                  <AdminSearchableSelect
-                    value={writingRuleId}
-                    onChange={setWritingRuleId}
-                    options={[
-                      { value: '', label: 'Auto-select default outline' },
-                      ...rules.map((r) => ({ value: String(r.id), label: r.name })),
-                    ]}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Số Coupon kèm theo</label>
-                  <input type="number" min={0} max={10} value={couponCount} onChange={(e) => setCouponCount(Number(e.target.value))} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50 shadow-xs"
+                >
+                  <Rocket size={15} /> {submitting ? t('Submitting...') : t('Run AI Research & Write Now (~7-9 Credits)')}
+                </button>
               </div>
-
-              <button type="submit" disabled={submitting} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50">
-                <Rocket size={15} /> {submitting ? t('Submitting...') : t('Run AI Research & Write Now (~7-9 Credits)')}
-              </button>
             </form>
           )}
 
           {createMode === 'news' && (
-            <form onSubmit={handleLaunchNews} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-3xl">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Dán URL bài báo Mỹ *</label>
-                <input required value={newsUrl} onChange={(e) => setNewsUrl(e.target.value)} placeholder="https://www.theverge.com/..." className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+            <form onSubmit={handleLaunchNews} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                <div className="flex items-center gap-2 text-xs font-black text-slate-800 pb-2.5 border-b border-slate-100">
+                  <Newspaper size={15} className="text-brand-primary" />
+                  {isVi ? 'Nguồn bài báo Mỹ cần viết lại' : 'US News Source URL'}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Dán URL bài báo Mỹ *</label>
+                  <input required value={newsUrl} onChange={(e) => setNewsUrl(e.target.value)} placeholder="https://www.theverge.com/..." className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Góc viết / Tiêu đề gợi ý (tùy chọn)</label>
+                  <input value={newsTitle} onChange={(e) => setNewsTitle(e.target.value)} placeholder="Để trống AI tự đặt tiêu đề SEO mới (<15% trùng lặp)" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5" />
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Góc viết / Tiêu đề gợi ý (tùy chọn)</label>
-                <input value={newsTitle} onChange={(e) => setNewsTitle(e.target.value)} placeholder="Để trống AI tự đặt tiêu đề SEO mới (<15% trùng lặp)" className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs flex flex-col justify-between">
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-black text-slate-800 pb-2.5 border-b border-slate-100">
+                    <SlidersHorizontal size={15} className="text-indigo-600" />
+                    {isVi ? 'Cơ chế duyệt & xuất bản' : 'Approval & Publishing Mode'}
+                  </div>
+                  <AdminSearchableSelect
+                    value={jobPublishMode}
+                    onChange={(val) => setJobPublishMode(val as '' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL')}
+                    searchable={false}
+                    options={[
+                      { value: '', label: isVi ? 'Dùng cấu hình mặc định của Website' : 'Use Site Default Policy' },
+                      { value: 'DRAFT', label: isVi ? 'Lưu Nháp (Chờ duyệt tay)' : 'Save as DRAFT' },
+                      { value: 'AUTO_PUBLISH', label: isVi ? 'Tự động xuất bản lên Website' : 'Auto-Publish to Website' },
+                      { value: 'AUTO_PUBLISH_AND_SOCIAL', label: isVi ? 'Full Auto: Đăng Web + Tự đăng MXH' : 'Full Auto: Web + Social' },
+                    ]}
+                  />
+                </div>
+                <button type="submit" disabled={submitting} className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50">
+                  <Sparkles size={15} /> {submitting ? t('Submitting...') : t('Rewrite US News Now (~4-6 Credits)')}
+                </button>
               </div>
-              <button type="submit" disabled={submitting} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white cursor-pointer disabled:opacity-50">
-                <Sparkles size={15} /> {submitting ? t('Submitting...') : t('Rewrite US News Now (~4-6 Credits)')}
-              </button>
             </form>
           )}
 
@@ -965,6 +1538,69 @@ export default function AdminAiAutomationHubPage() {
                 <Upload size={15} /> Đẩy {batchRows.length > 0 ? `${batchRows.length} Brand` : 'Toàn Bộ'} Vào Hàng Đợi Tự Động
               </button>
             </form>
+          )}
+
+          {/* Bottom of Tab 1: Compact Recent 5 Created AI Articles */}
+          {jobs.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-black text-slate-800">
+                  <Clock size={14} className="text-brand-primary" />
+                  {isVi ? 'Lịch sử các bài AI tạo gần đây' : 'Recently Created AI Articles'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('jobs')}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-brand-primary hover:underline cursor-pointer"
+                >
+                  {isVi ? 'Xem toàn bộ hàng đợi' : 'View full queue'} <ArrowRight size={12} />
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <tbody className="divide-y divide-slate-100">
+                    {jobs.slice(0, 5).map((j) => (
+                      <tr key={j.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-bold text-slate-900 max-w-md truncate">
+                          {j.resultSummary?.title || j.storeName || j.sourceUrl || `Job #${j.id}`}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              j.status === 'COMPLETED'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : j.status === 'FAILED'
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {j.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-500 whitespace-nowrap">
+                          {j.creditsUsed ?? 0} cr
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
+                          {j.resultSummary?.postId && (
+                            <>
+                              <Link href="/admin/posts" className="text-[11px] font-bold text-indigo-600 hover:underline">
+                                {isVi ? 'Mở bài' : 'Open'}
+                              </Link>
+                              <Link
+                                href={`/admin/social?postId=${j.resultSummary.postId}`}
+                                className="text-[11px] font-bold text-emerald-600 hover:underline"
+                              >
+                                {isVi ? 'Đăng MXH' : 'Share'}
+                              </Link>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -1829,6 +2465,136 @@ export default function AdminAiAutomationHubPage() {
                   </div>
                 );
               })()}
+            </div>
+          </div>
+
+          {/* ChatGPT / Claude-Style Custom Instructions Quick Presets */}
+          <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200/80 space-y-3.5">
+            <div>
+              <div className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-indigo-600" />
+                {isVi ? 'Tùy chọn nhanh Giọng văn & Xưng hô (Kiểu ChatGPT / Claude)' : 'Quick AI Voice & Persona Presets (ChatGPT / Claude Style)'}
+              </div>
+              <p className="text-[11px] text-indigo-900/75 mt-0.5">
+                {isVi
+                  ? 'Bấm chọn nhanh phong cách, cách xưng hô và lưu ý bên dưới — hệ thống tự động điền chuẩn vào cấu hình AI.'
+                  : 'Click any preset below to instantly configure AI writing style, POV, and editorial guardrails.'}
+              </p>
+            </div>
+
+            {/* Style Presets */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-black uppercase text-slate-600">{isVi ? '1. Phong cách viết' : '1. Writing Style'}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    label: isVi ? 'Chuyên gia khách quan' : 'Objective Editorial',
+                    persona: 'Senior Editorial & Affiliate Product Reviewer',
+                    tone: 'objective, practical, trustworthy, data-driven',
+                  },
+                  {
+                    label: isVi ? 'Review chân thực, gần gũi' : 'Honest Everyday Buyer',
+                    persona: 'Hands-on Everyday Buyer & Consumer Reviewer',
+                    tone: 'conversational, honest, relatable, transparent pros and cons',
+                  },
+                  {
+                    label: isVi ? 'Chuyên sâu kỹ thuật' : 'Technical Lab Analyst',
+                    persona: 'Technical Lab Analyst & Gear Tester',
+                    tone: 'analytical, detailed specs, benchmark-focused, authoritative',
+                  },
+                  {
+                    label: isVi ? 'Săn Deal & Chốt đơn' : 'Smart Deal Hunter',
+                    persona: 'Smart Shopping & Verified Deal Editor',
+                    tone: 'persuasive, value-focused, clear savings highlights, action-oriented',
+                  },
+                ].map((preset) => {
+                  const active = settingsForm.tone === preset.tone;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setSettingsForm({ ...settingsForm, persona: preset.persona, tone: preset.tone })}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* POV / Addressing Presets */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-black uppercase text-slate-600">{isVi ? '2. Cách xưng hô (POV)' : '2. Point of View (Addressing)'}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: isVi ? 'Chúng tôi (We / Editorial Team)' : 'We (Editorial Team)', rule: 'Voice POV: Write as "we" / editorial testing team addressing the reader as "you".' },
+                  { label: isVi ? 'Tôi trải nghiệm (I / First-person)' : 'I (First-person)', rule: 'Voice POV: Write in first-person ("I tested", "in my experience") speaking directly to "you".' },
+                  { label: isVi ? 'Trung lập khách quan (Ngôi thứ 3)' : 'Neutral Third-person', rule: 'Voice POV: Keep a neutral third-person journalistic tone without using "I" or "we".' },
+                  { label: isVi ? 'Trò chuyện trực tiếp với Bạn' : 'Direct You-focused', rule: 'Voice POV: Address the reader directly as "you", focusing on how the product solves their daily problems.' },
+                ].map((pov) => {
+                  const active = (settingsForm.extraSystemInstructions || '').includes(pov.rule);
+                  return (
+                    <button
+                      key={pov.label}
+                      type="button"
+                      onClick={() => {
+                        const currentLines = (settingsForm.extraSystemInstructions || '')
+                          .split('\n')
+                          .filter((line) => !line.trim().startsWith('Voice POV:'));
+                        const next = [...currentLines.filter((l) => l.trim()), pov.rule].join('\n');
+                        setSettingsForm({ ...settingsForm, extraSystemInstructions: next });
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50'
+                      }`}
+                    >
+                      {pov.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Quick Guardrail / Cliché Ban Chips */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-black uppercase text-slate-600">{isVi ? '3. Lưu ý & Từ cấm gợi ý (Bấm để bật/tắt)' : '3. Guardrails & Banned Clichés (Toggle)'}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: isVi ? 'Cấm từ sáo rỗng AI ("delve", "game-changer")' : 'Ban AI clichés ("delve", "game-changer")', rule: 'Avoid AI clichés like "delve", "game-changer", "testament", "unleash", "elevate your".' },
+                  { label: isVi ? 'Luôn nêu rõ Nhược điểm thật' : 'Always include real Cons', rule: 'Always include at least 2 honest, specific drawbacks or who should skip this product.' },
+                  { label: isVi ? 'Ưu tiên bảng thông số & so sánh' : 'Prioritize comparison tables', rule: 'Include concrete specs, pricing numbers, and concise Markdown comparison tables.' },
+                  { label: isVi ? 'Đoạn văn ngắn 2-3 câu dễ đọc' : 'Short 2-3 sentence paragraphs', rule: 'Keep paragraphs concise (2-3 sentences max) for mobile readability.' },
+                ].map((chip) => {
+                  const active = (settingsForm.extraSystemInstructions || '').includes(chip.rule);
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => {
+                        const lines = (settingsForm.extraSystemInstructions || '').split('\n').filter((l) => l.trim());
+                        const next = active
+                          ? lines.filter((l) => l.trim() !== chip.rule).join('\n')
+                          : [...lines, chip.rule].join('\n');
+                        setSettingsForm({ ...settingsForm, extraSystemInstructions: next });
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}{chip.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

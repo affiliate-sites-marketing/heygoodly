@@ -31,6 +31,8 @@ import {
   ChevronUp,
   X,
   Eye,
+  LayoutDashboard,
+  FileText,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import { POSTIZ_PUBLIC_URL } from '@/constants/site';
@@ -154,7 +156,7 @@ function getPlatformMeta(platform: string): { badgeBg: string; short: string; ch
 export default function AdminSocialHubPage() {
   const { t, locale } = useAdminI18n();
   const isVi = locale === 'vi';
-  const [tab, setTab] = useState<SocialTab>(SocialTab.COMPOSE);
+  const [tab, setTab] = useState<SocialTab>(SocialTab.OVERVIEW);
   const [overview, setOverview] = useState<SocialOverview | null>(null);
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [posts, setPosts] = useState<SocialPostDetailedRow[]>([]);
@@ -462,6 +464,7 @@ export default function AdminSocialHubPage() {
       if (qTitle) setTitle(qTitle);
       if (qUrl) setLinkUrl(qUrl.startsWith('/') ? `${window.location.origin}${qUrl}` : qUrl);
       if (qSummary) setSummary(qSummary);
+      if (qTitle || qUrl) setTab(SocialTab.COMPOSE);
     }
   }, []);
 
@@ -767,10 +770,11 @@ export default function AdminSocialHubPage() {
         </div>
       )}
 
-      {/* Clean 3-Tab Navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2.5">
+      {/* Framed Main 4-Tab Navigation Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center gap-1.5">
         {(
           [
+            [SocialTab.OVERVIEW, isVi ? '0. Tổng quan' : '0. Overview', LayoutDashboard],
             [SocialTab.COMPOSE, isVi ? '1. Soạn & Đăng bài' : '1. Compose & Publish', PenSquare],
             [SocialTab.QUEUE, isVi ? `2. Lịch đăng & Analytics (${posts.length})` : `2. Queue & Analytics (${posts.length})`, CalendarClock],
             [SocialTab.SETTINGS, isVi ? `3. Kênh kết nối (${activeReadyChannels.length}/${channels.length})` : `3. Connected Channels (${activeReadyChannels.length}/${channels.length})`, Settings],
@@ -780,13 +784,13 @@ export default function AdminSocialHubPage() {
             key={k}
             type="button"
             onClick={() => setTab(k)}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
               tab === k
-                ? 'bg-brand-primary text-white shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                ? 'bg-brand-primary text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <Icon size={14} /> {label}
+            <Icon size={15} /> {label}
           </button>
         ))}
       </div>
@@ -803,6 +807,327 @@ export default function AdminSocialHubPage() {
           <span>{toast.text}</span>
         </div>
       )}
+
+      {/* ==================== TAB 0: SOCIAL OVERVIEW ==================== */}
+      {tab === SocialTab.OVERVIEW && (() => {
+        const scheduledCount = posts.filter(
+          (row) => row.post.status === SocialPostStatus.SCHEDULED || row.post.status === SocialPostStatus.DRAFT
+        ).length;
+        const publishedCount = posts.filter((row) => row.post.status === SocialPostStatus.PUBLISHED).length;
+        const failedOrPartialCount = posts.filter(
+          (row) => row.post.status === SocialPostStatus.FAILED || row.post.status === SocialPostStatus.PARTIAL
+        ).length;
+        const isPostizConnected = Boolean(apiBaseUrl) || channels.length > 0;
+
+        return (
+          <div className="space-y-5">
+            {!isPostizConnected && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+                  <span>
+                    {isVi
+                      ? 'Cấu hình Postiz chưa kết nối hoặc chưa đồng bộ kênh mạng xã hội.'
+                      : 'Postiz is not connected yet or no social channels have been synced.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab(SocialTab.SETTINGS)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 cursor-pointer"
+                >
+                  {isVi ? 'Kết nối ngay →' : 'Connect now →'}
+                </button>
+              </div>
+            )}
+
+            {/* 4 Prominent KPI Cards with Large Circular Icons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-blue-600 leading-none">{posts.length}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Bài trong 30 ngày' : 'Posts (30 Days)'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <FileText size={22} />
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-cyan-600 leading-none">{scheduledCount}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Đang chờ / Đã lên lịch' : 'Pending / Scheduled'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-cyan-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <Clock size={22} />
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs">
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-emerald-600 leading-none">{publishedCount}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Đã đăng thành công' : 'Published'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <CheckCircle2 size={22} />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPostStatusFilter(SocialPostStatus.FAILED);
+                  setTab(SocialTab.QUEUE);
+                }}
+                className="text-left bg-white border border-slate-200 hover:border-rose-300 rounded-2xl p-5 flex items-center justify-between gap-4 shadow-2xs transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-3xl font-black text-rose-600 leading-none">{failedOrPartialCount}</div>
+                  <div className="text-xs font-bold text-slate-700 mt-2">
+                    {isVi ? 'Lỗi / Cần đối soát' : 'Failed / Needs Review'}
+                  </div>
+                </div>
+                <div className="w-12 h-12 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <AlertTriangle size={22} />
+                </div>
+              </button>
+            </div>
+
+            {/* 70% / 30% Two-Column Dashboard Body */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left 70%: Recent Social Activity */}
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs flex flex-col">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-black text-slate-800">
+                    <Clock size={15} className="text-brand-primary" />
+                    {isVi ? 'Hoạt động gần đây' : 'Recent Social Activity'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostStatusFilter('ALL');
+                      setTab(SocialTab.QUEUE);
+                    }}
+                    className="text-xs font-bold text-brand-primary hover:underline cursor-pointer"
+                  >
+                    {isVi ? 'Xem toàn bộ' : 'View all'}
+                  </button>
+                </div>
+
+                {posts.length === 0 ? (
+                  <div className="p-10 text-center flex flex-col items-center justify-center gap-3 flex-1">
+                    <CalendarClock size={34} className="text-slate-300" />
+                    <div className="text-xs text-slate-500">
+                      {isVi ? 'Chưa có bài đăng mạng xã hội nào được ghi nhận.' : 'No social posts recorded yet.'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab(SocialTab.COMPOSE)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer"
+                    >
+                      <PenSquare size={14} /> {isVi ? 'Tạo bài đăng đầu tiên' : 'Create First Post'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50/80 border-b border-slate-200 text-[10px] uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2.5 px-4 text-left">{isVi ? 'Nội dung bài đăng' : 'Post Caption'}</th>
+                          <th className="py-2.5 px-3 text-left">{isVi ? 'Kênh MXH' : 'Channels'}</th>
+                          <th className="py-2.5 px-3 text-left">{isVi ? 'Trạng thái' : 'Status'}</th>
+                          <th className="py-2.5 px-4 text-right">{isVi ? 'Chi tiết' : 'Inspect'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {posts.slice(0, 6).map((item) => (
+                          <tr key={item.post.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-4 max-w-xs">
+                              <div className="font-bold text-slate-900 truncate">
+                                {item.post.baseCaption || `#${item.post.id}`}
+                              </div>
+                              {item.post.createdAt && (
+                                <div className="text-[10px] text-slate-400">
+                                  {new Date(item.post.createdAt).toLocaleString()}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex flex-wrap gap-1">
+                                {item.targets.slice(0, 4).map((tg) => {
+                                  const meta = getPlatformMeta(tg.platform);
+                                  return (
+                                    <span
+                                      key={tg.id}
+                                      className={`px-1.5 py-0.5 rounded text-[9px] font-black ${meta.badgeBg}`}
+                                    >
+                                      {meta.short}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  item.post.status === SocialPostStatus.PUBLISHED
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : item.post.status === SocialPostStatus.FAILED || item.post.status === SocialPostStatus.PARTIAL
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-cyan-50 text-cyan-700 border border-cyan-200'
+                                }`}
+                              >
+                                {item.post.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setDetailItem(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[10px] font-bold cursor-pointer"
+                              >
+                                <Eye size={11} /> {isVi ? 'Xem' : 'View'}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Right 30%: Postiz System Status */}
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs flex flex-col justify-between gap-4">
+                <div className="space-y-3.5">
+                  <div className="text-xs font-black text-slate-800 border-b border-slate-100 pb-2.5">
+                    {isVi ? 'Trạng thái hệ thống' : 'System Status'}
+                  </div>
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">API Postiz</span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                          isPostizConnected
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                      >
+                        {isPostizConnected ? (isVi ? 'Đã kết nối' : 'Connected') : isVi ? 'Chưa kết nối' : 'Disconnected'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">{isVi ? 'Kênh khả dụng' : 'Active Channels'}</span>
+                      <span className="font-black text-slate-800">
+                        {activeReadyChannels.length} / {channels.length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">{isVi ? 'Khung giờ vàng' : 'Queue Slots'}</span>
+                      <span className="font-bold text-slate-700">{queueSlots.length} {isVi ? 'khung/ngày' : 'slots/day'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">{isVi ? 'Lượt Click / Doanh thu' : 'Clicks / Revenue'}</span>
+                      <span className="font-mono font-black text-emerald-700">
+                        {overview?.totalClicks ?? 0} · ${Number(overview?.totalRevenueUsd ?? 0).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setTab(SocialTab.SETTINGS)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-brand-primary text-brand-primary hover:bg-brand-primary/5 cursor-pointer"
+                  >
+                    <Settings size={14} /> {isVi ? 'Quản lý kênh' : 'Manage Channels'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab(SocialTab.COMPOSE)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer"
+                  >
+                    <PenSquare size={14} /> {isVi ? 'Soạn & Đăng bài mới' : 'Compose New Post'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Compact Strip: Active Channels & Peak Queue Slots */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-2 min-w-0">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                    {isVi ? 'Kênh MXH đang bật' : 'Active Connected Channels'}
+                  </div>
+                  {activeReadyChannels.length === 0 ? (
+                    <div className="text-xs text-slate-500">
+                      {isVi ? 'Chưa có kênh nào đang bật.' : 'No active channels yet.'}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeReadyChannels.map((ch) => {
+                        const meta = getPlatformMeta(ch.platform);
+                        return (
+                          <span
+                            key={ch.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800"
+                          >
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${meta.badgeBg}`}>
+                              {meta.short}
+                            </span>
+                            <span className="truncate max-w-40">{ch.name}</span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab(SocialTab.SETTINGS)}
+                  className="text-xs font-bold text-brand-primary hover:underline shrink-0 cursor-pointer"
+                >
+                  {isVi ? '+ Thêm / Đồng bộ kênh' : '+ Add / Sync channels'}
+                </button>
+              </div>
+
+              <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs flex flex-col justify-between gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                    {isVi ? 'Khung giờ vàng hôm nay' : 'Today Peak Queue Slots'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab(SocialTab.SETTINGS)}
+                    className="text-[11px] font-bold text-brand-primary hover:underline cursor-pointer"
+                  >
+                    {isVi ? 'Chỉnh sửa' : 'Edit'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {queueSlots.map((slot) => (
+                    <span
+                      key={slot}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 font-mono text-xs font-black"
+                    >
+                      <Clock size={11} /> {slot}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ==================== TAB 1: SMART COMPOSE ==================== */}
       {tab === SocialTab.COMPOSE && (

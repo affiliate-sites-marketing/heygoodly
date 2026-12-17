@@ -570,10 +570,17 @@ public class AiAutomationService {
         if (!article.isObject()) return;
 
         Long storeId = null;
+        String storeSlugForLink = null;
         if ("BRAND_LAUNCH".equalsIgnoreCase(job.jobType) && job.storeName != null && !job.storeName.isBlank()) {
             String baseSlug = toSlug(job.storeName);
+            storeSlugForLink = baseSlug;
             StoreEntity store = storeRepo.find("slug", baseSlug).firstResult();
-            if (store == null) {
+            JsonNode storeNode = article.path("store");
+            String heroCandidate = (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty())
+                    ? result.get("images").get(0).asText("").trim() : "";
+
+            boolean isNewStore = (store == null);
+            if (isNewStore) {
                 store = new StoreEntity();
                 store.name = job.storeName.trim();
                 store.slug = baseSlug;
@@ -583,27 +590,66 @@ public class AiAutomationService {
                         store.displayDomain = URI.create(job.sourceUrl).getHost();
                     }
                 } catch (Exception ignored) {}
-                JsonNode storeNode = article.path("store");
-                store.aboutStore = storeNode.path("about_store").asText(article.path("meta_description").asText(""));
-                store.socialTitle = job.storeName.trim() + " Coupons & Reviews";
-                store.socialDescription = storeNode.path("social_description").asText(article.path("meta_description").asText(""));
-                if (store.displayDomain != null && !store.displayDomain.isBlank()) {
-                    String logoMinio = ingestImageToMinio(
-                            "https://www.google.com/s2/favicons?domain=" + store.displayDomain + "&sz=256",
-                            "stores",
-                            baseSlug + "-logo"
-                    );
-                    if (logoMinio != null) store.logo = logoMinio;
-                }
                 store.isActive = true;
-                storeRepo.persist(store);
-            } else if ((store.logo == null || store.logo.isBlank()) && store.displayDomain != null && !store.displayDomain.isBlank()) {
+            }
+
+            // Populate / enrich rich Store SEO fields (never clobber existing rich hand-edited content)
+            String rawAbout = storeNode.path("about_store").asText("").trim();
+            if (rawAbout.isEmpty()) rawAbout = article.path("meta_description").asText("").trim();
+            if (!rawAbout.isEmpty() && (store.aboutStore == null || store.aboutStore.trim().length() < 180)) {
+                store.aboutStore = markdownToRichHtml(rawAbout);
+            }
+            String seoTitle = storeNode.path("meta_title").asText("").trim();
+            if (seoTitle.isEmpty()) seoTitle = job.storeName.trim() + " Promo Codes, Coupons & Reviews";
+            if (store.metaTitle == null || store.metaTitle.isBlank()) store.metaTitle = truncate(seoTitle, 250);
+
+            String seoDesc = storeNode.path("meta_description").asText(article.path("meta_description").asText("")).trim();
+            if (!seoDesc.isEmpty() && (store.metaDescription == null || store.metaDescription.isBlank())) {
+                store.metaDescription = seoDesc;
+            }
+            String seoKeywords = storeNode.path("meta_keywords").asText("").trim();
+            if (!seoKeywords.isEmpty() && (store.metaKeywords == null || store.metaKeywords.isBlank())) {
+                store.metaKeywords = truncate(seoKeywords, 250);
+            }
+            String socialTitle = storeNode.path("social_title").asText(seoTitle).trim();
+            if (store.socialTitle == null || store.socialTitle.isBlank()) store.socialTitle = truncate(socialTitle, 250);
+
+            String socialDesc = storeNode.path("social_description").asText(seoDesc).trim();
+            if (!socialDesc.isEmpty() && (store.socialDescription == null || store.socialDescription.isBlank())) {
+                store.socialDescription = truncate(socialDesc, 490);
+            }
+            if ((store.faqs == null || store.faqs.isBlank() || "[]".equals(store.faqs.trim()))
+                    && storeNode.has("faqs") && storeNode.get("faqs").isArray() && !storeNode.get("faqs").isEmpty()) {
+                try {
+                    store.faqs = objectMapper.writeValueAsString(storeNode.get("faqs"));
+                } catch (Exception ignored) {}
+            }
+            if ((store.popularSearches == null || store.popularSearches.isBlank() || "[]".equals(store.popularSearches.trim()))
+                    && storeNode.has("popular_searches") && storeNode.get("popular_searches").isArray() && !storeNode.get("popular_searches").isEmpty()) {
+                try {
+                    store.popularSearches = objectMapper.writeValueAsString(storeNode.get("popular_searches"));
+                } catch (Exception ignored) {}
+            }
+            if ((store.tags == null || store.tags.isBlank() || "[]".equals(store.tags.trim()))
+                    && storeNode.has("tags") && storeNode.get("tags").isArray() && !storeNode.get("tags").isEmpty()) {
+                try {
+                    store.tags = objectMapper.writeValueAsString(storeNode.get("tags"));
+                } catch (Exception ignored) {}
+            }
+            if ((store.logo == null || store.logo.isBlank()) && store.displayDomain != null && !store.displayDomain.isBlank()) {
                 String logoMinio = ingestImageToMinio(
                         "https://www.google.com/s2/favicons?domain=" + store.displayDomain + "&sz=256",
                         "stores",
                         baseSlug + "-logo"
                 );
                 if (logoMinio != null) store.logo = logoMinio;
+            }
+            if ((store.socialCardImage == null || store.socialCardImage.isBlank()) && !heroCandidate.isEmpty()) {
+                String cardMinio = ingestImageToMinio(heroCandidate, "stores", baseSlug + "-card");
+                if (cardMinio != null) store.socialCardImage = cardMinio;
+            }
+            if (isNewStore) {
+                storeRepo.persist(store);
             }
             storeId = store.id;
             summary.put("createdStoreId", storeId);
@@ -695,18 +741,58 @@ public class AiAutomationService {
             post.slug = postSlug;
             post.storeId = storeId;
             post.excerpt = article.path("meta_description").asText("");
-            post.content = markdownToSimpleHtml(md);
+            String richHtml = markdownToRichHtml(md);
+
+            // Ingest Hero image + up to (imagesPerPost - 1) inline product images into MinIO and embed them cleanly in the body
+            int maxImagesTotal = ps.imagesPerPost > 0 ? Math.min(5, ps.imagesPerPost) : 3;
+            List<String> inlineMinioImages = new ArrayList<>();
+            if (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty()) {
+                String rawHero = result.get("images").get(0).asText("").trim();
+                if (!rawHero.isEmpty()) {
+                    String minioHero = ingestImageToMinio(rawHero, "posts", postSlug + "-hero");
+                    post.image = minioHero != null ? minioHero : rawHero;
+                }
+                int inlineLimit = Math.max(0, maxImagesTotal - 1);
+                for (int i = 1; i < result.get("images").size() && inlineMinioImages.size() < inlineLimit; i++) {
+                    String rawInline = result.get("images").get(i).asText("").trim();
+                    if (rawInline.isEmpty() || rawInline.equals(rawHero)) continue;
+                    String uploaded = ingestImageToMinio(rawInline, "posts", postSlug + "-img-" + (inlineMinioImages.size() + 1));
+                    if (uploaded != null) {
+                        inlineMinioImages.add(uploaded);
+                    }
+                }
+            }
+            List<String> captions = new ArrayList<>();
+            if (article.has("image_captions") && article.get("image_captions").isArray()) {
+                article.get("image_captions").forEach(c -> {
+                    String s = c.asText("").trim();
+                    if (!s.isEmpty()) captions.add(s);
+                });
+            }
+            if (!inlineMinioImages.isEmpty()) {
+                richHtml = injectInlineImagesToHtml(richHtml, inlineMinioImages, captions, job.storeName != null ? job.storeName : title);
+            }
+
+            // Guarantee SEO internal link to Brand Store + Affiliate CTA if LLM omitted it
+            if (storeSlugForLink != null && !richHtml.contains("/store/" + storeSlugForLink)) {
+                String brandLabel = escapeHtml(job.storeName != null ? job.storeName.trim() : "this brand");
+                String ctaBlock = "<p><strong>Looking for verified savings?</strong> Check our latest "
+                        + "<a href=\"/store/" + storeSlugForLink + "\">" + brandLabel + " promo codes &amp; verified coupons</a>";
+                if (job.sourceUrl != null && !job.sourceUrl.isBlank()) {
+                    ctaBlock += " or visit the <a href=\"" + escapeHtml(job.sourceUrl)
+                            + "\" rel=\"nofollow sponsored noopener\" target=\"_blank\">official " + brandLabel + " store</a>.";
+                } else {
+                    ctaBlock += ".";
+                }
+                ctaBlock += "</p>\n";
+                richHtml = richHtml + "\n" + ctaBlock;
+            }
+
+            post.content = richHtml;
             post.status = autoPublish ? "PUBLISHED" : "DRAFT";
             post.isActive = true;
             post.publishedAt = Instant.now();
             post.readTime = Math.max(3, md.split("\\s+").length / 200) + " min read";
-            if (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty()) {
-                String rawImg = result.get("images").get(0).asText("").trim();
-                if (!rawImg.isEmpty()) {
-                    String minioImg = ingestImageToMinio(rawImg, "posts", postSlug + "-hero");
-                    post.image = minioImg != null ? minioImg : rawImg;
-                }
-            }
             postRepo.persist(post);
             summary.put("createdPostId", post.id);
             summary.put("createdPostSlug", post.slug);
@@ -802,18 +888,142 @@ public class AiAutomationService {
         return s.isEmpty() ? "item-" + System.currentTimeMillis() : s;
     }
 
-    private String markdownToSimpleHtml(String md) {
+    private String truncate(String s, int maxLen) {
+        if (s == null) return "";
+        return s.length() <= maxLen ? s : s.substring(0, maxLen);
+    }
+
+    private String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    private static final Pattern MD_IMAGE_PATTERN = Pattern.compile("!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)");
+    private static final Pattern MD_LINK_PATTERN = Pattern.compile("\\[([^\\]]+)\\]\\(([^)\\s]+)\\)");
+    private static final Pattern MD_BOLD_PATTERN = Pattern.compile("\\*\\*([^*]+)\\*\\*");
+    private static final Pattern MD_ITALIC_PATTERN = Pattern.compile("(?<!\\*)\\*([^*]+)\\*(?!\\*)");
+    private static final Pattern MD_CODE_PATTERN = Pattern.compile("`([^`]+)`");
+
+    private String formatInlineMarkdown(String text) {
+        String out = escapeHtml(text);
+        out = MD_IMAGE_PATTERN.matcher(out).replaceAll(m -> {
+            String alt = m.group(1);
+            String url = m.group(2);
+            return "<img src=\"" + url + "\" alt=\"" + alt + "\" loading=\"lazy\" class=\"rounded-xl my-4 w-full object-cover\" />";
+        });
+        out = MD_LINK_PATTERN.matcher(out).replaceAll(m -> {
+            String label = m.group(1);
+            String url = m.group(2);
+            boolean isExternal = url.startsWith("http://") || url.startsWith("https://");
+            if (isExternal && !url.startsWith(siteUrl)) {
+                return "<a href=\"" + url + "\" rel=\"nofollow sponsored noopener\" target=\"_blank\">" + label + "</a>";
+            }
+            return "<a href=\"" + url + "\">" + label + "</a>";
+        });
+        out = MD_BOLD_PATTERN.matcher(out).replaceAll("<strong>$1</strong>");
+        out = MD_ITALIC_PATTERN.matcher(out).replaceAll("<em>$1</em>");
+        out = MD_CODE_PATTERN.matcher(out).replaceAll("<code>$1</code>");
+        return out;
+    }
+
+    private String markdownToRichHtml(String md) {
+        if (md == null || md.isBlank()) return "";
         StringBuilder sb = new StringBuilder();
-        for (String line : md.split("\n")) {
-            String t = line.trim();
-            if (t.isEmpty()) continue;
-            if (t.startsWith("### ")) sb.append("<h3>").append(t.substring(4)).append("</h3>\n");
-            else if (t.startsWith("## ")) sb.append("<h2>").append(t.substring(3)).append("</h2>\n");
-            else if (t.startsWith("# ")) sb.append("<h1>").append(t.substring(2)).append("</h1>\n");
-            else if (t.startsWith("- ") || t.startsWith("* ")) sb.append("<p>• ").append(t.substring(2)).append("</p>\n");
-            else sb.append("<p>").append(t).append("</p>\n");
+        String[] lines = md.replace("\r\n", "\n").split("\n");
+        boolean inList = false;
+        boolean inTable = false;
+        boolean tableHeaderDone = false;
+
+        for (String raw : lines) {
+            String t = raw.trim();
+            if (t.isEmpty()) {
+                if (inList) { sb.append("</ul>\n"); inList = false; }
+                if (inTable) { sb.append("</tbody></table>\n"); inTable = false; tableHeaderDone = false; }
+                continue;
+            }
+            // Markdown table row
+            if (t.startsWith("|") && t.endsWith("|")) {
+                if (inList) { sb.append("</ul>\n"); inList = false; }
+                String inner = t.substring(1, t.length() - 1);
+                if (inner.replaceAll("[|\\-:\\s]", "").isEmpty()) {
+                    continue; // separator row |---|---|
+                }
+                String[] cells = inner.split("\\|");
+                if (!inTable) {
+                    sb.append("<table><thead><tr>");
+                    for (String c : cells) sb.append("<th>").append(formatInlineMarkdown(c.trim())).append("</th>");
+                    sb.append("</tr></thead><tbody>\n");
+                    inTable = true;
+                    tableHeaderDone = true;
+                } else {
+                    sb.append("<tr>");
+                    for (String c : cells) sb.append("<td>").append(formatInlineMarkdown(c.trim())).append("</td>");
+                    sb.append("</tr>\n");
+                }
+                continue;
+            }
+            if (inTable) { sb.append("</tbody></table>\n"); inTable = false; tableHeaderDone = false; }
+
+            if (t.startsWith("- ") || t.startsWith("* ")) {
+                if (!inList) { sb.append("<ul>\n"); inList = true; }
+                sb.append("<li>").append(formatInlineMarkdown(t.substring(2).trim())).append("</li>\n");
+                continue;
+            }
+            if (inList) { sb.append("</ul>\n"); inList = false; }
+
+            if (t.startsWith("### ")) sb.append("<h3>").append(formatInlineMarkdown(t.substring(4).trim())).append("</h3>\n");
+            else if (t.startsWith("## ")) sb.append("<h2>").append(formatInlineMarkdown(t.substring(3).trim())).append("</h2>\n");
+            else if (t.startsWith("# ")) sb.append("<h1>").append(formatInlineMarkdown(t.substring(2).trim())).append("</h1>\n");
+            else if (t.startsWith("> ")) sb.append("<blockquote><p>").append(formatInlineMarkdown(t.substring(2).trim())).append("</p></blockquote>\n");
+            else sb.append("<p>").append(formatInlineMarkdown(t)).append("</p>\n");
         }
+        if (inList) sb.append("</ul>\n");
+        if (inTable) sb.append("</tbody></table>\n");
         return sb.toString();
+    }
+
+    private String injectInlineImagesToHtml(String html, List<String> imageUrls, List<String> captions, String brandFallback) {
+        if (html == null || imageUrls == null || imageUrls.isEmpty()) return html;
+        String[] sections = html.split("(?i)(?=<h2>)");
+        if (sections.length <= 1) {
+            StringBuilder appended = new StringBuilder(html);
+            for (int i = 0; i < imageUrls.size(); i++) {
+                String cap = (i < captions.size() && !captions.get(i).isBlank())
+                        ? captions.get(i) : (brandFallback + " — Overview " + (i + 1));
+                appended.append(buildFigureHtml(imageUrls.get(i), cap));
+            }
+            return appended.toString();
+        }
+        StringBuilder out = new StringBuilder();
+        int imgIdx = 0;
+        for (int s = 0; s < sections.length; s++) {
+            String sec = sections[s];
+            if (s >= 1 && imgIdx < imageUrls.size()) {
+                String cap = (imgIdx < captions.size() && !captions.get(imgIdx).isBlank())
+                        ? captions.get(imgIdx) : (brandFallback + " — Product Highlight " + (imgIdx + 1));
+                int h2End = sec.indexOf("</h2>");
+                if (h2End > 0) {
+                    int insertPos = h2End + 5;
+                    out.append(sec, 0, insertPos)
+                       .append("\n")
+                       .append(buildFigureHtml(imageUrls.get(imgIdx), cap))
+                       .append(sec.substring(insertPos));
+                } else {
+                    out.append(sec).append(buildFigureHtml(imageUrls.get(imgIdx), cap));
+                }
+                imgIdx++;
+            } else {
+                out.append(sec);
+            }
+        }
+        return out.toString();
+    }
+
+    private String buildFigureHtml(String imgUrl, String caption) {
+        String safeAlt = escapeHtml(caption);
+        return "<figure class=\"my-6\"><img src=\"" + escapeHtml(imgUrl) + "\" alt=\"" + safeAlt
+                + "\" loading=\"lazy\" class=\"rounded-xl w-full object-cover\" />"
+                + "<figcaption class=\"text-xs text-slate-500 mt-2 text-center\">" + safeAlt + "</figcaption></figure>\n";
     }
 
     private void dispatchToSharedResearch(AiAutomationJobEntity job, String jobType, int priority, String actionTag) {
@@ -877,6 +1087,8 @@ public class AiAutomationService {
         promptSettingsMap.put("locale", ps.locale != null ? ps.locale : "en-US");
         promptSettingsMap.put("minWords", ps.minWords > 0 ? ps.minWords : 900);
         promptSettingsMap.put("maxWords", ps.maxWords > 0 ? ps.maxWords : 1200);
+        promptSettingsMap.put("imagesPerPost", ps.imagesPerPost > 0 ? ps.imagesPerPost : 3);
+        promptSettingsMap.put("internalLinksPerPost", ps.internalLinksPerPost > 0 ? ps.internalLinksPerPost : 3);
         if (ps.defaultCta != null && !ps.defaultCta.isBlank()) {
             promptSettingsMap.put("defaultCta", ps.defaultCta.trim());
         }
@@ -895,6 +1107,34 @@ public class AiAutomationService {
         body.put("prompt_settings", promptSettingsMap);
         if (job.inputPayload != null && job.inputPayload.get("manualOffers") != null) {
             body.put("manual_offers", job.inputPayload.get("manualOffers"));
+        }
+
+        // Send approved real internal links (Brand Store + up to 4 recent published posts) for natural SEO auto-linking
+        List<Map<String, String>> internalLinks = new ArrayList<>();
+        if ("BRAND_LAUNCH".equalsIgnoreCase(jobType) && job.storeName != null && !job.storeName.isBlank()) {
+            String bSlug = toSlug(job.storeName);
+            internalLinks.add(Map.of(
+                    "type", "BRAND_STORE",
+                    "title", job.storeName.trim() + " Verified Coupons & Deals",
+                    "url", "/store/" + bSlug
+            ));
+        }
+        try {
+            List<PostEntity> recentPosts = postRepo.find("status = 'PUBLISHED' order by publishedAt desc")
+                    .page(0, 5)
+                    .list();
+            for (PostEntity rp : recentPosts) {
+                if (rp.slug != null && !rp.slug.isBlank() && rp.title != null && !rp.title.isBlank()) {
+                    internalLinks.add(Map.of(
+                            "type", "RELATED_REVIEW",
+                            "title", rp.title.trim(),
+                            "url", "/post/" + rp.slug.trim()
+                    ));
+                }
+            }
+        } catch (Exception ignored) {}
+        if (!internalLinks.isEmpty()) {
+            body.put("existing_internal_links", internalLinks);
         }
 
         try {

@@ -38,7 +38,9 @@ import {
   ArrowUpRight,
   Lightbulb,
   ShieldCheck,
+  Coins,
 } from 'lucide-react';
+import { apiClient } from '@/lib/api/axios-client';
 import {
   aiService,
   type AiChatSessionSummary,
@@ -410,12 +412,13 @@ export default function AdminAiChatPage() {
   const [editDraftText, setEditDraftText] = useState<string>('');
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Model / Config / Persona
+  // Model / Config / Persona (Managed centrally by Core Hub Credit Wallet)
   const [status, setStatus] = useState<AiEngineStatus | null>(null);
+  const [quota, setQuota] = useState<{ totalRemainingCredits?: number; planCode?: string } | null>(null);
   const [savedConfigs, setSavedConfigs] = useState<AiProviderConfigItem[]>([]);
   const [selectedConfigId, setSelectedConfigId] = useState<string>('');
   const [liveModels, setLiveModels] = useState<AiModelOption[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [selectedModel, setSelectedModel] = useState<string>('auto');
   const [selectedPersona, setSelectedPersona] = useState<string>('general');
   const [enableTools, setEnableTools] = useState<boolean>(true);
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
@@ -457,19 +460,24 @@ export default function AdminAiChatPage() {
     }
   };
 
+  const refreshQuota = () => {
+    apiClient
+      .get('/api/v1/admin/ai-billing/quota')
+      .then((res) => {
+        if (res.data?.data) setQuota(res.data.data);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     aiService.getStatus().then((st) => setStatus(st)).catch(() => {});
-    aiService.listConfigs().then((list) => {
-      setSavedConfigs(list);
-      const def = list.find((c) => c.isDefault) || list[0];
-      if (def) {
-        setSelectedConfigId(String(def.id));
-        setSelectedModel(def.model || '');
-        fetchModelsForConfig(String(def.id));
-      } else {
+    refreshQuota();
+    if (false) {
+      aiService.listConfigs().then((list) => {
+        setSavedConfigs(list);
         fetchModelsForConfig('');
-      }
-    }).catch(() => {});
+      });
+    }
     aiService.listChatSessions().then((list) => {
       setSessions(list);
       if (typeof window !== 'undefined' && list.length > 0) {
@@ -757,6 +765,7 @@ export default function AdminAiChatPage() {
     } finally {
       abortControllerRef.current = null;
       setSending(false);
+      refreshQuota();
     }
   };
 
@@ -1046,14 +1055,16 @@ export default function AdminAiChatPage() {
 
           <div className="p-3 border-t border-slate-200/80 bg-white/60">
             <Link
-              href={`${ROUTES.ADMIN.SETTINGS}?tab=ai`}
+              href="/admin/ai-automation"
               className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[11px] font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition"
             >
               <span className="inline-flex items-center gap-1.5">
-                <Settings size={13} className="text-slate-400" />
-                <span>{t('AI Provider Settings')}</span>
+                <Coins size={13} className="text-amber-500" />
+                <span>{t('Credits & Billing')}</span>
               </span>
-              <span className="text-[10px] font-mono text-emerald-600">{activeProviderDisplay}</span>
+              <span className="text-[10px] font-mono font-black text-emerald-600">
+                {(quota?.totalRemainingCredits ?? 0).toLocaleString()} cr
+              </span>
             </Link>
           </div>
         </aside>
@@ -1061,7 +1072,7 @@ export default function AdminAiChatPage() {
 
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
-        {/* Top Bar: Config + Live Model + Persona */}
+        {/* Top Bar: Core Hub Credit Wallet + Persona + CMS Agent */}
         <header className="min-h-14 px-4 py-2 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
           <div className="flex items-center gap-2 flex-wrap min-w-0">
             <button
@@ -1072,37 +1083,10 @@ export default function AdminAiChatPage() {
               {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
             </button>
 
-            <div className="w-44 sm:w-48">
-              <AdminSearchableSelect
-                value={selectedConfigId}
-                onChange={handleSelectConfig}
-                placeholder={status?.provider || t('Select AI config...')}
-                searchPlaceholder={t('Search AI config...')}
-                emptyText={t('Add a configuration in Settings → AI Writer')}
-                triggerClassName="h-9 bg-slate-50 border-slate-200 text-xs"
-                options={savedConfigs.map<SelectOption>((cfg) => ({
-                  value: String(cfg.id),
-                  label: cfg.isDefault ? `★ ${cfg.name}` : cfg.name,
-                  sublabel: `${cfg.provider} • ${cfg.model}`,
-                }))}
-              />
-            </div>
-
-            <div className="w-48 sm:w-56">
-              <AdminSearchableSelect
-                value={selectedModel}
-                onChange={setSelectedModel}
-                allowCustomValue
-                placeholder={loadingModels ? t('Loading models...') : t('Select or type model...')}
-                searchPlaceholder={t('Search model or type custom ID...')}
-                emptyText={t('Enter any custom model ID directly')}
-                triggerClassName="h-9 bg-slate-50 border-slate-200 text-xs"
-                options={liveModels.map<SelectOption>((m) => ({
-                  value: m.id,
-                  label: m.free ? `⚡ ${m.name}` : m.name,
-                  sublabel: m.free ? `${m.id} • FREE` : m.id,
-                }))}
-              />
+            <div className="h-9 px-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black inline-flex items-center gap-1.5 shrink-0">
+              <Sparkles size={13} className="text-indigo-600" />
+              <span>Core Hub AI</span>
+              <span className="text-[10px] font-bold text-indigo-600/80">· Auto</span>
             </div>
 
             <div className="w-44 sm:w-48">
@@ -1140,15 +1124,14 @@ export default function AdminAiChatPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {status && !status.ready && (
-              <Link
-                href={`${ROUTES.ADMIN.SETTINGS}?tab=ai`}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-xl hover:bg-amber-100 transition"
-              >
-                <AlertTriangle size={13} />
-                <span>{t('Setup AI Key')}</span>
-              </Link>
-            )}
+            <Link
+              href="/admin/ai-automation"
+              title="Ví Credit AI dùng chung cho cả AI Viết bài & Trợ lý AI Chat"
+              className="inline-flex items-center gap-1.5 text-xs font-black text-amber-800 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-xl hover:bg-amber-100 transition"
+            >
+              <Coins size={14} className="text-amber-600" />
+              <span>{(quota?.totalRemainingCredits ?? 0).toLocaleString()} Credits</span>
+            </Link>
             <button
               type="button"
               onClick={() => setShowCreatePostModal(true)}
@@ -1658,7 +1641,7 @@ export default function AdminAiChatPage() {
             </div>
 
             <p className="text-center text-[10px] text-slate-400 mt-1.5">
-              Spring AI ({activeProviderDisplay} / {activeModelDisplay})
+              Core Hub AI Gateway · Dùng chung Ví Credit AI
               {activeSessionId ? ` • Session #${activeSessionId} (${messages.length} msgs)` : ''}
               {sessionTotalTokens > 0 ? ` • ${t('Tokens used')}: ${sessionTotalTokens.toLocaleString()}` : ''}
             </p>
@@ -1885,7 +1868,7 @@ export default function AdminAiChatPage() {
                 <div>
                   <h3 className="text-sm font-black text-slate-900">{t('How to Use AI Assistant')}</h3>
                   <p className="text-[11px] text-slate-500">
-                    {SITE_NAME} • Spring AI CMS Agent
+                    {SITE_NAME} • Core Hub AI Assistant
                   </p>
                 </div>
               </div>

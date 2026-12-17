@@ -32,7 +32,7 @@ const EXACT_VI_MAP: Record<string, string> = {
   'Offer title is required': 'Tiêu đề ưu đãi là bắt buộc',
   'Post title is required': 'Tiêu đề bài viết là bắt buộc',
   'Tag name is required': 'Tên thẻ tag là bắt buộc',
-  'Executive Operations Dashboard': 'Bảng điều khiển Vận hành Cấp cao',
+  'Executive Operations Dashboard': 'Tổng quan Hệ thống',
   'Real-time affiliate performance, conversion telemetry, and operational health.': 'Hiệu năng tiếp thị liên kết thời gian thực, đo lường chuyển đổi và trạng thái vận hành.',
   'Write Review': 'Viết bài Review',
   'Operational Alerts & Action Items': 'Cảnh báo Vận hành & Cần xử lý',
@@ -3156,7 +3156,7 @@ const EXACT_VI_MAP: Record<string, string> = {
   'Channel Name': 'Tên kênh',
 
   // AI Automation Hub
-  'AI Content Factory & Credit Wallet': 'AI Viết Bài & Ví Credit',
+  'AI Content Factory & Credit Wallet': 'Trung tâm AI Tự Động Hóa',
   'All-in-one hub: Brand Reviews, US News Rewrites, Excel Batch Queue & Core Hub AI Credits.': 'Tất cả trong 1 màn hình: Tạo Review Brand/SP, Xào Tin Báo Mỹ, chạy hàng loạt Excel & quản lý Credit AI.',
   '1. Quick Create AI': '1. Tạo Bài AI (Nhanh)',
   '2. Queue & Errors': '2. Hàng Đợi & Lỗi',

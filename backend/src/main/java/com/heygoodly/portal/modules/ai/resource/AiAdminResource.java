@@ -1,5 +1,6 @@
 package com.heygoodly.portal.modules.ai.resource;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.ai.service.AiAdminService;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatMessageDto;
@@ -34,11 +35,13 @@ public class AiAdminResource {
 
     private final AiAdminService aiAdminService;
     private final AuthContext authContext;
+    private final ObjectMapper objectMapper;
 
     @Inject
-    public AiAdminResource(AiAdminService aiAdminService, AuthContext authContext) {
+    public AiAdminResource(AiAdminService aiAdminService, AuthContext authContext, ObjectMapper objectMapper) {
         this.aiAdminService = aiAdminService;
         this.authContext = authContext;
+        this.objectMapper = objectMapper;
     }
 
     @GET @Path("/status") public ApiResponse<Map<String, Object>> status() { return ApiResponse.ok(aiAdminService.getStatus()); }
@@ -79,8 +82,19 @@ public class AiAdminResource {
     @POST @Path("/chat/stream")
     @Produces(MediaType.SERVER_SENT_EVENTS)
     public String chatStream(ChatRequest req) {
-        ChatResponse res = aiAdminService.chat(authContext.getEmail(), req);
-        return "data: " + res.reply().replace("\n", "\ndata: ") + "\n\nevent: done\ndata: [DONE]\n\n";
+        try {
+            ChatResponse res = aiAdminService.chat(authContext.getEmail(), req);
+            String chunkJson = objectMapper.writeValueAsString(Map.of("content", res.reply() != null ? res.reply() : ""));
+            String doneJson = objectMapper.writeValueAsString(res);
+            return "event: chunk\ndata: " + chunkJson + "\n\nevent: done\ndata: " + doneJson + "\n\n";
+        } catch (Exception ex) {
+            try {
+                String errJson = objectMapper.writeValueAsString(Map.of("error", ex.getMessage() != null ? ex.getMessage() : "AI chat error"));
+                return "event: error\ndata: " + errJson + "\n\n";
+            } catch (Exception ignored) {
+                return "event: error\ndata: {\"error\":\"AI chat failed\"}\n\n";
+            }
+        }
     }
 
     @GET @Path("/chat/sessions") public ApiResponse<List<ChatSessionDto>> listSessions() { return ApiResponse.ok(aiAdminService.listSessions(authContext.getEmail())); }

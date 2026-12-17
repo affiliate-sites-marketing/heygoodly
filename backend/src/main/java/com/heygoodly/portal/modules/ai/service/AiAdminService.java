@@ -1,5 +1,6 @@
 package com.heygoodly.portal.modules.ai.service;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
@@ -34,18 +35,24 @@ public class AiAdminService {
     public record ProviderConfigRequest(String name, String provider, String apiKey, String baseUrl, String model, Boolean isDefault, Boolean isFallback, Boolean isActive) {}
     public record ChatSessionDto(Long id, String title, Long configId, String model, boolean isPinned, String persona, Instant createdAt, Instant updatedAt) {}
     public record ChatMessageDto(Long id, Long sessionId, String role, String content, String provider, String model, Long latencyMs, Integer totalTokens, Instant createdAt) {}
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ChatRequest(Long sessionId, Long configId, String model, String message, String persona, String systemPrompt) {}
     public record ChatResponse(Long sessionId, String reply, String provider, String model, long latencyMs, int totalTokens) {}
 
+    @ConfigProperty(name = "app.corehub.base-url") Optional<String> coreHubBaseUrl;
+    @ConfigProperty(name = "app.corehub.site-api-key") Optional<String> siteApiKey;
     @ConfigProperty(name = "app.ai.base-url", defaultValue = "https://openrouter.ai/api") String defaultBaseUrl;
     @ConfigProperty(name = "app.ai.api-key") Optional<String> defaultApiKey;
-    @ConfigProperty(name = "app.ai.model", defaultValue = "openrouter/free") String defaultModel;
+    @ConfigProperty(name = "app.ai.model", defaultValue = "auto") String defaultModel;
 
     private final AiProviderConfigRepository configRepo;
     private final AiChatSessionRepository sessionRepo;
     private final AiChatMessageRepository messageRepo;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
 
     @Inject
     public AiAdminService(
@@ -60,16 +67,22 @@ public class AiAdminService {
         this.objectMapper = objectMapper;
     }
 
+    private boolean isCoreHubConfigured() {
+        return coreHubBaseUrl.isPresent() && !coreHubBaseUrl.get().isBlank()
+                && siteApiKey.isPresent() && !siteApiKey.get().isBlank();
+    }
+
     public Map<String, Object> getStatus() {
-        List<AiProviderConfigEntity> configs = configRepo.list("isDeleted = false and isActive = true");
-        AiProviderConfigEntity def = configs.stream().filter(c -> Boolean.TRUE.equals(c.isDefault)).findFirst()
-                .orElse(configs.isEmpty() ? null : configs.getFirst());
-        boolean envConfigured = defaultApiKey.isPresent() && !defaultApiKey.get().isBlank() && !"not-configured".equals(defaultApiKey.get());
+        boolean hubReady = isCoreHubConfigured();
         Map<String, Object> status = new LinkedHashMap<>();
-        status.put("configured", def != null || envConfigured);
-        status.put("activeProvider", def != null ? def.provider : (envConfigured ? "openrouter" : "none"));
-        status.put("activeModel", def != null ? def.model : defaultModel);
-        status.put("totalConfigs", configs.size());
+        status.put("configured", hubReady);
+        status.put("ready", hubReady);
+        status.put("provider", hubReady ? "Core Hub AI" : "none");
+        status.put("activeProvider", hubReady ? "Core Hub AI" : "none");
+        status.put("model", "auto");
+        status.put("activeModel", hubReady ? "Core Hub (Auto)" : "none");
+        status.put("managedByCoreHub", true);
+        status.put("totalConfigs", hubReady ? 1 : 0);
         return status;
     }
 
@@ -213,27 +226,35 @@ public class AiAdminService {
         if (req == null || req.message() == null || req.message().isBlank()) {
             throw AppException.badRequest("Message is required.");
         }
-        AiProviderConfigEntity cfg = resolveActiveConfig(req.configId());
-        String baseUrl = cfg != null && cfg.baseUrl != null && !cfg.baseUrl.isBlank() ? cfg.baseUrl : defaultBaseUrl;
-        String apiKey = cfg != null && cfg.apiKey != null && !cfg.apiKey.isBlank() ? cfg.apiKey : defaultApiKey.orElse("");
-        String model = (req.model() != null && !req.model().isBlank()) ? req.model() : (cfg != null ? cfg.model : defaultModel);
-        String provider = cfg != null ? cfg.provider : "openrouter";
-
-        if (apiKey.isBlank() || "not-configured".equals(apiKey)) {
-            throw AppException.badRequest("AI provider API key is not configured.");
+        if (!isCoreHubConfigured()) {
+            throw AppException.badRequest("Core Hub AI Gateway is not configured for this site.");
         }
+
+        String hubUrl = coreHubBaseUrl.get().trim().replaceAll("/+$", "");
+        String hubKey = siteApiKey.get().trim();
+        String endpoint = hubUrl.endsWith("/v1") ? hubUrl + "/chat/completions" : hubUrl + "/v1/chat/completions";
+        String requestedModel = (req.model() != null && !req.model().isBlank()) ? req.model().trim() : "auto";
+        String provider = "Core Hub AI";
 
         AiChatSessionEntity session = (req.sessionId() != null) ? sessionRepo.findById(req.sessionId()) : null;
         if (session == null) {
             session = new AiChatSessionEntity();
             session.userEmail = userEmail;
             session.title = req.message().length() > 60 ? req.message().substring(0, 60) + "..." : req.message();
-            session.configId = cfg != null ? cfg.id : null;
-            session.model = model;
+            session.configId = null;
+            session.model = requestedModel;
             session.persona = req.persona() != null ? req.persona() : "general";
             session.systemPrompt = req.systemPrompt();
             sessionRepo.persist(session);
         }
+
+        // Load recent conversation history for multi-turn context (up to last 10 messages)
+        List<AiChatMessageEntity> history = messageRepo.list(
+                "sessionId = ?1",
+                Sort.by("createdAt").and("id"),
+                session.id
+        );
+        int fromIdx = Math.max(0, history.size() - 10);
 
         AiChatMessageEntity userMsg = new AiChatMessageEntity();
         userMsg.sessionId = session.id;
@@ -242,47 +263,70 @@ public class AiAdminService {
         messageRepo.persist(userMsg);
 
         List<Map<String, String>> messages = new ArrayList<>();
-        if (session.systemPrompt != null && !session.systemPrompt.isBlank()) {
-            messages.add(Map.of("role", "system", "content", session.systemPrompt));
+        String sysPrompt = (req.systemPrompt() != null && !req.systemPrompt().isBlank())
+                ? req.systemPrompt()
+                : session.systemPrompt;
+        if (sysPrompt != null && !sysPrompt.isBlank()) {
+            messages.add(Map.of("role", "system", "content", sysPrompt));
+        }
+        for (int i = fromIdx; i < history.size(); i++) {
+            AiChatMessageEntity h = history.get(i);
+            if (h.content != null && !h.content.isBlank()) {
+                messages.add(Map.of("role", h.role != null ? h.role : "user", "content", h.content));
+            }
         }
         messages.add(Map.of("role", "user", "content", req.message()));
 
         long start = System.currentTimeMillis();
-        String endpoint = baseUrl.endsWith("/v1") ? baseUrl + "/chat/completions"
-                : (baseUrl.endsWith("/") ? baseUrl + "v1/chat/completions" : baseUrl + "/v1/chat/completions");
         try {
-            String body = objectMapper.writeValueAsString(Map.of("model", model, "messages", messages));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("model", requestedModel);
+            payload.put("messages", messages);
+            String body = objectMapper.writeValueAsString(payload);
             HttpRequest httpReq = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(45))
-                    .header("Authorization", "Bearer " + apiKey)
+                    .timeout(Duration.ofSeconds(60))
+                    .header("Authorization", "Bearer " + hubKey)
                     .header("Content-Type", "application/json")
+                    .header("X-Action-Tag", "AI_CHAT")
+                    .header("X-Reference-Type", "CHAT_SESSION")
+                    .header("X-Reference-Id", String.valueOf(session.id))
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
             HttpResponse<String> resp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
             long latency = System.currentTimeMillis() - start;
+            if (resp.statusCode() == 402) {
+                throw AppException.badRequest("Ví Credit AI đã hết! Vui lòng nạp thêm gói Credit tại mục AI Viết Bài & Credit.");
+            }
             if (resp.statusCode() >= 400) {
-                throw AppException.badRequest("AI provider returned HTTP " + resp.statusCode());
+                String errDetail = resp.body();
+                if (errDetail != null && errDetail.length() > 220) errDetail = errDetail.substring(0, 220);
+                throw AppException.badRequest("Core Hub AI returned HTTP " + resp.statusCode() + (errDetail != null && !errDetail.isBlank() ? ": " + errDetail : ""));
             }
             JsonNode root = objectMapper.readTree(resp.body());
             String reply = root.path("choices").path(0).path("message").path("content").asText("");
+            String resolvedModel = root.path("model").asText(requestedModel);
             int totalTokens = root.path("usage").path("total_tokens").asInt(0);
+
+            if (resolvedModel != null && !resolvedModel.isBlank()) {
+                session.model = resolvedModel;
+            }
 
             AiChatMessageEntity assistantMsg = new AiChatMessageEntity();
             assistantMsg.sessionId = session.id;
             assistantMsg.role = "assistant";
             assistantMsg.content = reply;
             assistantMsg.provider = provider;
-            assistantMsg.model = model;
+            assistantMsg.model = resolvedModel;
             assistantMsg.latencyMs = latency;
             assistantMsg.totalTokens = totalTokens;
             messageRepo.persist(assistantMsg);
 
-            return new ChatResponse(session.id, reply, provider, model, latency, totalTokens);
+            return new ChatResponse(session.id, reply, provider, resolvedModel, latency, totalTokens);
         } catch (AppException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw AppException.badRequest("AI completion failed: " + ex.getMessage());
+            throw AppException.badRequest("Core Hub AI completion failed: " + ex.getMessage());
         }
     }
 

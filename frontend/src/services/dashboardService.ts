@@ -64,6 +64,12 @@ export interface DashboardStats {
     clicks30d: number;
     sharePercent: number;
   }>;
+  deviceBreakdown?: Array<{
+    device: string;
+    label: string;
+    clicks: number;
+    sharePercent: number;
+  }>;
   topConvertingPosts?: Array<{
     postId?: number;
     slug: string;

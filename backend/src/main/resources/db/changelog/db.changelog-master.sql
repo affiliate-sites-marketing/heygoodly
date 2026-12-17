@@ -1540,3 +1540,37 @@ ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS impressions_count BIGINT NOT N
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS engagements_count BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS last_analytics_sync_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_social_posts_evergreen ON social_posts (evergreen_enabled, evergreen_next_at);
+
+
+--changeset heygoodly:020-rbac-growth-permissions splitStatements:true endDelimiter:;
+INSERT INTO permissions (module, action, code, name, description) VALUES
+  ('ai', 'chat', 'ai.chat', 'Use AI Assistant Chat', 'Chat with Core Hub AI Assistant using site AI Credits'),
+  ('ai', 'automation', 'ai.automation', 'Run AI Content Automation', 'Create AI Brand Reviews, Rewrite US News, run Excel Batch jobs, and manage AI queue'),
+  ('ai', 'billing', 'ai.billing', 'Manage AI Credit Wallet & Billing', 'View Credit balance, usage ledger, and create Credit top-up orders'),
+  ('ai', 'settings', 'ai.settings', 'Configure AI Voice & Rules', 'Modify AI persona, writing tone, custom instructions, and auto-publish policies'),
+  ('social', 'view', 'social.view', 'View Social Hub & Analytics', 'Inspect social overview, scheduled posts, and Postiz reach/click analytics'),
+  ('social', 'publish', 'social.publish', 'Compose & Publish Social Posts', 'Draft AI captions, attach media, schedule or publish posts to connected social channels'),
+  ('social', 'channels', 'social.channels', 'Manage Postiz Channels & Slots', 'Connect, sync, pause, or disconnect Postiz social channels and queue time slots'),
+  ('tracking', 'view', 'tracking.view', 'View Ads & S2S Tracking', 'Inspect S2S affiliate clicks, postback conversions, and CAPI delivery logs'),
+  ('tracking', 'manage', 'tracking.manage', 'Configure Ad Pixels & CAPI', 'Add/delete Meta CAPI & TikTok EAPI Pixels, run test events, and retry failed CAPI'),
+  ('subscriber', 'view', 'subscriber.view', 'View Newsletter Subscribers', 'Browse and export newsletter subscriber list'),
+  ('subscriber', 'delete', 'subscriber.delete', 'Delete Newsletter Subscribers', 'Remove or unsubscribe newsletter contacts'),
+  ('tag', 'view', 'tag.view', 'View Content Tags', 'Browse editorial and deal tags'),
+  ('tag', 'manage', 'tag.manage', 'Manage Content Tags', 'Create, edit, and delete content tags'),
+  ('audit', 'view', 'audit.view', 'View Audit & Action Tracing', 'Inspect staff activity audit logs and system tracing'),
+  ('setting', 'holidays', 'setting.holidays', 'Manage Holiday & Geo Themes', 'Configure seasonal holiday themes and country-specific overrides')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+JOIN permissions p ON p.code IN (
+  'ai.chat', 'ai.automation', 'ai.billing', 'ai.settings',
+  'social.view', 'social.publish', 'social.channels',
+  'tracking.view', 'tracking.manage',
+  'subscriber.view', 'subscriber.delete',
+  'tag.view', 'tag.manage',
+  'audit.view', 'setting.holidays'
+)
+WHERE r.slug IN ('super_admin', 'admin')
+ON CONFLICT DO NOTHING;

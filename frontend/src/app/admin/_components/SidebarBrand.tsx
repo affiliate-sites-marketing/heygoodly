@@ -32,12 +32,8 @@ export default function SidebarBrand({ collapsed, onCollapse, onExpand }: Sideba
             className="w-8 h-8 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white font-extrabold flex items-center justify-center text-sm shadow-sm shrink-0 transition overflow-hidden"
             title={`${brandName} CMS Dashboard`}
           >
-            {settings.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={settings.logoUrl} alt={brandName} className="w-full h-full object-cover" />
-            ) : (
-              brandInitial
-            )}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={settings.logoUrl || '/favicon.svg'} alt={brandName} className="w-full h-full object-cover" />
           </Link>
           <button
             onClick={onExpand}
@@ -51,12 +47,8 @@ export default function SidebarBrand({ collapsed, onCollapse, onExpand }: Sideba
         <>
           <Link href={ROUTES.ADMIN.DASHBOARD} className="flex items-center gap-2.5 overflow-hidden group">
             <div className="w-8 h-8 rounded-lg bg-brand-primary text-white font-extrabold flex items-center justify-center text-sm shadow-sm shrink-0 overflow-hidden">
-              {settings.logoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={settings.logoUrl} alt={brandName} className="w-full h-full object-cover" />
-              ) : (
-                brandInitial
-              )}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={settings.logoUrl || '/favicon.svg'} alt={brandName} className="w-full h-full object-cover" />
             </div>
             <div className="flex flex-col">
               <span className="font-editorial font-bold text-white text-base tracking-tight leading-none">

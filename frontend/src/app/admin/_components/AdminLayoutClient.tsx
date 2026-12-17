@@ -144,7 +144,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
       group: t('OPERATIONS'),
       items: [
         { label: t('Dashboard'), icon: LayoutDashboard, href: ROUTES.ADMIN.DASHBOARD },
-        { label: t('AI Assistant'), icon: Bot, href: ROUTES.ADMIN.AI_CHAT },
+        { label: t('AI Assistant'), icon: Bot, href: ROUTES.ADMIN.AI_CHAT, permission: 'ai.chat' },
         { label: t('Stores Directory'), icon: Store, href: ROUTES.ADMIN.STORES, count: String(counts.storesCount), permission: 'store.view' },
         { label: t('Offers & Coupons'), icon: Tag, href: ROUTES.ADMIN.OFFERS, count: String(counts.offersCount), permission: 'offer.view' },
         { label: t('Articles & Reviews'), icon: FileText, href: ROUTES.ADMIN.POSTS, count: String(counts.postsCount), permission: 'post.view' },
@@ -171,16 +171,16 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
           icon: Mail,
           href: ROUTES.ADMIN.SUBSCRIBERS,
           count: String(counts.subscribersCount),
-          permission: 'feedback.view',
+          permission: 'subscriber.view',
         },
       ],
     },
     {
       group: t('GROWTH & AI'),
       items: [
-        { label: t('AI Content & Credits'), icon: Rocket, href: '/admin/ai-automation' },
-        { label: t('Social Publishing'), icon: Share2, href: '/admin/social' },
-        { label: t('Ads & S2S Tracking'), icon: Activity, href: '/admin/tracking' },
+        { label: t('AI Content & Credits'), icon: Rocket, href: '/admin/ai-automation', permission: 'ai.automation' },
+        { label: t('Social Publishing'), icon: Share2, href: '/admin/social', permission: 'social.view' },
+        { label: t('Ads & S2S Tracking'), icon: Activity, href: '/admin/tracking', permission: 'tracking.view' },
       ],
     },
     {
@@ -189,7 +189,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
         { label: t('Staff Accounts'), icon: Users, href: ROUTES.ADMIN.USERS, count: String(counts.usersCount), permission: 'user.view' },
         { label: t('Roles & RBAC Matrix'), icon: ShieldCheck, href: ROUTES.ADMIN.ROLES, count: String(counts.rolesCount), permission: 'role.view' },
         { label: t('Action Tracing & Audit'), icon: History, href: ROUTES.ADMIN.TRACING, count: String(counts.tracingCount), permission: 'audit.view' },
-        { label: t('Holiday & Geo Themes'), icon: Sparkles, href: ROUTES.ADMIN.HOLIDAYS, permission: 'setting.general' },
+        { label: t('Holiday & Geo Themes'), icon: Sparkles, href: ROUTES.ADMIN.HOLIDAYS, permission: 'setting.holidays' },
         { label: t('System Settings'), icon: Settings, href: ROUTES.ADMIN.SETTINGS, permission: 'setting.general' },
       ],
     },

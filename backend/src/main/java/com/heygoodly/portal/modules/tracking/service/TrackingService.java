@@ -111,6 +111,33 @@ public class TrackingService {
         if (socialPostId != null && socialAttribution.isResolvable()) {
             socialAttribution.get().incrementClick(socialPostId);
         }
+
+        // Async fire click/view CAPI event (e.g. ViewContent / PageView) when ad attribution signals exist
+        boolean hasMetaSignal = (fbclid != null && !fbclid.isBlank()) || (fbc != null && !fbc.isBlank()) || (fbp != null && !fbp.isBlank());
+        boolean hasTikTokSignal = ttclid != null && !ttclid.isBlank();
+        if (hasMetaSignal || hasTikTokSignal) {
+            String targetPlatform = hasTikTokSignal ? "TIKTOK" : "META";
+            List<AdPixelEntity> activePixels = pixelRepo.listActiveByPlatform(targetPlatform);
+            if (!activePixels.isEmpty()) {
+                AdPixelEntity pixel = activePixels.getFirst();
+                String eventName = (pixel.clickEventName != null && !pixel.clickEventName.isBlank())
+                        ? pixel.clickEventName
+                        : "ViewContent";
+                String eventId = "view_" + clickId;
+                String targetUrl = (landingUrl != null && !landingUrl.isBlank()) ? landingUrl : siteUrl;
+                Thread.startVirtualThread(() -> {
+                    try {
+                        if ("TIKTOK".equalsIgnoreCase(targetPlatform)) {
+                            tikTokEapiClient.sendEvent(pixel, eventName, eventId, targetUrl, clientIp, userAgent, ttclid, null, "USD");
+                        } else {
+                            metaCapiClient.sendEvent(pixel, eventName, eventId, targetUrl, clientIp, userAgent, fbc, fbp, null, "USD");
+                        }
+                    } catch (Exception ignored) {
+                        // Non-blocking telemetry: never disrupt user click/redirect
+                    }
+                });
+            }
+        }
         return clickId;
     }
 

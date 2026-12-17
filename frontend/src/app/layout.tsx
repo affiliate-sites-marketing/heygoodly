@@ -95,7 +95,11 @@ export async function generateMetadata(): Promise<Metadata> {
       },
     },
     ...(googleVerify ? { verification: { google: googleVerify } } : {}),
-    ...(favicon ? { icons: { icon: favicon, shortcut: favicon, apple: favicon } } : {}),
+    icons: {
+      icon: favicon || '/favicon.svg',
+      shortcut: favicon || '/favicon.svg',
+      apple: favicon || '/favicon.svg',
+    },
     ...(noIndex ? { robots: { index: false, follow: false } } : {}),
     openGraph: {
       title,
