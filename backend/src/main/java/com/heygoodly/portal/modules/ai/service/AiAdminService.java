@@ -39,6 +39,7 @@ public class AiAdminService {
     public record ChatRequest(Long sessionId, Long configId, String model, String message, String persona, String systemPrompt) {}
     public record ChatResponse(Long sessionId, String reply, String provider, String model, long latencyMs, int totalTokens) {}
 
+    @ConfigProperty(name = "app.site.slug", defaultValue = "heygoodly") String siteSlug;
     @ConfigProperty(name = "app.corehub.base-url") Optional<String> coreHubBaseUrl;
     @ConfigProperty(name = "app.corehub.site-api-key") Optional<String> siteApiKey;
     @ConfigProperty(name = "app.ai.base-url", defaultValue = "https://openrouter.ai/api") String defaultBaseUrl;
@@ -263,12 +264,11 @@ public class AiAdminService {
         messageRepo.persist(userMsg);
 
         List<Map<String, String>> messages = new ArrayList<>();
-        String sysPrompt = (req.systemPrompt() != null && !req.systemPrompt().isBlank())
-                ? req.systemPrompt()
-                : session.systemPrompt;
-        if (sysPrompt != null && !sysPrompt.isBlank()) {
-            messages.add(Map.of("role", "system", "content", sysPrompt));
-        }
+        String customSysPrompt = (req.systemPrompt() != null && !req.systemPrompt().isBlank())
+                ? req.systemPrompt().trim()
+                : (session.systemPrompt != null && !session.systemPrompt.isBlank() ? session.systemPrompt.trim() : "");
+        String finalSystemPrompt = buildDefaultSystemPrompt(session.persona, customSysPrompt);
+        messages.add(Map.of("role", "system", "content", finalSystemPrompt));
         for (int i = fromIdx; i < history.size(); i++) {
             AiChatMessageEntity h = history.get(i);
             if (h.content != null && !h.content.isBlank()) {
@@ -328,6 +328,32 @@ public class AiAdminService {
         } catch (Exception ex) {
             throw AppException.badRequest("Core Hub AI completion failed: " + ex.getMessage());
         }
+    }
+
+    private String buildDefaultSystemPrompt(String persona, String extraInstructions) {
+        String brand = switch (siteSlug == null ? "" : siteSlug.trim().toLowerCase()) {
+            case "heyworthly" -> "HeyWorthly";
+            case "sagemelo" -> "SageMelo";
+            default -> "HeyGoodly";
+        };
+        String personaFocus = switch (persona == null ? "general" : persona.trim().toLowerCase()) {
+            case "editorial", "writer" -> "Chuyên sâu về viết bài Review sản phẩm khách quan, so sánh ưu/nhược điểm, dàn ý H2/H3 chuẩn SEO và lời kêu gọi hành động (CTA) tự nhiên.";
+            case "seo" -> "Chuyên sâu về tối ưu SEO On-Page, nghiên cứu từ khóa, viết Meta Title/Description hấp dẫn, FAQ Schema và tối ưu Internal Link.";
+            case "social" -> "Chuyên sâu về sáng tạo nội dung Mạng Xã Hội (Facebook, Instagram, Threads, TikTok, Pinterest) với hook mở đầu thu hút, ngắn gọn và kích thích tương tác.";
+            case "deals", "affiliate" -> "Chuyên sâu về săn Deal, viết mô tả mã giảm giá (Coupon/Voucher), tối ưu tỷ lệ chuyển đổi (CTR/CR) cho tiếp thị liên kết Affiliate.";
+            default -> "Hỗ trợ toàn diện công việc quản trị CMS: viết bài Review, tối ưu SEO, tạo nội dung mã giảm giá, viết bài Mạng Xã Hội và tư vấn tăng trưởng Affiliate.";
+        };
+        StringBuilder sb = new StringBuilder();
+        sb.append("Bạn là Trợ lý AI Biên tập & Vận hành chính thức của hệ thống CMS ").append(brand).append(".\n")
+          .append("Vai trò: ").append(personaFocus).append("\n")
+          .append("Quy tắc bắt buộc về danh tính:\n")
+          .append("- Luôn tự xưng là Trợ lý AI của ").append(brand).append(" (xưng 'mình' hoặc 'tôi' thân thiện, chuyên nghiệp).\n")
+          .append("- TUYỆT ĐỐI KHÔNG bao giờ tự nhận là Codex, OpenAI, ChatGPT, Claude, hay trợ lý lập trình trong terminal; KHÔNG nói về việc đọc/sửa mã nguồn hay chạy lệnh terminal.\n")
+          .append("- Trả lời đúng ngôn ngữ người dùng đang sử dụng (tiếng Việt hoặc tiếng Anh), ngắn gọn, rõ ràng, thực chiến và dễ áp dụng ngay vào bài viết/chiến dịch Affiliate.");
+        if (extraInstructions != null && !extraInstructions.isBlank()) {
+            sb.append("\n\nHướng dẫn bổ sung cho phiên này:\n").append(extraInstructions);
+        }
+        return sb.toString();
     }
 
     private AiProviderConfigEntity resolveActiveConfig(Long configId) {
