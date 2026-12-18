@@ -494,18 +494,26 @@ public class SocialService implements SocialAttributionPort {
 
         Instant resolvedSchedule = null;
         if (publishMode == SocialPublishMode.SCHEDULE && req.scheduledAt() != null) {
-            resolvedSchedule = req.scheduledAt();
+            resolvedSchedule = ensureNonConflictingSchedule(req.scheduledAt());
         } else if (publishMode == SocialPublishMode.NOW) {
             resolvedSchedule = Instant.now();
-        } else if (post.usePostizSlot && req.channelIds() != null && !req.channelIds().isEmpty()) {
+        } else {
+            // QUEUE (both Manual Auto-Queue and AI Auto-Publish): prefer Postiz slot, else configured queueTimeSlots, always collision-free!
             SocialConnectionEntity conn = connRepo.findActive().orElse(null);
-            SocialChannelEntity firstCh = channelRepo.findById(req.channelIds().get(0));
-            if (conn != null && firstCh != null) {
-                resolvedSchedule = postizClient.findNextSlot(conn.apiBaseUrl, conn.apiKey, firstCh.externalId);
+            if (post.usePostizSlot && conn != null && req.channelIds() != null && !req.channelIds().isEmpty()) {
+                SocialChannelEntity firstCh = channelRepo.findById(req.channelIds().get(0));
+                if (firstCh != null) {
+                    resolvedSchedule = postizClient.findNextSlot(conn.apiBaseUrl, conn.apiKey, firstCh.externalId);
+                }
+            }
+            if (resolvedSchedule == null) {
+                resolvedSchedule = resolveNextFreeQueueSlot(conn);
+            } else {
+                resolvedSchedule = ensureNonConflictingSchedule(resolvedSchedule);
             }
         }
         if (resolvedSchedule == null) {
-            resolvedSchedule = Instant.now().plusSeconds(3600);
+            resolvedSchedule = ensureNonConflictingSchedule(Instant.now().plusSeconds(3600));
         }
         post.scheduledAt = resolvedSchedule;
         post.status = (publishMode == SocialPublishMode.DRAFT ? SocialPostStatus.DRAFT : SocialPostStatus.SCHEDULED).name();
@@ -523,9 +531,12 @@ public class SocialService implements SocialAttributionPort {
                 target.socialPostId = post.id;
                 target.channelId = ch.id;
                 target.platform = ch.platform;
-                String platformCaption = req.customCaptionsByPlatform() != null
-                        ? req.customCaptionsByPlatform().getOrDefault(ch.platform, post.baseCaption)
-                        : post.baseCaption;
+                String platformCaption = post.baseCaption;
+                if (req.customCaptionsByPlatform() != null && ch.platform != null) {
+                    String cap = req.customCaptionsByPlatform().get(ch.platform.toLowerCase());
+                    if (cap == null || cap.isBlank()) cap = req.customCaptionsByPlatform().get(ch.platform);
+                    if (cap != null && !cap.isBlank()) platformCaption = cap;
+                }
                 target.customCaption = platformCaption;
                 target.utmUrl = appendSpId(post.linkUrl, ch.platform, post.id);
                 target.customFirstComment = post.firstComment != null && !post.firstComment.isBlank()
@@ -642,6 +653,120 @@ public class SocialService implements SocialAttributionPort {
                 customCaptionsByPlatform,
                 null
         ));
+    }
+
+    /**
+     * Auto-creates N social posts (1..5) for a newly generated review/news article,
+     * rotating editorial angles and automatically spacing each post into the next
+     * collision-free time slot (rolling to the next day if all slots today are full).
+     */
+    @Transactional
+    public int autoSharePostBatch(
+            Long postId, String title, String excerpt, String slug, String featuredImage,
+            int count, String publishMode, String primaryTone,
+            Map<String, String> customCaptionsByPlatform,
+            java.util.Set<String> allowedPlatforms,
+            java.util.Set<Long> allowedChannelIds
+    ) {
+        if (postId == null) return 0;
+        long existingCount = postRepo.count("sourceType = 'POST' and sourceId = ?1", postId);
+        if (existingCount > 0) return 0;
+
+        int safeCount = Math.min(5, Math.max(1, count));
+        List<Long> activeChannelIds = channelRepo.listOrdered().stream()
+                .filter(c -> c.active && "ACTIVE".equalsIgnoreCase(c.status))
+                .filter(c -> allowedChannelIds == null || allowedChannelIds.contains(c.id))
+                .filter(c -> allowedPlatforms == null || allowedPlatforms.isEmpty()
+                        || (c.platform != null && allowedPlatforms.stream().anyMatch(p -> c.platform.toLowerCase().contains(p))))
+                .map(c -> c.id)
+                .toList();
+
+        String base = sitePublicUrl.endsWith("/") ? sitePublicUrl.substring(0, sitePublicUrl.length() - 1) : sitePublicUrl;
+        String postUrl = (slug != null && !slug.isBlank()) ? base + "/posts/" + slug : base;
+        List<String> media = (featuredImage != null && !featuredImage.isBlank()) ? List.of(featuredImage) : List.of();
+        String normalizedMode = (publishMode != null && !publishMode.isBlank()) ? publishMode.trim().toUpperCase() : "QUEUE";
+
+        List<String> toneCycle = new ArrayList<>();
+        String firstTone = (primaryTone != null && !primaryTone.isBlank()) ? primaryTone.trim().toUpperCase() : "STORY";
+        toneCycle.add(firstTone);
+        for (String fallbackTone : List.of("STORY", "DEAL_ALERT", "LISTICLE", "QUESTION", "TIPS")) {
+            if (!toneCycle.contains(fallbackTone)) toneCycle.add(fallbackTone);
+        }
+
+        String[] anglePrefixes = {
+                "",
+                "🔥 Deal & Verdict: ",
+                "✅ Quick Breakdown: ",
+                "💬 Worth it? ",
+                "💡 Buyer Tip: "
+        };
+
+        String baseCaption = null;
+        if (customCaptionsByPlatform != null && !customCaptionsByPlatform.isEmpty()) {
+            baseCaption = customCaptionsByPlatform.get("facebook");
+            if (baseCaption == null || baseCaption.isBlank()) {
+                baseCaption = customCaptionsByPlatform.values().stream()
+                        .filter(v -> v != null && !v.isBlank())
+                        .findFirst().orElse(null);
+            }
+        }
+        if (baseCaption == null || baseCaption.isBlank()) {
+            baseCaption = (excerpt != null && !excerpt.isBlank()) ? title + "\n\n" + excerpt : title;
+        }
+
+        int created = 0;
+        SocialConnectionEntity conn = getConnection();
+        for (int i = 0; i < safeCount; i++) {
+            String tone = toneCycle.get(i % toneCycle.size());
+            String prefix = anglePrefixes[i % anglePrefixes.length];
+            String variantCaption = (i == 0) ? baseCaption : (prefix + title + (excerpt != null && !excerpt.isBlank() ? "\n\n" + excerpt : ""));
+            Map<String, String> variantPlatformCaptions = (i == 0) ? customCaptionsByPlatform : null;
+
+            if (activeChannelIds.isEmpty() || "DRAFT".equals(normalizedMode)) {
+                SocialPostEntity draft = new SocialPostEntity();
+                draft.sourceType = SocialSourceType.POST.name();
+                draft.sourceId = postId;
+                draft.baseCaption = variantCaption;
+                draft.tonePreset = tone;
+                draft.firstComment = "Read full review & verified deals here: {link}";
+                draft.firstCommentDelayMinutes = defaultFirstCommentDelayMinutes;
+                draft.mediaType = SocialMediaType.IMAGE.name();
+                draft.mediaUrls = new ArrayList<>(media);
+                draft.linkUrl = postUrl;
+                draft.publishMode = "DRAFT".equals(normalizedMode) ? "DRAFT" : "QUEUE";
+                draft.scheduledAt = "DRAFT".equals(normalizedMode) ? null : resolveNextFreeQueueSlot(conn);
+                draft.status = "DRAFT";
+                postRepo.persist(draft);
+                postRepo.flush();
+                created++;
+            } else {
+                // First post can publish NOW if requested; subsequent posts in batch always QUEUE into next free slots
+                String itemMode = ("NOW".equals(normalizedMode) && i == 0) ? "NOW" : "QUEUE";
+                createPost(new CreateSocialPostRequest(
+                        SocialSourceType.POST.name(),
+                        postId,
+                        variantCaption,
+                        tone,
+                        "Read full review & verified deals here: {link}",
+                        defaultFirstCommentDelayMinutes,
+                        List.of(),
+                        SocialMediaType.IMAGE.name(),
+                        media,
+                        postUrl,
+                        SocialPublishMode.fromString(itemMode, SocialPublishMode.QUEUE).name(),
+                        null,
+                        true,
+                        false,
+                        defaultEvergreenDays,
+                        activeChannelIds,
+                        variantPlatformCaptions,
+                        null
+                ));
+                postRepo.flush();
+                created++;
+            }
+        }
+        return created;
     }
 
     public List<SocialPostEntity> listPosts(String status, int page, int size) {
@@ -956,6 +1081,76 @@ public class SocialService implements SocialAttributionPort {
                 }
             }
         });
+    }
+
+    /**
+     * Ensures no two SCHEDULED posts collide within ±30 minutes.
+     * If a collision exists, automatically rolls forward +24h (same time next day) until free.
+     */
+    private Instant ensureNonConflictingSchedule(Instant desired) {
+        if (desired == null) return null;
+        List<Instant> occupied = postRepo.list("status = ?1 and scheduledAt >= ?2",
+                        SocialPostStatus.SCHEDULED.name(), Instant.now().minusSeconds(3600))
+                .stream()
+                .map(p -> p.scheduledAt)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        Instant candidate = desired;
+        for (int day = 0; day < 60; day++) {
+            final Instant check = candidate;
+            boolean conflict = occupied.stream()
+                    .anyMatch(occ -> Math.abs(occ.getEpochSecond() - check.getEpochSecond()) < 1800L);
+            if (!conflict) {
+                return candidate;
+            }
+            candidate = candidate.plusSeconds(86400L);
+        }
+        return candidate;
+    }
+
+    /**
+     * Resolves the next collision-free slot from the site's configured queueTimeSlots (e.g. 09:00, 13:00, 20:00).
+     * Used by both Manual Auto-Queue and AI Automation Auto-Post flows.
+     */
+    private Instant resolveNextFreeQueueSlot(SocialConnectionEntity conn) {
+        List<String> slots = (conn != null && conn.queueTimeSlots != null && !conn.queueTimeSlots.isEmpty())
+                ? conn.queueTimeSlots.stream().filter(s -> s != null && s.matches("^\\d{2}:\\d{2}$")).sorted().toList()
+                : List.of("09:00", "13:00", "20:00");
+        if (slots.isEmpty()) slots = List.of("09:00", "13:00", "20:00");
+
+        java.time.ZoneId zone;
+        try {
+            zone = (conn != null && conn.defaultTimezone != null && !conn.defaultTimezone.isBlank())
+                    ? java.time.ZoneId.of(conn.defaultTimezone.trim())
+                    : java.time.ZoneOffset.UTC;
+        } catch (Exception ignored) {
+            zone = java.time.ZoneOffset.UTC;
+        }
+
+        Instant minFuture = Instant.now().plusSeconds(180);
+        List<Instant> occupied = postRepo.list("status = ?1 and scheduledAt >= ?2",
+                        SocialPostStatus.SCHEDULED.name(), Instant.now().minusSeconds(3600))
+                .stream()
+                .map(p -> p.scheduledAt)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+
+        java.time.LocalDate today = java.time.LocalDate.now(zone);
+        for (int dayOffset = 0; dayOffset < 60; dayOffset++) {
+            java.time.LocalDate d = today.plusDays(dayOffset);
+            for (String slot : slots) {
+                String[] parts = slot.split(":");
+                java.time.LocalTime lt = java.time.LocalTime.of(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+                Instant cand = java.time.ZonedDateTime.of(d, lt, zone).toInstant();
+                if (cand.isBefore(minFuture)) continue;
+                boolean conflict = occupied.stream()
+                        .anyMatch(occ -> Math.abs(occ.getEpochSecond() - cand.getEpochSecond()) < 1800L);
+                if (!conflict) {
+                    return cand;
+                }
+            }
+        }
+        return ensureNonConflictingSchedule(Instant.now().plusSeconds(3600));
     }
 
     private String appendSpId(String url, String platform, Long socialPostId) {

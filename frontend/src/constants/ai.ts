@@ -16,35 +16,80 @@ export interface AiSlashPromptTemplate {
   command: string;
   label: string;
   desc: string;
+  example: string;
   template: string;
 }
 
 export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
   {
+    command: '/health-score',
+    label: 'Website Health Score (/100)',
+    desc: 'Chấm điểm 4 trụ cột SEO, Offer, Social, Ads & lập kế hoạch P0/P1/P2',
+    example: '/health-score',
+    template:
+      'Hãy chạy chấm điểm Sức khỏe Website (/100), phân tích điểm nghẽn và đề xuất kế hoạch hành động 7 ngày (P0/P1/P2): ',
+  },
+  {
+    command: '/revenue-gaps',
+    label: 'Affiliate Revenue Leaks',
+    desc: 'Tìm bài nhiều view chưa gắn Store & Brand nhiều traffic thiếu Offer',
+    example: '/revenue-gaps',
+    template:
+      'Hãy phân tích các điểm rò rỉ doanh thu Affiliate và lỗ hổng chuyên mục trên website, chỉ rõ bài/Store nào cần xử lý trước: ',
+  },
+  {
+    command: '/store-audit',
+    label: 'Deep-Dive Brand Audit',
+    desc: 'Soi sâu hồ sơ, Coupon, bài Review & chiến lược Ads cho 1 Brand',
+    example: '/store-audit podium',
+    template:
+      'Hãy soi sâu hồ sơ, toàn bộ Coupon, bài Review và đề xuất chiến lược tăng chuyển đổi + chạy Ads cho Brand: ',
+  },
+  {
     command: '/create-review',
     label: 'Auto-Create Review Draft',
     desc: 'Generate a full SEO review (HTML, meta, tags, coupons) & save as DRAFT',
+    example: '/create-review hostinger-cloud',
     template:
-      'Use autoCreateReviewPostForStore to automatically write and save a complete SEO review DRAFT post in PostgreSQL for store (leave blank to auto-pick top unreviewed store): ',
-  },
-  {
-    command: '/analytics',
-    label: 'Live CMS Analytics',
-    desc: 'Query live clicks, top stores, posts & deals expiring within 48h',
-    template:
-      'Use your CMS tools to pull a live analytics summary (stores, clicks, posts, unread inquiries) and list any offers expiring in the next 48 hours. Present the report cleanly with a Markdown table and action items.',
+      'Hãy tự động viết và lưu bản NHÁP bài đánh giá SEO hoàn chỉnh vào CMS cho cửa hàng (để trống để tự chọn cửa hàng nhiều traffic chưa có review): ',
   },
   {
     command: '/audit-seo',
     label: 'SEO Audit & Fix',
     desc: 'Scan posts missing meta title, meta description, excerpt, or image',
+    example: '/audit-seo tự sửa luôn 3 bài đầu',
     template:
       'Run an SEO audit on our recent posts using your CMS tool. List all posts missing metaTitle, metaDescription, excerpt, or featured image with their edit links, and suggest improved SEO metadata I can ask you to apply.',
+  },
+  {
+    command: '/clean-coupons',
+    label: 'Clean Expired Coupons',
+    desc: 'Quét & tự động tắt toàn bộ mã giảm giá đã quá hạn sử dụng',
+    example: '/clean-coupons',
+    template:
+      'Hãy quét và tự động tắt toàn bộ mã giảm giá (offers) đã hết hạn trong CMS rồi báo cáo danh sách đã dọn dẹp.',
+  },
+  {
+    command: '/social-post',
+    label: 'Queue Social from Review',
+    desc: 'Viết caption & đẩy sẵn bài đăng vào hàng chờ Social Hub từ bài viết',
+    example: '/social-post bài #12 giọng săn deal',
+    template:
+      'Hãy viết caption mạng xã hội thu hút và tạo sẵn 1 bài đăng vào hàng chờ Social Hub cho bài viết: ',
+  },
+  {
+    command: '/analytics',
+    label: 'Live CMS Analytics',
+    desc: 'Query live clicks, top stores, posts & deals expiring within 48h',
+    example: '/analytics',
+    template:
+      'Use your CMS tools to pull a live analytics summary (stores, clicks, posts, unread inquiries) and list any offers expiring in the next 48 hours. Present the report cleanly with a Markdown table and action items.',
   },
   {
     command: '/inquiries',
     label: 'Customer Inquiries',
     desc: 'Read unread feedbacks & draft professional reply emails',
+    example: '/inquiries',
     template:
       'Fetch all unread customer inquiries using your CMS tool. Summarize each message by urgency/category and draft a concise, polite reply email for each one.',
   },
@@ -52,6 +97,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/auto-drafts',
     label: 'Unreviewed Stores',
     desc: 'Find top stores missing a review post & create DRAFT articles',
+    example: '/auto-drafts',
     template:
       'List our highest-traffic active stores that do not have a review post yet using your CMS tool. Recommend the top 3 priorities and ask me which store(s) I want you to create DRAFT review posts for.',
   },
@@ -59,13 +105,31 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/add-offer',
     label: 'Create Store Offer',
     desc: 'Add a new coupon or deal to an existing partner store',
+    example: '/add-offer podium | Giảm 20% | SAVE20',
     template:
       'Create a new active offer in the CMS using your tool for Store: [store-slug], Offer Name: [headline], Discount Badge: [e.g. 20% OFF], Code: [optional code]. ',
+  },
+  {
+    command: '/search',
+    label: 'Search Web Live',
+    desc: 'Tìm kiếm Internet thời gian thực (giá sản phẩm, review 2026, mã giảm giá mới)',
+    example: '/search NuPhy Air75 V2 review price 2026',
+    template:
+      'Hãy tìm kiếm trên Internet thời gian thực để trả lời chính xác, cập nhật nhất và trích dẫn link nguồn cho câu hỏi: ',
+  },
+  {
+    command: '/help',
+    label: 'Hướng dẫn sử dụng tính năng',
+    desc: 'Hỏi cách dùng chi tiết từng tính năng (Pixel, Postback, Excel, Social, Cowork...)',
+    example: '/help cách gắn Meta Pixel và chạy link /r/',
+    template:
+      'Hãy hướng dẫn chi tiết từng bước cách sử dụng tính năng trong CMS (kèm đường dẫn trang & lưu ý quan trọng) cho câu hỏi sau: ',
   },
   {
     command: '/review',
     label: 'Product Review',
     desc: 'Structured SEO review with pros/cons & FAQs',
+    example: '/review NuPhy Air75 V2 mechanical keyboard',
     template:
       'Write a comprehensive, honest SEO product review with an executive verdict, key features, Pros & Cons table, Who Should Buy, and 5 FAQs for: ',
   },
@@ -73,6 +137,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/seo',
     label: 'SEO Titles & Meta',
     desc: '5 high-CTR titles (<60 chars) & meta descriptions',
+    example: '/seo Hostinger Cloud Hosting review 2026',
     template:
       'Generate 5 high-CTR SEO titles (under 60 characters), 3 Meta Descriptions (under 155 characters), and 8 target keywords for: ',
   },
@@ -80,6 +145,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/rewrite',
     label: 'Rewrite News',
     desc: 'Fresh journalistic rewrite with Key Takeaways',
+    example: '/rewrite (đính kèm URL bài báo Mỹ)',
     template:
       'Rewrite the attached article/URL in fresh, original journalistic prose with a punchy lead, Key Takeaways bullets, and consumer impact analysis: ',
   },
@@ -87,6 +153,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/compare',
     label: 'Head-to-Head Compare',
     desc: 'Side-by-side comparison table & winner verdict',
+    example: '/compare Hostinger vs Bluehost 2026',
     template:
       'Create a detailed head-to-head comparison with a Markdown feature & pricing table, pros/cons, and clear winner recommendation for: ',
   },
@@ -94,6 +161,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/faq',
     label: 'Buyer FAQs',
     desc: '6 concise FAQ Q&As ready for schema markup',
+    example: '/faq Nilight LED Light Bar warranty & install',
     template:
       'Write 6 clear, helpful buyer FAQ questions and concise answers optimized for Google Featured Snippets about: ',
   },
@@ -101,6 +169,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/translate',
     label: 'Translate EN ↔ VI',
     desc: 'Natural editorial translation preserving Markdown',
+    example: '/translate (dán đoạn văn cần dịch)',
     template:
       'Translate the following text into natural, fluent editorial prose (Vietnamese if English, or English if Vietnamese), keeping all facts and formatting intact:\n\n',
   },
@@ -108,6 +177,7 @@ export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
     command: '/plan',
     label: '7-Day Content Plan',
     desc: 'Weekly mix of Reviews & News with keywords',
+    example: '/plan Smart Home & Tech Accessories',
     template:
       'Build a 7-day editorial content calendar (3 Reviews + 4 News posts) with catchy titles and target SEO keywords for niche: ',
   },
@@ -258,7 +328,7 @@ export const AI_CHAT_STARTER_PROMPTS = [
     title: 'Auto-Create 1 Full Review Draft',
     desc: 'Auto-pick top unreviewed store, write full SEO review & save as DRAFT in DB',
     prompt:
-      'Use your autoCreateReviewPostForStore tool to automatically pick our highest-traffic unreviewed store, write a full SEO review article with real coupons & FAQs, save it as a DRAFT post in PostgreSQL, and give me the Markdown edit link.',
+      'Hãy tự động chọn cửa hàng có lượng truy cập cao nhất chưa có bài review, viết một bài đánh giá chuẩn SEO đầy đủ (có ưu/nhược điểm & FAQ), lưu thành bản NHÁP vào CMS và gửi lại link chỉnh sửa cho tôi.',
   },
   {
     icon: 'inquiries',

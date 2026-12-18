@@ -23,6 +23,7 @@ import {
   Activity,
   Share2,
   Rocket,
+  BookOpen,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
@@ -58,7 +59,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const counts = useAdminCounts();
   const { currentRole, switchRole, hasPermission, availableRoles } = usePermission();
-  const { t } = useAdminI18n();
+  const { t, locale } = useAdminI18n();
   const lastSessionCheckRef = useRef<number>(0);
 
   useEffect(() => {
@@ -191,6 +192,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
         { label: t('Action Tracing & Audit'), icon: History, href: ROUTES.ADMIN.TRACING, count: String(counts.tracingCount), permission: 'audit.view' },
         { label: t('Holiday & Geo Themes'), icon: Sparkles, href: ROUTES.ADMIN.HOLIDAYS, permission: 'setting.holidays' },
         { label: t('System Settings'), icon: Settings, href: ROUTES.ADMIN.SETTINGS, permission: 'setting.general' },
+        { label: locale === 'vi' ? 'Hướng dẫn sử dụng' : 'User Guide', icon: BookOpen, href: '/admin/guide' },
       ],
     },
   ];

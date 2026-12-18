@@ -39,10 +39,20 @@ import {
   Lightbulb,
   ShieldCheck,
   Coins,
+  CheckCircle2,
+  Layers,
+  ExternalLink,
+  PanelRightClose,
+  PanelRightOpen,
+  Globe,
+  Share2,
+  ChevronDown,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import {
   aiService,
+  type AiAgentArtifact,
+  type AiAgentStep,
   type AiChatSessionSummary,
   type AiEngineStatus,
   type AiModelOption,
@@ -58,6 +68,7 @@ import {
   AI_CHAT_PERSONAS,
   AI_CHAT_STARTER_PROMPTS,
   AI_SLASH_PROMPTS,
+  type AiSlashPromptTemplate,
   AI_STORAGE_KEYS,
   AI_USAGE_GUIDE_CAPABILITIES,
   AI_USAGE_GUIDE_STEPS,
@@ -69,10 +80,13 @@ interface ChatMsg {
   dbId?: number;
   role: 'user' | 'assistant';
   content: string;
+  imageDataUrl?: string;
   model?: string;
   provider?: string;
   latencyMs?: number;
   totalTokens?: number;
+  steps?: AiAgentStep[];
+  artifacts?: AiAgentArtifact[];
 }
 
 interface StoreLite {
@@ -198,19 +212,65 @@ function MarkdownMessage({ content }: { content: string }) {
     return parts;
   }, [content]);
 
+  const isImageUrl = (url: string) =>
+    /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(url) || url.startsWith('/media/') || url.startsWith('data:image/');
+
+  const isClickableInternalPath = (str: string) =>
+    /^\/(admin|stores|posts|r|go|out)(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/.test(str);
+
   const renderInline = (line: string) => {
-    const tokens = line.split(/(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*)/g);
+    const tokens = line.split(
+      /(!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|https?:\/\/[^\s)<>]+|(?<![A-Za-z0-9_])\/(?:admin|stores|posts|r|go|out)(?:\/[A-Za-z0-9._~/?#=&%-]*)?)/g
+    );
     return tokens.map((tok, i) => {
+      if (!tok) return null;
+
+      // 1. Markdown image: ![alt](src)
+      const imgMatch = tok.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      if (imgMatch) {
+        const [, alt, src] = imgMatch;
+        return (
+          <a
+            key={i}
+            href={src}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block my-2 max-w-md rounded-xl overflow-hidden border border-slate-200 bg-white shadow-2xs hover:border-indigo-300 transition"
+          >
+            <img src={src} alt={alt || 'Preview'} className="w-full max-h-72 object-contain bg-slate-50" />
+            {alt && <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-500 border-t border-slate-100">{alt}</div>}
+          </a>
+        );
+      }
+
+      // 2. Markdown link: [label](href)
       const linkMatch = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (linkMatch) {
         const [, label, href] = linkMatch;
+        if (isImageUrl(href)) {
+          return (
+            <a
+              key={i}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block my-2 max-w-md rounded-xl overflow-hidden border border-slate-200 bg-white shadow-2xs hover:border-indigo-300 transition"
+            >
+              <img src={href} alt={label} className="w-full max-h-72 object-contain bg-slate-50" />
+              <div className="px-3 py-1.5 text-[11px] font-bold text-indigo-600 border-t border-slate-100 flex items-center justify-between gap-2">
+                <span className="truncate">{label}</span>
+                <ArrowUpRight size={11} className="shrink-0" />
+              </div>
+            </a>
+          );
+        }
         const isInternal = href.startsWith('/');
         if (isInternal) {
           return (
             <Link
               key={i}
               href={href}
-              className="inline-flex items-center gap-0.5 font-bold text-brand-primary underline decoration-brand-primary/40 hover:decoration-brand-primary transition"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded-md bg-indigo-50 border border-indigo-200 font-bold text-indigo-700 hover:bg-indigo-100 transition text-[12px]"
             >
               <span>{label}</span>
               <ArrowUpRight size={11} />
@@ -230,16 +290,100 @@ function MarkdownMessage({ content }: { content: string }) {
           </a>
         );
       }
+
+      // 3. Inline code — auto-turn `/admin/...`, `/stores/...`, `https://...` into clickable links!
       if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+        const inner = tok.slice(1, -1).trim();
+        if (isClickableInternalPath(inner)) {
+          return (
+            <Link
+              key={i}
+              href={inner}
+              className="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 font-mono text-[11.5px] font-bold transition"
+            >
+              <span>{inner}</span>
+              <ArrowUpRight size={11} />
+            </Link>
+          );
+        }
+        if (/^https?:\/\/\S+$/.test(inner)) {
+          return (
+            <a
+              key={i}
+              href={inner}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 font-mono text-[11.5px] font-bold transition break-all"
+            >
+              <span>{inner}</span>
+              <ArrowUpRight size={11} className="shrink-0" />
+            </a>
+          );
+        }
         return (
           <code
             key={i}
             className="px-1.5 py-0.5 mx-0.5 rounded-md bg-slate-100 text-indigo-700 font-mono text-[12px]"
           >
-            {tok.slice(1, -1)}
+            {inner}
           </code>
         );
       }
+
+      // 4. Bare external URL (auto-render image if image URL, else clickable link)
+      if (/^https?:\/\//.test(tok)) {
+        const cleanUrl = tok.replace(/[.,;:!?]+$/, '');
+        const trailing = tok.slice(cleanUrl.length);
+        if (isImageUrl(cleanUrl)) {
+          return (
+            <span key={i}>
+              <a
+                href={cleanUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block my-2 max-w-md rounded-xl overflow-hidden border border-slate-200 bg-white shadow-2xs hover:border-indigo-300 transition"
+              >
+                <img src={cleanUrl} alt="Image" className="w-full max-h-72 object-contain bg-slate-50" />
+              </a>
+              {trailing}
+            </span>
+          );
+        }
+        return (
+          <span key={i}>
+            <a
+              href={cleanUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 font-semibold text-indigo-600 underline hover:text-indigo-800 break-all transition"
+            >
+              <span>{cleanUrl}</span>
+              <ArrowUpRight size={11} className="shrink-0" />
+            </a>
+            {trailing}
+          </span>
+        );
+      }
+
+      // 5. Bare internal CMS path (/admin/..., /stores/..., /r/...)
+      if (isClickableInternalPath(tok)) {
+        const cleanPath = tok.replace(/[.,;:!?]+$/, '');
+        const trailing = tok.slice(cleanPath.length);
+        return (
+          <span key={i}>
+            <Link
+              href={cleanPath}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 font-mono text-[11.5px] font-bold transition"
+            >
+              <span>{cleanPath}</span>
+              <ArrowUpRight size={11} />
+            </Link>
+            {trailing}
+          </span>
+        );
+      }
+
+      // 6. Bold text
       if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
         return (
           <strong key={i} className="font-bold text-slate-900">
@@ -392,7 +536,8 @@ function MarkdownMessage({ content }: { content: string }) {
 export default function AdminAiChatPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const { t } = useAdminI18n();
+  const { t, locale } = useAdminI18n();
+  const isVi = locale === 'vi';
 
   // Sessions & messages
   const [sessions, setSessions] = useState<AiChatSessionSummary[]>([]);
@@ -406,6 +551,9 @@ export default function AdminAiChatPage() {
 
   // Composer & streaming
   const [input, setInput] = useState<string>('');
+  const [selectedSlashCmd, setSelectedSlashCmd] = useState<AiSlashPromptTemplate | null>(null);
+  const [slashPopupOpen, setSlashPopupOpen] = useState<boolean>(false);
+  const [slashSearch, setSlashSearch] = useState<string>('');
   const [sending, setSending] = useState<boolean>(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -420,7 +568,16 @@ export default function AdminAiChatPage() {
   const [liveModels, setLiveModels] = useState<AiModelOption[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('auto');
   const [selectedPersona, setSelectedPersona] = useState<string>('general');
-  const [enableTools, setEnableTools] = useState<boolean>(true);
+  const [personaMenuOpen, setPersonaMenuOpen] = useState<boolean>(false);
+  const [workspaceTab, setWorkspaceTab] = useState<'chat' | 'cowork'>('chat');
+  const [replyLanguage, setReplyLanguage] = useState<'auto' | 'vi' | 'en'>('auto');
+  const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(false);
+  const [enableTools, setEnableTools] = useState<boolean>(false);
+  const [contextMenuOpen, setContextMenuOpen] = useState<boolean>(false);
+  const [carriedContextPrompt, setCarriedContextPrompt] = useState<string>('');
+  const [carriedContextTitle, setCarriedContextTitle] = useState<string>('');
+  const [coworkArtifacts, setCoworkArtifacts] = useState<AiAgentArtifact[]>([]);
+  const [artifactsPanelOpen, setArtifactsPanelOpen] = useState<boolean>(false);
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [showCreatePostModal, setShowCreatePostModal] = useState<boolean>(false);
   const [createMode, setCreateMode] = useState<'review' | 'news'>('review');
@@ -513,14 +670,40 @@ export default function AdminAiChatPage() {
     );
   }, [sessions, sessionSearch]);
 
+  const normalizeSearchText = (str: string) =>
+    str
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
   const slashMatches = useMemo(() => {
-    if (!input.startsWith('/')) return [];
-    const token = input.split(/\s+/)[0].toLowerCase();
-    if (input.includes(' ')) return [];
-    return AI_SLASH_PROMPTS.filter(
-      (p) => p.command.startsWith(token) || p.label.toLowerCase().includes(token.slice(1))
-    );
-  }, [input]);
+    const typingSlash = input.startsWith('/') && !input.includes(' ');
+    if (!typingSlash && !slashPopupOpen) return [];
+    const rawQuery = typingSlash ? input.slice(1).trim() : slashSearch.trim();
+    if (!rawQuery) return AI_SLASH_PROMPTS;
+    const q = normalizeSearchText(rawQuery);
+    return AI_SLASH_PROMPTS.filter((p) => {
+      const haystack = normalizeSearchText(
+        `${p.command} ${p.label} ${t(p.label)} ${p.desc} ${t(p.desc)}`
+      );
+      return haystack.includes(q);
+    });
+  }, [input, slashPopupOpen, slashSearch, t]);
+
+  const isCmsSlashCommand = (cmd: string) =>
+    [
+      '/health-score',
+      '/revenue-gaps',
+      '/store-audit',
+      '/create-review',
+      '/audit-seo',
+      '/clean-coupons',
+      '/social-post',
+      '/analytics',
+      '/inquiries',
+      '/auto-drafts',
+      '/add-offer',
+    ].includes(cmd);
 
   const sessionTotalTokens = useMemo(
     () => messages.reduce((sum, m) => sum + (m.totalTokens || 0), 0),
@@ -592,6 +775,44 @@ export default function AdminAiChatPage() {
     setAttachedFileName('');
     setAttachedFileText('');
     setAttachedImageDataUrl('');
+    setCarriedContextPrompt('');
+    setCarriedContextTitle('');
+    setContextMenuOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const handleContinueWithContext = () => {
+    if (messages.length === 0) {
+      handleNewChat();
+      return;
+    }
+    abortControllerRef.current?.abort();
+    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    const prevTitle = currentSession?.title || (activeSessionId ? `Session #${activeSessionId}` : 'Previous Chat');
+    const recentSlice = messages.slice(-6);
+    const summaryLines = recentSlice.map((m) => {
+      const clean = m.content.replace(/!\[[^\]]*\]\([^)]+\)/g, '[image]').replace(/\s+/g, ' ').trim();
+      const short = clean.length > 260 ? `${clean.slice(0, 257)}...` : clean;
+      return `${m.role === 'user' ? 'User' : 'Assistant'}: ${short}`;
+    });
+    const handoff =
+      `[NGỮ CẢNH KẾ THỪA TỪ PHIÊN TRƯỚC "${prevTitle}"]\n` +
+      `Hãy tiếp tục hỗ trợ người dùng liền mạch dựa trên tóm tắt trao đổi gần nhất sau:\n` +
+      summaryLines.join('\n');
+
+    setActiveSessionId(null);
+    setMessages([]);
+    setCarriedContextPrompt(handoff);
+    setCarriedContextTitle(prevTitle);
+    setContextMenuOpen(false);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(AI_STORAGE_KEYS.ACTIVE_SESSION_ID);
+    }
+    toast.success(
+      isVi
+        ? `Đã mở phiên mới và giữ nguyên ngữ cảnh từ "${prevTitle}"!`
+        : `Started new chat carrying context from "${prevTitle}"!`
+    );
     textareaRef.current?.focus();
   };
 
@@ -683,6 +904,9 @@ export default function AdminAiChatPage() {
       attachmentName?: string;
       attachmentText?: string;
       imageDataUrl?: string;
+      modeOverride?: 'chat' | 'cowork';
+      webSearchOverride?: boolean;
+      displayMessage?: string;
     }
   ) => {
     setSending(true);
@@ -707,6 +931,7 @@ export default function AdminAiChatPage() {
           configId: selectedConfigId ? Number(selectedConfigId) : undefined,
           model: selectedModel.trim() || undefined,
           persona: selectedPersona,
+          systemPrompt: !activeSessionId && carriedContextPrompt ? carriedContextPrompt : undefined,
           storeSlug: options.storeSlug || undefined,
           sourceUrl: options.sourceUrl || undefined,
           attachmentName: options.attachmentName || undefined,
@@ -714,7 +939,11 @@ export default function AdminAiChatPage() {
           imageDataUrl: options.imageDataUrl || undefined,
           editFromMessageId: options.editFromMessageId,
           regenerate: options.regenerate,
-          enableTools,
+          enableTools: (options.modeOverride ?? workspaceTab) === 'cowork',
+          enableWebSearch: options.webSearchOverride ?? webSearchEnabled,
+          mode: options.modeOverride ?? workspaceTab,
+          replyLanguage,
+          displayMessage: options.displayMessage,
         },
         {
           signal: controller.signal,
@@ -737,13 +966,29 @@ export default function AdminAiChatPage() {
                       model: res.model,
                       provider: res.provider,
                       latencyMs: res.latencyMs,
-                      totalTokens: res.totalTokens,
+                      totalTokens: res.creditsCharged ?? res.totalTokens,
+                      steps: Array.isArray(res.steps) ? res.steps : undefined,
+                      artifacts: Array.isArray(res.artifacts) ? res.artifacts : undefined,
                     }
                   : m
               )
             );
+            if (Array.isArray(res.artifacts) && res.artifacts.length > 0) {
+              setCoworkArtifacts((prev) => {
+                const map = new Map<string, AiAgentArtifact>();
+                for (const item of [...res.artifacts!, ...prev]) {
+                  map.set(`${item.type}-${item.id}`, item);
+                }
+                return Array.from(map.values()).slice(0, 20);
+              });
+              setArtifactsPanelOpen(true);
+            }
             if (res.sessionId) {
               setActiveSessionId(res.sessionId);
+              if (carriedContextPrompt) {
+                setCarriedContextPrompt('');
+                setCarriedContextTitle('');
+              }
               if (typeof window !== 'undefined') {
                 window.sessionStorage.setItem(AI_STORAGE_KEYS.ACTIVE_SESSION_ID, String(res.sessionId));
               }
@@ -770,7 +1015,13 @@ export default function AdminAiChatPage() {
   };
 
   const handleSend = async (promptOverride?: string) => {
-    const text = (promptOverride ?? input).trim();
+    const rawInput = (promptOverride ?? input).trim();
+    const activeSlash = promptOverride ? null : selectedSlashCmd;
+    const text = activeSlash
+      ? rawInput
+        ? `${activeSlash.command} ${rawInput}`
+        : activeSlash.command
+      : rawInput;
     if (!text || sending) return;
 
     const storeSlug = attachedStoreSlug;
@@ -778,6 +1029,30 @@ export default function AdminAiChatPage() {
     const fileName = attachedFileName;
     const fileText = attachedFileText;
     const imgUrl = attachedImageDataUrl;
+
+    // Expand slash commands silently under the hood while keeping the clean /command on screen
+    const matchedSlash =
+      activeSlash ||
+      AI_SLASH_PROMPTS.find((p) => text === p.command || text.startsWith(`${p.command} `));
+    let effectiveMode: 'chat' | 'cowork' = workspaceTab;
+    let effectiveWebSearch = webSearchEnabled;
+    let promptForAi = text;
+    if (matchedSlash) {
+      const extraArgs = text.slice(matchedSlash.command.length).trim();
+      promptForAi = extraArgs ? `${matchedSlash.template} ${extraArgs}` : matchedSlash.template;
+      if (matchedSlash.command === '/search') {
+        effectiveWebSearch = true;
+        setWebSearchEnabled(true);
+      }
+      if (isCmsSlashCommand(matchedSlash.command) && workspaceTab !== 'cowork') {
+        effectiveMode = 'cowork';
+        setWorkspaceTab('cowork');
+        setEnableTools(true);
+      }
+    }
+    if (storeSlug) {
+      promptForAi += `\n[Store: @${storeSlug}]`;
+    }
 
     let displayContent = text;
     if (storeSlug) displayContent += `\n[Store: @${storeSlug}]`;
@@ -788,10 +1063,14 @@ export default function AdminAiChatPage() {
       id: `msg-${Date.now()}-u`,
       role: 'user',
       content: displayContent,
+      imageDataUrl: imgUrl || undefined,
     };
 
     const nextMessages = [...messages, userMsg];
-    if (!promptOverride) setInput('');
+    if (!promptOverride) {
+      setInput('');
+      setSelectedSlashCmd(null);
+    }
     setAttachedUrl('');
     setShowUrlInput(false);
     setAttachedFileName('');
@@ -799,12 +1078,15 @@ export default function AdminAiChatPage() {
     setAttachedImageDataUrl('');
 
     await runStreamedTurn(nextMessages, {
-      latestPrompt: text,
+      latestPrompt: promptForAi,
       storeSlug,
       sourceUrl,
       attachmentName: fileName,
       attachmentText: fileText,
       imageDataUrl: imgUrl,
+      modeOverride: effectiveMode,
+      webSearchOverride: effectiveWebSearch,
+      displayMessage: text,
     });
   };
 
@@ -939,7 +1221,7 @@ export default function AdminAiChatPage() {
   const activeProviderDisplay = activeCfg?.provider || status?.provider || 'spring-ai';
 
   return (
-    <div className="h-[calc(100vh-5.5rem)] max-w-[1440px] mx-auto flex rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+    <div className="-m-4 sm:-m-6 lg:-m-8 h-[calc(100dvh-4rem)] flex bg-white overflow-hidden">
       {/* Left History Sidebar */}
       {sidebarOpen && (
         <aside className="w-64 shrink-0 border-r border-slate-200 bg-slate-50/70 flex flex-col">
@@ -1071,98 +1353,212 @@ export default function AdminAiChatPage() {
       )}
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 bg-white">
-        {/* Top Bar: Core Hub Credit Wallet + Persona + CMS Agent */}
-        <header className="min-h-14 px-4 py-2 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
+        {/* Top Bar: Minimal 1-Row Claude-Style Header */}
+        <header className="h-13 px-4 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0 bg-white">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen((p) => !p)}
               className="w-8 h-8 rounded-lg border border-slate-200 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition cursor-pointer shrink-0"
+              title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
             >
               {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
             </button>
 
-            <div className="h-9 px-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black inline-flex items-center gap-1.5 shrink-0">
-              <Sparkles size={13} className="text-indigo-600" />
-              <span>Core Hub AI</span>
-              <span className="text-[10px] font-bold text-indigo-600/80">· Auto</span>
-            </div>
-
-            <div className="w-44 sm:w-48">
-              <AdminSearchableSelect
-                value={selectedPersona}
-                onChange={handleSelectPersona}
-                searchable={false}
-                triggerClassName="h-9 bg-slate-50 border-slate-200 text-xs"
-                options={AI_CHAT_PERSONAS.map<SelectOption>((p) => ({
-                  value: p.value,
-                  label: p.label,
-                  sublabel: p.sublabel,
-                }))}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setEnableTools((prev) => !prev)}
-              title={t('Allow AI to query live CMS stats, audit SEO, inspect inquiries, and create drafts/offers')}
-              className={`h-9 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
-                enableTools
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-              }`}
-            >
-              <Wrench size={13} />
-              <span>{t('CMS Agent')}</span>
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  enableTools ? 'bg-emerald-500' : 'bg-slate-300'
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceTab('chat');
+                  setEnableTools(false);
+                }}
+                className={`h-8 px-3.5 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  workspaceTab === 'chat'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
-              />
-            </button>
+              >
+                <MessageSquare size={13} className={workspaceTab === 'chat' ? 'text-brand-primary' : ''} />
+                <span>Chat AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceTab('cowork');
+                  setEnableTools(true);
+                }}
+                className={`h-8 px-3.5 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  workspaceTab === 'cowork'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Wrench size={13} />
+                <span>Cowork Pro</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    workspaceTab === 'cowork' ? 'bg-emerald-200 animate-pulse' : 'bg-emerald-500'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {workspaceTab === 'chat' && (() => {
+              const personaItems = [
+                {
+                  value: 'general',
+                  label: isVi ? 'Trợ lý Tổng hợp' : 'General Assistant',
+                  desc: isVi ? 'Cân bằng cho mọi tác vụ biên tập & hỏi đáp' : 'Balanced helper for all editorial tasks',
+                  Icon: Bot,
+                  iconCls: 'bg-indigo-50 text-indigo-600',
+                },
+                {
+                  value: 'review_editor',
+                  label: isVi ? 'Biên tập viên Review' : 'Review Editor',
+                  desc: isVi ? 'Đánh giá sản phẩm khách quan, ưu/nhược điểm' : 'Honest Wirecutter-style product reviews',
+                  Icon: Pencil,
+                  iconCls: 'bg-emerald-50 text-emerald-600',
+                },
+                {
+                  value: 'seo_strategist',
+                  label: isVi ? 'Chuyên gia SEO Affiliate' : 'Affiliate SEO Strategist',
+                  desc: isVi ? 'Tiêu đề CTR cao, Meta Description & từ khóa' : 'High-CTR titles, meta & target keywords',
+                  Icon: BarChart3,
+                  iconCls: 'bg-amber-50 text-amber-600',
+                },
+                {
+                  value: 'news_journalist',
+                  label: isVi ? 'Biên tập Tin tức & Deals' : 'Tech & Deals Journalist',
+                  desc: isVi ? 'Viết nhanh tin tức, Key Takeaways & săn Deal' : 'Fast newsroom articles & deal roundups',
+                  Icon: BookOpen,
+                  iconCls: 'bg-sky-50 text-sky-600',
+                },
+                {
+                  value: 'translator',
+                  label: isVi ? 'Dịch thuật EN ↔ VI' : 'EN ↔ VI Translator',
+                  desc: isVi ? 'Dịch tự nhiên như biên tập viên bản ngữ' : 'Natural native-level editorial translation',
+                  Icon: Globe,
+                  iconCls: 'bg-violet-50 text-violet-600',
+                },
+              ];
+              const currentPersona = personaItems.find((p) => p.value === selectedPersona) || personaItems[0];
+              const ActiveIcon = currentPersona.Icon;
+              return (
+                <div className="relative hidden md:block">
+                  <button
+                    type="button"
+                    onClick={() => setPersonaMenuOpen((o) => !o)}
+                    className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-2 transition cursor-pointer"
+                  >
+                    <ActiveIcon size={14} className="text-brand-primary shrink-0" />
+                    <span className="whitespace-nowrap">{currentPersona.label}</span>
+                    <ChevronDown
+                      size={13}
+                      className={`text-slate-400 transition-transform ${personaMenuOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                  {personaMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-30"
+                        onClick={() => setPersonaMenuOpen(false)}
+                      />
+                      <div className="absolute left-0 top-full mt-1.5 w-80 rounded-2xl border border-slate-200 bg-white shadow-xl p-1.5 z-40 space-y-0.5">
+                        <div className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          {isVi ? 'Chọn vai trò trợ lý' : 'Select AI Persona'}
+                        </div>
+                        {personaItems.map((item) => {
+                          const ItemIcon = item.Icon;
+                          const isSelected = item.value === currentPersona.value;
+                          return (
+                            <button
+                              key={item.value}
+                              type="button"
+                              onClick={() => {
+                                handleSelectPersona(item.value);
+                                setPersonaMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                                isSelected
+                                  ? 'bg-indigo-50/90 text-indigo-900'
+                                  : 'hover:bg-slate-100/80 text-slate-800'
+                              }`}
+                            >
+                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${item.iconCls}`}>
+                                <ItemIcon size={15} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-bold leading-snug">{item.label}</div>
+                                <div className="text-[11px] text-slate-500 leading-snug">{item.desc}</div>
+                              </div>
+                              {isSelected && <Check size={14} className="text-brand-primary shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/admin/ai-automation"
-              title="Ví Credit AI dùng chung cho cả AI Viết bài & Trợ lý AI Chat"
-              className="inline-flex items-center gap-1.5 text-xs font-black text-amber-800 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-xl hover:bg-amber-100 transition"
+            {/* AI Reply Language Switcher: Auto | VI | EN */}
+            <div
+              className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 shrink-0"
+              title={isVi ? 'Ngôn ngữ AI trả lời & viết bài (Auto / Tiếng Việt / English)' : 'AI Reply & Writing Language (Auto / VI / EN)'}
             >
-              <Coins size={14} className="text-amber-600" />
-              <span>{(quota?.totalRemainingCredits ?? 0).toLocaleString()} Credits</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => setShowCreatePostModal(true)}
-              className="h-8 px-3 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-            >
-              <FilePlus2 size={13} />
-              <span>{t('Create Post')}</span>
-            </button>
+              <span className="px-1.5 text-slate-400">
+                <Globe size={12} />
+              </span>
+              {(['auto', 'vi', 'en'] as const).map((langOpt) => (
+                <button
+                  key={langOpt}
+                  type="button"
+                  onClick={() => setReplyLanguage(langOpt)}
+                  className={`h-7 px-2 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+                    replyLanguage === langOpt
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {langOpt === 'auto' ? 'Auto' : langOpt.toUpperCase()}
+                </button>
+              ))}
+            </div>
+
+            {workspaceTab === 'cowork' && (
+              <button
+                type="button"
+                onClick={() => setArtifactsPanelOpen((p) => !p)}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  artifactsPanelOpen || coworkArtifacts.length > 0
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+                title={isVi ? 'Mở / Đóng bảng kết quả Cowork' : 'Toggle Cowork Artifacts Panel'}
+              >
+                {artifactsPanelOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+                <span>Artifacts{coworkArtifacts.length > 0 ? ` (${coworkArtifacts.length})` : ''}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowGuideModal(true)}
-              className="h-8 px-2.5 rounded-lg border border-indigo-200 bg-indigo-50/70 text-xs font-bold text-indigo-700 hover:bg-indigo-100 inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center transition cursor-pointer"
               title={t('How to Use AI Assistant')}
             >
-              <BookOpen size={13} />
-              <span className="hidden sm:inline">{t('Guide')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleNewChat}
-              className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Plus size={13} />
-              <span className="hidden sm:inline">{t('New')}</span>
+              <BookOpen size={14} />
             </button>
           </div>
         </header>
 
         {/* Scrollable Message Thread */}
-        <div className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="max-w-3xl mx-auto space-y-6">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+          <div className="max-w-4xl xl:max-w-5xl mx-auto space-y-6">
             {loadingMessages ? (
               <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
                 <Loader2 size={16} className="animate-spin" />
@@ -1182,25 +1578,37 @@ export default function AdminAiChatPage() {
                 </div>
                 <div className="space-y-2">
                   <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                    {SITE_NAME} {t('AI Assistant')}
+                    {workspaceTab === 'cowork'
+                      ? `${SITE_NAME} Cowork Pro`
+                      : `${SITE_NAME} Chat AI`}
                   </h2>
                   <p className="text-xs sm:text-[13px] text-slate-500 max-w-lg mx-auto leading-relaxed">
-                    {t('Chat directly with your configured AI model for content ideas, SEO reviews, translations, and research.')}
+                    {workspaceTab === 'cowork'
+                      ? isVi
+                        ? 'Giao việc trực tiếp cho AI thực thi trên CMS: tự tạo bài Review Nháp, quét & tự sửa lỗi SEO, dọn Coupon hết hạn, xuất bản bài nháp và lên lịch đăng Social.'
+                        : 'Delegate real CMS operations to AI: auto-create SEO review drafts in PostgreSQL, audit & auto-fix missing SEO metadata, clean up expired coupons, publish drafts, and queue social posts.'
+                      : isVi
+                        ? 'Trò chuyện nhanh để lên ý tưởng nội dung, viết/sửa đoạn văn, tạo tiêu đề SEO, so sánh sản phẩm và dịch thuật (không sửa dữ liệu CMS).'
+                        : 'Fast conversational assistant for content brainstorming, copywriting, SEO titles, product comparisons, and EN ↔ VI translation (read-only, no CMS writes).'}
                   </p>
                   <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-[11px] font-mono font-semibold text-slate-700">
                       <Sparkles size={11} className="text-brand-primary" />
-                      <span>{activeProviderDisplay} / {activeModelDisplay}</span>
+                      <span>Core Hub AI / Auto · {replyLanguage === 'auto' ? 'Lang: Auto' : `Lang: ${replyLanguage.toUpperCase()}`}</span>
                     </span>
                     <span
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold ${
-                        enableTools
+                        workspaceTab === 'cowork'
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                          : 'bg-indigo-50 border-indigo-200 text-indigo-700'
                       }`}
                     >
-                      <Wrench size={11} />
-                      <span>{enableTools ? t('CMS Agent Active') : t('CMS Agent Off')}</span>
+                      {workspaceTab === 'cowork' ? <Wrench size={11} /> : <MessageSquare size={11} />}
+                      <span>
+                        {workspaceTab === 'cowork'
+                          ? isVi ? 'Chế độ Cowork · Thực thi CMS' : 'Cowork Mode · Live CMS Execution'
+                          : isVi ? 'Chế độ Chat AI · Hỏi đáp & Viết lách' : 'Chat AI Mode · Q&A & Writing'}
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -1221,58 +1629,220 @@ export default function AdminAiChatPage() {
                   </div>
                 </div>
 
-                {/* 4 Color-Accented 1-Click Starter Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full pt-1 text-left">
-                  {AI_CHAT_STARTER_PROMPTS.map((item, idx) => {
-                    const iconMeta =
-                      item.icon === 'analytics'
-                        ? { Icon: BarChart3, box: 'bg-blue-50 text-blue-600 border-blue-200/70', badge: 'bg-blue-50 text-blue-700' }
-                        : item.icon === 'seo'
-                          ? { Icon: FileSearch, box: 'bg-emerald-50 text-emerald-600 border-emerald-200/70', badge: 'bg-emerald-50 text-emerald-700' }
-                          : item.icon === 'stores'
-                            ? { Icon: StoreIcon, box: 'bg-amber-50 text-amber-600 border-amber-200/70', badge: 'bg-amber-50 text-amber-700' }
-                            : { Icon: Inbox, box: 'bg-violet-50 text-violet-600 border-violet-200/70', badge: 'bg-violet-50 text-violet-700' };
-                    const CardIcon = iconMeta.Icon;
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleSend(item.prompt)}
-                        disabled={sending}
-                        className="p-4 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50/80 hover:border-brand-primary/40 hover:shadow-sm transition-all text-left flex items-start gap-3 cursor-pointer group"
-                      >
-                        <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconMeta.box}`}>
-                          <CardIcon size={17} />
-                        </div>
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide ${iconMeta.badge}`}>
-                              {t(item.badge)}
-                            </span>
-                            <ArrowUpRight size={14} className="text-slate-300 group-hover:text-brand-primary transition shrink-0" />
+                {/* Starter Cards: Chat AI vs Cowork */}
+                {workspaceTab === 'cowork' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 w-full pt-1 text-left">
+                    {[
+                      {
+                        badge: isVi ? 'Review Nháp' : 'Draft Review',
+                        title: isVi ? 'Viết & Lưu Nháp Review tự động' : 'Auto-Write & Save Review Draft',
+                        desc: isVi
+                          ? 'Tự chọn Brand nhiều traffic chưa có bài, viết Review chuẩn SEO và lưu Draft vào CMS.'
+                          : 'Auto-pick top unreviewed store, write full SEO review HTML & save as DRAFT in PostgreSQL.',
+                        prompt: isVi
+                          ? 'Hãy tự động chọn cửa hàng nhiều traffic nhất chưa có bài review, viết 1 bài review chuẩn SEO đầy đủ (ưu/nhược điểm & FAQ), lưu bản NHÁP vào CMS và gửi link chỉnh sửa cho tôi.'
+                          : 'Automatically pick our highest-traffic unreviewed store, write a full SEO review article (pros/cons & FAQs), save it as a DRAFT post in PostgreSQL, and share the editor link.',
+                        box: 'bg-emerald-50 text-emerald-600 border-emerald-200/70',
+                        badgeCls: 'bg-emerald-50 text-emerald-700',
+                        Icon: FilePlus2,
+                      },
+                      {
+                        badge: isVi ? 'Tự sửa SEO' : 'Auto-Fix SEO',
+                        title: isVi ? 'Quét & Tự động sửa Meta SEO' : 'Audit & Auto-Fix Missing SEO',
+                        desc: isVi
+                          ? 'Tìm các bài viết thiếu Meta Title / Description / Excerpt và tự động điền chuẩn SEO vào DB.'
+                          : 'Scan recent posts missing metaTitle, metaDescription, or excerpt and automatically fix them in PostgreSQL.',
+                        prompt: isVi
+                          ? 'Hãy quét các bài viết gần đây bị thiếu metaTitle, metaDescription hoặc excerpt, sau đó tự động tạo nội dung SEO chuẩn và cập nhật trực tiếp vào DB cho 3 bài đầu tiên.'
+                          : 'Audit recent posts for missing metaTitle, metaDescription, or excerpt, then automatically generate and save optimized SEO metadata directly in PostgreSQL for the first 3 posts.',
+                        box: 'bg-indigo-50 text-indigo-600 border-indigo-200/70',
+                        badgeCls: 'bg-indigo-50 text-indigo-700',
+                        Icon: FileSearch,
+                      },
+                      {
+                        badge: isVi ? 'Dọn dẹp' : 'Cleanup',
+                        title: isVi ? 'Tắt tự động Coupon hết hạn' : 'Clean Up Expired Coupons',
+                        desc: isVi
+                          ? 'Quét toàn bộ mã giảm giá đã quá hạn sử dụng và tự động tắt để tránh hiển thị mã chết.'
+                          : 'Scan all active offers past their expiration date and deactivate them automatically.',
+                        prompt: isVi
+                          ? 'Hãy kiểm tra và tắt tự động toàn bộ mã giảm giá (offers) đã quá hạn sử dụng trong CMS, sau đó báo cáo danh sách đã dọn dẹp.'
+                          : 'Scan and automatically deactivate all expired offers in the CMS, then summarize what was cleaned up.',
+                        box: 'bg-rose-50 text-rose-600 border-rose-200/70',
+                        badgeCls: 'bg-rose-50 text-rose-700',
+                        Icon: Trash2,
+                      },
+                      {
+                        badge: isVi ? 'Cowork Pro' : 'Health Score',
+                        title: isVi ? 'Chấm điểm Sức khỏe Website (/100)' : '100-Point Website Health Audit',
+                        desc: isVi
+                          ? 'Chấm điểm 4 trụ cột (SEO, Store/Offer, Social, Ads Tracking) + tìm rò rỉ doanh thu và lập kế hoạch 7 ngày P0/P1/P2.'
+                          : 'Score 4 pillars (SEO, Offers, Social, Ads Tracking), uncover revenue leaks, and build a 7-day P0/P1/P2 plan.',
+                        prompt: isVi
+                          ? 'Hãy chạy chấm điểm Sức khỏe Website (/100), phân tích các điểm rò rỉ doanh thu Affiliate (bài nhiều view chưa gắn Store, Store thiếu Offer) và hiệu suất Ads/Social, sau đó đưa ra kế hoạch hành động 7 ngày theo mức ưu tiên P0/P1/P2.'
+                          : 'Run the 100-point Website Health Audit, analyze affiliate revenue leaks (unlinked high-view posts, stores missing offers) and Ads/Social performance, then give me a prioritized 7-day P0/P1/P2 action plan.',
+                        box: 'bg-blue-50 text-blue-600 border-blue-200/70',
+                        badgeCls: 'bg-blue-50 text-blue-700',
+                        Icon: BarChart3,
+                      },
+                      {
+                        badge: 'Social Hub',
+                        title: isVi ? 'Tạo bài Social từ bài Review' : 'Queue Social Post from Article',
+                        desc: isVi
+                          ? 'Chọn bài Review nổi bật, tự viết caption thu hút và đẩy vào hàng chờ Mạng Xã Hội.'
+                          : 'Draft an engaging social caption from an article and queue it in Social Hub automatically.',
+                        prompt: isVi
+                          ? 'Hãy kiểm tra bài viết mới nhất trong CMS, viết caption mạng xã hội thật thu hút và tạo sẵn 1 bài đăng vào hàng chờ Social Hub.'
+                          : 'Check our latest article in the CMS, write an engaging social media caption, and create a queued Social Hub post for it.',
+                        box: 'bg-cyan-50 text-cyan-600 border-cyan-200/70',
+                        badgeCls: 'bg-cyan-50 text-cyan-700',
+                        Icon: Share2,
+                      },
+                      {
+                        badge: isVi ? 'Hộp thư' : 'Inquiries',
+                        title: isVi ? 'Đọc & Trả lời liên hệ khách' : 'Summarize & Draft Replies',
+                        desc: isVi
+                          ? 'Quét toàn bộ tin nhắn liên hệ chưa đọc, phân loại mức độ ưu tiên và soạn sẵn email phản hồi.'
+                          : 'Fetch all unread customer inquiries, prioritize them, and draft polite reply emails.',
+                        prompt: isVi
+                          ? 'Hãy đọc toàn bộ tin nhắn liên hệ khách hàng chưa xem trong CMS, tóm tắt theo mức độ ưu tiên và soạn sẵn email trả lời lịch sự cho từng tin.'
+                          : 'Fetch all unread customer inquiries from the CMS, summarize by priority, and draft polite reply emails for each.',
+                        box: 'bg-violet-50 text-violet-600 border-violet-200/70',
+                        badgeCls: 'bg-violet-50 text-violet-700',
+                        Icon: Inbox,
+                      },
+                    ].map((card, idx) => {
+                      const CardIcon = card.Icon;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleSend(card.prompt)}
+                          disabled={sending}
+                          className="p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-emerald-50/40 hover:border-emerald-300 hover:shadow-sm transition-all text-left flex items-start gap-3 cursor-pointer group"
+                        >
+                          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${card.box}`}>
+                            <CardIcon size={16} />
                           </div>
-                          <div className="text-xs font-black text-slate-900 group-hover:text-brand-primary transition">
-                            {t(item.title)}
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide ${card.badgeCls}`}>
+                                {card.badge}
+                              </span>
+                              <ArrowUpRight size={14} className="text-slate-300 group-hover:text-emerald-600 transition shrink-0" />
+                            </div>
+                            <div className="text-xs font-black text-slate-900 group-hover:text-emerald-700 transition">
+                              {card.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">{card.desc}</div>
                           </div>
-                          <div className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">{t(item.desc)}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full pt-1 text-left">
+                    {[
+                      {
+                        badge: isVi ? 'Viết bài' : 'Editorial',
+                        title: isVi ? 'Lên dàn ý bài Review chuẩn SEO' : 'Build SEO Review Outline',
+                        desc: isVi
+                          ? 'Tạo cấu trúc H2/H3, bảng Ưu & Nhược điểm, đối tượng phù hợp và 5 câu hỏi FAQ.'
+                          : 'Generate H2/H3 structure, Pros & Cons table, Who Should Buy, and 5 buyer FAQs.',
+                        prompt: isVi
+                          ? 'Hãy lập dàn ý chi tiết một bài review sản phẩm chuẩn SEO (có mở bài, bảng Ưu/Nhược điểm, ai nên mua và 5 câu hỏi FAQ) cho thương hiệu: '
+                          : 'Create a detailed SEO product review outline (verdict, Pros & Cons table, who should buy, and 5 FAQs) for brand: ',
+                        box: 'bg-indigo-50 text-indigo-600 border-indigo-200/70',
+                        badgeCls: 'bg-indigo-50 text-indigo-700',
+                        Icon: FilePlus2,
+                      },
+                      {
+                        badge: 'SEO',
+                        title: isVi ? 'Tạo 5 Tiêu đề CTR cao & Meta Description' : '5 High-CTR Titles & Meta Descriptions',
+                        desc: isVi
+                          ? 'Viết tiêu đề dưới 60 ký tự, mô tả dưới 155 ký tự tối ưu tỷ lệ click trên Google.'
+                          : 'Craft <60-char titles, <155-char meta descriptions, and 8 target keywords.',
+                        prompt: isVi
+                          ? 'Hãy gợi ý 5 tiêu đề bài review thu hút (dưới 60 ký tự) và 3 Meta Description (dưới 155 ký tự) kèm 8 từ khóa SEO chính cho chủ đề: '
+                          : 'Generate 5 high-CTR review titles (<60 chars), 3 Meta Descriptions (<155 chars), and 8 target SEO keywords for: ',
+                        box: 'bg-emerald-50 text-emerald-600 border-emerald-200/70',
+                        badgeCls: 'bg-emerald-50 text-emerald-700',
+                        Icon: Sparkles,
+                      },
+                      {
+                        badge: isVi ? 'So sánh' : 'Compare',
+                        title: isVi ? 'So sánh 2 sản phẩm / thương hiệu' : 'Head-to-Head Product Comparison',
+                        desc: isVi
+                          ? 'Tạo bảng so sánh tính năng, giá cả, ưu nhược điểm và kết luận nên chọn bên nào.'
+                          : 'Build a side-by-side feature & pricing table with a clear winner verdict.',
+                        prompt: isVi
+                          ? 'Hãy tạo bảng so sánh chi tiết (tính năng, giá, ưu/nhược điểm và kết luận ai nên chọn bên nào) giữa 2 sản phẩm/thương hiệu: '
+                          : 'Create a detailed head-to-head comparison table (features, pricing, pros/cons, and winner verdict) between: ',
+                        box: 'bg-amber-50 text-amber-600 border-amber-200/70',
+                        badgeCls: 'bg-amber-50 text-amber-700',
+                        Icon: BarChart3,
+                      },
+                      {
+                        badge: isVi ? 'Dịch & Biên tập' : 'Translate',
+                        title: isVi ? 'Dịch thuật & Chuẩn hóa văn phong EN ↔ VI' : 'Editorial EN ↔ VI Translation',
+                        desc: isVi
+                          ? 'Dịch tự nhiên như biên tập viên bản ngữ, giữ nguyên định dạng Markdown và số liệu.'
+                          : 'Translate naturally into native editorial prose while preserving Markdown & numbers.',
+                        prompt: isVi
+                          ? 'Hãy dịch đoạn văn sau sang ngôn ngữ còn lại (Anh ↔ Việt) theo văn phong tạp chí đánh giá sản phẩm tự nhiên, giữ nguyên số liệu và bố cục:\n\n'
+                          : 'Translate the following text into natural editorial prose (English ↔ Vietnamese), keeping all facts and Markdown formatting intact:\n\n',
+                        box: 'bg-violet-50 text-violet-600 border-violet-200/70',
+                        badgeCls: 'bg-violet-50 text-violet-700',
+                        Icon: BookOpen,
+                      },
+                    ].map((card, idx) => {
+                      const CardIcon = card.Icon;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setInput(card.prompt);
+                            textareaRef.current?.focus();
+                          }}
+                          className="p-4 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50/80 hover:border-brand-primary/40 hover:shadow-sm transition-all text-left flex items-start gap-3 cursor-pointer group"
+                        >
+                          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${card.box}`}>
+                            <CardIcon size={17} />
+                          </div>
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide ${card.badgeCls}`}>
+                                {card.badge}
+                              </span>
+                              <ArrowUpRight size={14} className="text-slate-300 group-hover:text-brand-primary transition shrink-0" />
+                            </div>
+                            <div className="text-xs font-black text-slate-900 group-hover:text-brand-primary transition">
+                              {card.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">{card.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Quick Slash Command Pills */}
                 <div className="w-full pt-1 space-y-2">
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    {t('Quick Slash Commands')}
+                    {workspaceTab === 'cowork'
+                      ? isVi ? 'Tác vụ nhanh Cowork (CMS)' : 'Quick Cowork Actions (CMS)'
+                      : t('Quick Slash Commands')}
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {AI_SLASH_PROMPTS.slice(0, 6).map((cmd) => (
+                    {(workspaceTab === 'cowork' ? AI_SLASH_PROMPTS.slice(0, 6) : AI_SLASH_PROMPTS.slice(6)).map((cmd) => (
                       <button
                         key={cmd.command}
                         type="button"
                         onClick={() => {
-                          setInput(cmd.template);
+                          setSelectedSlashCmd(cmd);
+                          setInput('');
                           textareaRef.current?.focus();
                         }}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-white hover:border-brand-primary/40 text-[11px] transition cursor-pointer"
@@ -1331,8 +1901,64 @@ export default function AdminAiChatPage() {
                           </div>
                         ) : (
                           <>
-                            <div className="bg-brand-primary text-white rounded-2xl rounded-tr-sm px-4 py-2.5 shadow-xs text-[13.5px] leading-relaxed whitespace-pre-wrap break-words">
-                              {msg.content}
+                            <div className="bg-brand-primary text-white rounded-2xl rounded-tr-sm px-4 py-2.5 shadow-xs text-[13.5px] leading-relaxed whitespace-pre-wrap break-words space-y-2">
+                              {msg.imageDataUrl && (
+                                <img
+                                  src={msg.imageDataUrl}
+                                  alt="Attached"
+                                  className="max-h-52 rounded-xl border border-white/25 object-contain bg-black/20"
+                                />
+                              )}
+                              {(() => {
+                                const imgMatches = Array.from(msg.content.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g));
+                                const strippedContent = msg.content.replace(/!\[[^\]]*\]\([^)]+\)/g, '').trim();
+                                const firstLine = strippedContent.split('\n')[0] || '';
+                                const cmdMatch = AI_SLASH_PROMPTS.find(
+                                  (p) => firstLine === p.command || firstLine.startsWith(`${p.command} `)
+                                );
+                                const restText = cmdMatch ? strippedContent.slice(cmdMatch.command.length).trim() : strippedContent;
+                                const isCmsCmd = cmdMatch ? isCmsSlashCommand(cmdMatch.command) : false;
+                                const renderUserLinks = (txt: string) =>
+                                  txt.split(/(https?:\/\/[^\s\]<>]+)/g).map((part, pIdx) =>
+                                    /^https?:\/\//.test(part) ? (
+                                      <a
+                                        key={pIdx}
+                                        href={part}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="underline font-bold text-white/95 hover:text-white break-all"
+                                      >
+                                        {part}
+                                      </a>
+                                    ) : (
+                                      <span key={pIdx}>{part}</span>
+                                    )
+                                  );
+                                return (
+                                  <div className="space-y-1.5">
+                                    {imgMatches.length > 0 && !msg.imageDataUrl && (
+                                      <div className="space-y-1.5">
+                                        {imgMatches.map((m, idxImg) => (
+                                          <a key={idxImg} href={m[2]} target="_blank" rel="noopener noreferrer" className="block">
+                                            <img
+                                              src={m[2]}
+                                              alt={m[1] || 'Uploaded'}
+                                              className="max-h-52 rounded-xl border border-white/25 object-contain bg-black/20"
+                                            />
+                                          </a>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {cmdMatch && (
+                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/20 border border-white/30 font-mono text-xs font-black text-white">
+                                        {isCmsCmd ? <Wrench size={11} /> : <Sparkles size={11} />}
+                                        <span>{cmdMatch.command}</span>
+                                      </span>
+                                    )}
+                                    {restText && <div className="pt-0.5">{renderUserLinks(restText)}</div>}
+                                  </div>
+                                );
+                              })()}
                             </div>
                             {!sending && (
                               <button
@@ -1351,12 +1977,42 @@ export default function AdminAiChatPage() {
                         )
                       ) : (
                         <>
+                          {Array.isArray(msg.steps) && msg.steps.length > 0 && (
+                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                                <Wrench size={11} />
+                                <span>
+                                  {isVi
+                                    ? `Cowork đã thực thi ${msg.steps.length} bước trên CMS`
+                                    : `Cowork executed ${msg.steps.length} CMS step${msg.steps.length > 1 ? 's' : ''}`}
+                                </span>
+                              </div>
+                              <div className="space-y-1">
+                                {msg.steps.map((st, sIdx) => (
+                                  <div key={sIdx} className="flex items-start gap-2 text-xs">
+                                    <CheckCircle2
+                                      size={13}
+                                      className={`mt-0.5 shrink-0 ${st.status === 'error' ? 'text-rose-500' : 'text-emerald-600'}`}
+                                    />
+                                    <div className="min-w-0">
+                                      <span className="font-bold text-slate-800">{st.label}:</span>{' '}
+                                      <span className="text-slate-600">{st.summary}</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl rounded-tl-sm px-4 py-3">
                             {msg.content ? (
                               <MarkdownMessage content={msg.content} />
                             ) : (
                               <span className="text-xs text-slate-400 animate-pulse">
-                                {t('Thinking with')} {activeModelDisplay}...
+                                {workspaceTab === 'cowork'
+                                  ? isVi
+                                    ? 'Cowork đang phân tích & thực thi tác vụ trên CMS...'
+                                    : 'Cowork is analyzing & executing live CMS tools...'
+                                  : `${t('Thinking with')} ${activeModelDisplay}...`}
                               </span>
                             )}
                           </div>
@@ -1369,14 +2025,6 @@ export default function AdminAiChatPage() {
                               >
                                 {copiedMsgId === msg.id ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
                                 <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSaveAsDraftPost(msg)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 font-bold transition cursor-pointer"
-                              >
-                                <FilePlus2 size={12} />
-                                <span>{t('Fill into Post Editor')}</span>
                               </button>
                               {isLastAssistant && !sending && (
                                 <button
@@ -1415,33 +2063,105 @@ export default function AdminAiChatPage() {
         </div>
 
         {/* Bottom Composer with Context Attachments, Slash Prompts & Stop Button */}
-        <div className="px-4 pb-3.5 pt-2 bg-white border-t border-slate-100 shrink-0">
-          <div className="max-w-3xl mx-auto relative">
-            {/* Slash Prompt Command Popup */}
-            {slashMatches.length > 0 && (
-              <div className="absolute bottom-full left-0 right-0 mb-2 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 space-y-0.5 z-20 max-h-60 overflow-y-auto">
-                <div className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  {t('Slash Prompts')}
-                </div>
-                {slashMatches.map((item) => (
+        <div className="px-4 sm:px-8 pb-3.5 pt-2 bg-white border-t border-slate-100 shrink-0">
+          <div className="max-w-4xl xl:max-w-5xl mx-auto relative">
+            {/* Slash Prompt Command Popup (Searchable) */}
+            {(slashPopupOpen || (input.startsWith('/') && !input.includes(' '))) && (
+              <div className="absolute bottom-full left-0 right-0 mb-2 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 space-y-1.5 z-20">
+                <div className="flex items-center gap-2 px-1.5 pb-1 border-b border-slate-100">
+                  <Search size={13} className="text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={input.startsWith('/') && !input.includes(' ') ? input.slice(1) : slashSearch}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (input.startsWith('/') && !input.includes(' ')) {
+                        setInput(`/${val}`);
+                      } else {
+                        setSlashSearch(val);
+                      }
+                    }}
+                    placeholder={
+                      isVi
+                        ? 'Tìm lệnh nhanh... (vd: seo, coupon, health, social, help, dịch)'
+                        : 'Search commands... (e.g. seo, coupon, health, social, help)'
+                    }
+                    className="flex-1 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none py-1"
+                    autoFocus={slashPopupOpen && !input.startsWith('/')}
+                  />
+                  <span className="text-[10px] font-bold text-slate-400 shrink-0">
+                    {slashMatches.length} {isVi ? 'lệnh' : 'cmds'}
+                  </span>
                   <button
-                    key={item.command}
                     type="button"
                     onClick={() => {
-                      setInput(item.template);
-                      textareaRef.current?.focus();
+                      setSlashPopupOpen(false);
+                      setSlashSearch('');
+                      if (input.startsWith('/') && !input.includes(' ')) setInput('');
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl hover:bg-slate-100 text-left transition cursor-pointer"
+                    className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <span className="font-mono text-xs font-black text-brand-primary mr-2">
-                        {item.command}
-                      </span>
-                      <span className="text-xs font-bold text-slate-800">{t(item.label)}</span>
-                      <span className="block text-[11px] text-slate-500 truncate">{t(item.desc)}</span>
-                    </div>
+                    <X size={13} />
                   </button>
-                ))}
+                </div>
+                <div className="max-h-64 overflow-y-auto space-y-0.5">
+                  {slashMatches.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-slate-400">
+                      {isVi ? 'Không tìm thấy lệnh phù hợp.' : 'No matching commands found.'}
+                    </div>
+                  ) : (
+                    slashMatches.map((item) => {
+                      const isCms = isCmsSlashCommand(item.command);
+                      const isHelp = item.command === '/help';
+                      return (
+                        <button
+                          key={item.command}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSlashCmd(item);
+                            setInput('');
+                            setSlashPopupOpen(false);
+                            setSlashSearch('');
+                            textareaRef.current?.focus();
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl hover:bg-slate-100 text-left transition cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`font-mono text-xs font-black ${
+                                  isHelp
+                                    ? 'text-amber-600'
+                                    : isCms
+                                      ? 'text-emerald-600'
+                                      : 'text-indigo-600'
+                                }`}
+                              >
+                                {item.command}
+                              </span>
+                              <span className="text-xs font-bold text-slate-800 truncate">{t(item.label)}</span>
+                            </div>
+                            <span className="block text-[11px] text-slate-500 truncate">{t(item.desc)}</span>
+                            <span className="block text-[10px] font-mono text-slate-400 truncate mt-0.5">
+                              {isVi ? 'VD:' : 'Ex:'} {item.example}
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase shrink-0 ${
+                              isHelp
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : isCms
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            }`}
+                          >
+                            {isHelp ? (isVi ? 'Hướng dẫn' : 'Guide') : isCms ? 'Cowork' : 'Chat AI'}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
 
@@ -1492,8 +2212,27 @@ export default function AdminAiChatPage() {
             )}
 
             {/* Active Attachment Pills */}
-            {(attachedStoreSlug || attachedUrl.trim() || attachedFileName) && (
+            {(attachedStoreSlug || attachedUrl.trim() || attachedFileName || carriedContextTitle) && (
               <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                {carriedContextTitle && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-bold text-sky-700 max-w-sm truncate">
+                    <RotateCcw size={11} className="shrink-0" />
+                    <span className="truncate">
+                      {isVi ? `Giữ ngữ cảnh từ: ${carriedContextTitle}` : `Carrying context from: ${carriedContextTitle}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCarriedContextPrompt('');
+                        setCarriedContextTitle('');
+                      }}
+                      className="hover:text-sky-950 cursor-pointer shrink-0"
+                      title={isVi ? 'Bỏ giữ ngữ cảnh' : 'Clear carried context'}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                )}
                 {attachedStoreSlug && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
                     <StoreIcon size={11} />
@@ -1513,9 +2252,17 @@ export default function AdminAiChatPage() {
                   </span>
                 )}
                 {attachedFileName && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
-                    <Paperclip size={11} />
-                    <span>{attachedFileName}</span>
+                  <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+                    {attachedImageDataUrl ? (
+                      <img
+                        src={attachedImageDataUrl}
+                        alt={attachedFileName}
+                        className="w-8 h-8 rounded-lg object-cover border border-amber-300"
+                      />
+                    ) : (
+                      <Paperclip size={11} />
+                    )}
+                    <span className="max-w-[180px] truncate">{attachedFileName}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1534,16 +2281,76 @@ export default function AdminAiChatPage() {
 
             {/* Composer Box */}
             <div className="rounded-2xl border border-slate-300 bg-slate-50/70 focus-within:bg-white focus-within:border-brand-primary focus-within:ring-2 focus-within:ring-brand-primary/15 px-3.5 py-2 transition">
+              {selectedSlashCmd && (() => {
+                const isCmsCmd = isCmsSlashCommand(selectedSlashCmd.command);
+                const isHelpCmd = selectedSlashCmd.command === '/help';
+                return (
+                  <div className="mb-1.5 flex items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-black shadow-2xs ${
+                        isHelpCmd
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-700'
+                          : isCmsCmd
+                            ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-700'
+                            : 'bg-indigo-500/15 border-indigo-400/50 text-indigo-700'
+                      }`}
+                    >
+                      {isHelpCmd ? <BookOpen size={12} /> : isCmsCmd ? <Wrench size={12} /> : <Sparkles size={12} />}
+                      <span className="font-mono">{selectedSlashCmd.command}</span>
+                      <span className="text-[11px] font-semibold opacity-80">· {t(selectedSlashCmd.label)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSlashCmd(null)}
+                        className="ml-0.5 hover:opacity-100 opacity-70 cursor-pointer"
+                        title={isVi ? 'Bỏ lệnh này' : 'Remove command'}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  </div>
+                );
+              })()}
               <textarea
                 ref={textareaRef}
                 rows={1}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items;
+                  if (!items) return;
+                  for (let i = 0; i < items.length; i++) {
+                    const it = items[i];
+                    if (it.type.startsWith('image/')) {
+                      const file = it.getAsFile();
+                      if (file) {
+                        if (file.size > 4 * 1024 * 1024) {
+                          toast.error('Image must be smaller than 4MB.');
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          setAttachedImageDataUrl(String(reader.result || ''));
+                          setAttachedFileName(file.name || `screenshot-${Date.now()}.png`);
+                          setAttachedFileText('');
+                          toast.success(isVi ? 'Đã dán ảnh vào khung chat!' : 'Screenshot attached!');
+                        };
+                        reader.readAsDataURL(file);
+                      }
+                      break;
+                    }
+                  }
+                }}
                 onKeyDown={(e) => {
+                  if (e.key === 'Backspace' && !input && selectedSlashCmd) {
+                    e.preventDefault();
+                    setSelectedSlashCmd(null);
+                    return;
+                  }
                   if (e.key === 'Enter' && !e.shiftKey) {
                     if (slashMatches.length > 0) {
                       e.preventDefault();
-                      setInput(slashMatches[0].template);
+                      setSelectedSlashCmd(slashMatches[0]);
+                      setInput('');
                       return;
                     }
                     e.preventDefault();
@@ -1551,12 +2358,32 @@ export default function AdminAiChatPage() {
                   }
                 }}
                 disabled={sending}
-                placeholder={t('Message AI Assistant... (Enter to send, Shift+Enter for new line)')}
+                placeholder={
+                  selectedSlashCmd
+                    ? isVi
+                      ? `Nhập thêm thông tin cho ${selectedSlashCmd.command} (hoặc nhấn Enter để chạy ngay)...`
+                      : `Add optional details for ${selectedSlashCmd.command} (or press Enter to run)...`
+                    : t('Message AI Assistant... (Enter to send, Shift+Enter for new line)')
+                }
                 className="w-full bg-transparent resize-none border-0 outline-none text-[13.5px] text-slate-900 placeholder:text-slate-400 max-h-44 py-1 leading-relaxed"
               />
 
               <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/60 mt-1">
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setWebSearchEnabled((prev) => !prev)}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                      webSearchEnabled
+                        ? 'bg-sky-100 text-sky-700 border border-sky-300 shadow-2xs'
+                        : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                    }`}
+                    title={isVi ? 'Bật/Tắt tìm kiếm Internet trực tiếp (SearXNG / Web)' : 'Toggle live Web Search'}
+                  >
+                    <Globe size={12} />
+                    <span>{isVi ? 'Search Web' : 'Search'}</span>
+                    {webSearchEnabled && <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setShowStorePicker((p) => !p)}
@@ -1606,10 +2433,14 @@ export default function AdminAiChatPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setInput('/');
-                      textareaRef.current?.focus();
+                      setSlashPopupOpen((prev) => !prev);
+                      setSlashSearch('');
                     }}
-                    className="h-7 px-2 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 inline-flex items-center gap-1 transition cursor-pointer"
+                    className={`h-7 px-2 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                      slashPopupOpen
+                        ? 'bg-indigo-100 text-indigo-700'
+                        : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                    }`}
                     title={t('Slash Prompts')}
                   >
                     <Slash size={11} />
@@ -1617,37 +2448,345 @@ export default function AdminAiChatPage() {
                   </button>
                 </div>
 
-                {sending ? (
-                  <button
-                    type="button"
-                    onClick={handleStopStreaming}
-                    className="h-8 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                  >
-                    <Square size={11} fill="currentColor" />
-                    <span>{t('Stop')}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleSend()}
-                    disabled={!input.trim()}
-                    className="w-8 h-8 rounded-xl bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 shadow-xs transition cursor-pointer"
-                    title={t('Send message')}
-                  >
-                    <Send size={14} />
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {/* Kiro-style Circular Context Window Ring (Token-based, ~20k optimal budget) */}
+                  {(() => {
+                    const maxContextTokens = 20000;
+                    const baseSystemTokens = workspaceTab === 'cowork' ? 900 : 350;
+                    const msgTokens = messages.reduce(
+                      (sum, m) => sum + Math.max(12, Math.ceil((m.content?.length || 0) / 3.2)),
+                      0
+                    );
+                    const usedTokens = messages.length === 0 ? 0 : baseSystemTokens + msgTokens;
+                    const pct = Math.min(100, Math.round((usedTokens / maxContextTokens) * 100));
+                    const usedLabel = usedTokens >= 1000 ? `${(usedTokens / 1000).toFixed(1)}k` : String(usedTokens);
+                    const r = 9;
+                    const circ = 2 * Math.PI * r;
+                    const offset = circ * (1 - pct / 100);
+                    const ringColor =
+                      pct >= 85 ? 'text-rose-500' : pct >= 60 ? 'text-amber-500' : 'text-emerald-500';
+                    const textColor =
+                      pct >= 85 ? 'text-rose-600' : pct >= 60 ? 'text-amber-600' : 'text-slate-500';
+                    return (
+                      <div className="relative flex items-center gap-1.5">
+                        {pct >= 80 && (
+                          <button
+                            type="button"
+                            onClick={() => setContextMenuOpen((o) => !o)}
+                            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[10px] font-black text-amber-800 transition cursor-pointer"
+                            title={isVi ? 'Ngữ cảnh sắp đầy — chọn cách mở phiên mới' : 'Context almost full — choose how to open a new session'}
+                          >
+                            <Plus size={11} />
+                            <span>{isVi ? 'Phiên mới' : 'New chat'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setContextMenuOpen((o) => !o)}
+                          className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-lg border border-slate-200/80 bg-white/80 hover:bg-slate-100 transition cursor-pointer"
+                          title={
+                            isVi
+                              ? `Context Window: ${pct}% (~${usedLabel} / 20k tok · ${messages.length} tin) — Bấm để chọn giữ ngữ cảnh hoặc mở phiên mới`
+                              : `Context Window: ${pct}% (~${usedLabel} / 20k tok · ${messages.length} msgs) — Click for handoff options`
+                          }
+                        >
+                          <svg className="w-5 h-5 -rotate-90" viewBox="0 0 24 24">
+                            <circle
+                              cx="12"
+                              cy="12"
+                              r={r}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                              className="text-slate-200"
+                            />
+                            <circle
+                              cx="12"
+                              cy="12"
+                              r={r}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeDasharray={circ}
+                              strokeDashoffset={offset}
+                              className={`${ringColor} transition-all duration-300`}
+                            />
+                          </svg>
+                          <span className={`font-mono text-[10px] font-black ${textColor}`}>{pct}%</span>
+                        </button>
+
+                        {/* Context Handoff Popover (Carry-over vs Fresh Session) */}
+                        {contextMenuOpen && (
+                          <>
+                            <div className="fixed inset-0 z-30" onClick={() => setContextMenuOpen(false)} />
+                            <div className="absolute right-0 bottom-full mb-2 w-72 rounded-2xl border border-slate-200 bg-white shadow-xl p-2 z-40 space-y-1.5">
+                              <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                                  {isVi ? 'Ngữ cảnh (Context)' : 'Context Window'}
+                                </span>
+                                <span className={`font-mono text-[11px] font-black ${textColor}`}>
+                                  {pct}% (~{usedLabel}/20k)
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={messages.length === 0}
+                                onClick={handleContinueWithContext}
+                                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl hover:bg-sky-50 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <div className="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
+                                  <RotateCcw size={13} />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-black text-slate-900">
+                                    {isVi ? 'Mở phiên mới & Giữ ngữ cảnh' : 'New Chat · Keep Context'}
+                                  </div>
+                                  <div className="text-[10.5px] text-slate-500 leading-snug">
+                                    {isVi
+                                      ? 'Reset vòng về 0% nhưng tự tóm tắt & mang theo mạch trao đổi cũ sang phiên mới.'
+                                      : 'Resets ring to 0% while handing off a summary of this conversation.'}
+                                  </div>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleNewChat}
+                                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl hover:bg-slate-100 text-left transition cursor-pointer"
+                              >
+                                <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                                  <Plus size={14} />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-black text-slate-900">
+                                    {isVi ? 'Mở phiên mới (Không ngữ cảnh)' : 'Fresh Chat · No Context'}
+                                  </div>
+                                  <div className="text-[10.5px] text-slate-500 leading-snug">
+                                    {isVi
+                                      ? 'Bắt đầu trắng hoàn toàn cho chủ đề hoặc Brand mới.'
+                                      : 'Start completely clean for a new topic or Brand.'}
+                                  </div>
+                                </div>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {sending ? (
+                    <button
+                      type="button"
+                      onClick={handleStopStreaming}
+                      className="h-8 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                    >
+                      <Square size={11} fill="currentColor" />
+                      <span>{t('Stop')}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSend()}
+                      disabled={!input.trim() && !selectedSlashCmd}
+                      className="w-8 h-8 rounded-xl bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 shadow-xs transition cursor-pointer"
+                      title={t('Send message')}
+                    >
+                      <Send size={14} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
             <p className="text-center text-[10px] text-slate-400 mt-1.5">
-              Core Hub AI Gateway · Dùng chung Ví Credit AI
+              Core Hub AI Gateway · {workspaceTab === 'cowork' ? (isVi ? 'Chế độ Cowork (CMS Agent)' : 'Cowork Mode (CMS Agent)') : (isVi ? 'Chế độ Chat AI' : 'Chat AI Mode')}
+              {replyLanguage !== 'auto' ? ` · ${replyLanguage.toUpperCase()}` : ''}
               {activeSessionId ? ` • Session #${activeSessionId} (${messages.length} msgs)` : ''}
-              {sessionTotalTokens > 0 ? ` • Credit đã dùng: ${sessionTotalTokens.toLocaleString()} cr` : ''}
+              {sessionTotalTokens > 0 ? ` • ${isVi ? 'Credit đã dùng' : 'Credits used'}: ${sessionTotalTokens.toLocaleString()} cr` : ''}
             </p>
           </div>
         </div>
       </div>
+
+      {/* Right Panel: Cowork Live Artifacts & Connected CMS Tools */}
+      {workspaceTab === 'cowork' && artifactsPanelOpen && (
+        <aside className="hidden lg:flex w-80 shrink-0 border-l border-slate-200 bg-slate-50/70 flex-col">
+          <div className="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                <Layers size={14} />
+              </div>
+              <div>
+                <div className="text-xs font-black text-slate-900">
+                  {isVi ? 'Kết quả & Artifacts' : 'Live Artifacts & Results'}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {isVi ? 'Dữ liệu thật vừa thao tác trên CMS' : 'Real records created or updated in CMS'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              {coworkArtifacts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCoworkArtifacts([])}
+                  className="px-2 py-1 rounded-lg hover:bg-slate-200/70 text-[10px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  {isVi ? 'Xóa' : 'Clear'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setArtifactsPanelOpen(false)}
+                className="w-7 h-7 rounded-lg hover:bg-slate-200/70 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {coworkArtifacts.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 p-4 text-center space-y-2">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                  <Wrench size={16} />
+                </div>
+                <div className="text-xs font-bold text-slate-800">
+                  {isVi ? 'Chưa có Artifact nào' : 'No Artifacts Yet'}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {isVi
+                    ? 'Khi Cowork tạo bài Review Nháp, sửa SEO, thêm mã giảm giá hoặc tạo bài Social, kết quả thật sẽ xuất hiện ngay tại đây để bạn duyệt 1-click.'
+                    : 'Whenever Cowork creates a Review Draft, fixes SEO, adds an Offer, or queues a Social Post, live deliverables will appear here for 1-click review.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {coworkArtifacts.map((art) => (
+                  <div
+                    key={`${art.type}-${art.id}`}
+                    className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2 shadow-2xs hover:border-emerald-300 transition"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                          art.type === 'POST_DRAFT' || art.type === 'POST_PUBLISHED' || art.type === 'POST_SEO_FIXED'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : art.type === 'OFFER'
+                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                              : art.type === 'SOCIAL_POST'
+                                ? 'bg-cyan-50 text-cyan-700 border border-cyan-200'
+                                : art.type === 'SEO_ISSUE'
+                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                        }`}
+                      >
+                        {art.type === 'POST_DRAFT'
+                          ? isVi ? 'Bài Nháp Review' : 'Review Draft'
+                          : art.type === 'POST_PUBLISHED'
+                            ? isVi ? 'Đã Xuất Bản' : 'Published'
+                            : art.type === 'POST_SEO_FIXED'
+                              ? isVi ? 'Đã Sửa SEO' : 'SEO Fixed'
+                              : art.type === 'SOCIAL_POST'
+                                ? isVi ? 'Hàng chờ Social' : 'Social Draft'
+                                : art.type === 'OFFER'
+                                  ? isVi ? 'Mã giảm giá' : 'Offer / Coupon'
+                                  : art.type === 'SEO_ISSUE'
+                                    ? isVi ? 'Cần sửa SEO' : 'SEO Issue'
+                                    : isVi ? 'Thương hiệu' : 'Store'}
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-slate-400">#{art.id}</span>
+                    </div>
+                    <div className="text-xs font-black text-slate-900 line-clamp-2">{art.title}</div>
+                    {art.subtitle && <div className="text-[11px] text-slate-500 line-clamp-2">{art.subtitle}</div>}
+                    <div className="flex items-center gap-1.5 pt-1">
+                      {art.editUrl && (
+                        <Link
+                          href={art.editUrl}
+                          className="flex-1 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <Pencil size={11} />
+                          <span>{isVi ? 'Mở chỉnh sửa' : 'Open Editor'}</span>
+                        </Link>
+                      )}
+                      {art.type === 'POST_DRAFT' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSend(
+                              isVi
+                                ? `Hãy xuất bản bài viết nháp #${art.id} ngay bây giờ.`
+                                : `Publish draft post #${art.id} right now.`
+                            )
+                          }
+                          disabled={sending}
+                          className="h-7 px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                        >
+                          <span>{isVi ? 'Duyệt đăng' : 'Publish'}</span>
+                        </button>
+                      )}
+                      {art.publicUrl && (
+                        <a
+                          href={art.publicUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="h-7 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2">
+              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                {isVi ? 'Cowork Pro · Website DNA + 14 Tools' : 'Cowork Pro · Website DNA + 14 Tools'}
+              </div>
+              <div className="space-y-1.5 text-[11px] text-slate-600">
+                {(isVi
+                  ? [
+                      'Website DNA: Tự hiểu toàn bộ số liệu sống của web',
+                      'Chấm điểm Sức khỏe Website (/100) theo 4 trụ cột',
+                      'Tìm rò rỉ doanh thu & Soi sâu từng Brand',
+                      'Phân tích ảnh chụp (Ads, Banner) & File CSV/TXT',
+                      'Chẩn đoán hiệu suất Ads, CAPI & Social ROAS',
+                      'Tạo & lưu bài Review Nháp vào PostgreSQL',
+                      'Quét & Tự động sửa Meta SEO bài viết',
+                      'Duyệt & Xuất bản bài Nháp 1-click',
+                      'Tắt tự động Coupon / Offer đã hết hạn',
+                      'Tạo bài Social từ bài Review vào hàng chờ',
+                      'Tìm Brand hot chưa có Review & Thêm Offer',
+                      'Đọc & soạn trả lời liên hệ khách hàng',
+                    ]
+                  : [
+                      'Website DNA: Live real-time site context injected',
+                      '100-Point Website Health Score across 4 pillars',
+                      'Find affiliate revenue leaks & Deep-dive any Brand',
+                      'Analyze screenshots (Ads, Banners) & CSV/TXT files',
+                      'Diagnose Ads Clicks, CAPI & Social ROAS funnel',
+                      'Auto-write & save Review Drafts in PostgreSQL',
+                      'Audit & auto-fix missing SEO metadata',
+                      '1-click publish approved Draft posts',
+                      'Auto-deactivate expired coupons & offers',
+                      'Queue Social Hub posts from Review articles',
+                      'Find unreviewed top stores & create new offers',
+                      'Summarize & draft replies to inquiries',
+                    ]
+                ).map((label, i) => (
+                  <div key={i} className="flex items-center gap-1.5">
+                    <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
+                    <span>{label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
 
       {/* Quick Create Post Studio Modal */}
       {showCreatePostModal && (
@@ -1849,26 +2988,28 @@ export default function AdminAiChatPage() {
         </div>
       )}
 
-      {/* Interactive Usage Guide Modal */}
+      {/* Interactive Usage Guide Modal (Wide Pro Edition) */}
       {showGuideModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
           onClick={() => setShowGuideModal(false)}
         >
           <div
-            className="w-full max-w-2xl max-h-[86vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-5xl max-h-[90vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
-                  <BookOpen size={18} />
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                  <BookOpen size={20} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900">{t('How to Use AI Assistant')}</h3>
-                  <p className="text-[11px] text-slate-500">
-                    {SITE_NAME} • Core Hub AI Assistant
+                  <h3 className="text-base font-black text-slate-900">
+                    {isVi ? 'Hướng dẫn sử dụng Trợ lý AI & Bảng Lệnh Nhanh (/)' : 'AI Assistant, Cowork Pro & Slash Commands (/) Guide'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {SITE_NAME} • Chat AI + Cowork Pro (Website DNA & 14 Live Tools)
                   </p>
                 </div>
               </div>
@@ -1882,97 +3023,166 @@ export default function AdminAiChatPage() {
             </div>
 
             {/* Modal Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-6">
-              {/* Section 1: 3-Step Quick Start */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Section 1: 3-Step Quick Start (Updated for Chat AI | Cowork Pro) */}
               <div className="space-y-2.5">
                 <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-400">
-                  {t('Quick Start')}
+                  {isVi ? 'Bắt đầu nhanh trong 3 bước' : '3-Step Quick Start'}
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {AI_USAGE_GUIDE_STEPS.map((s) => (
-                    <div key={s.step} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-1.5">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {[
+                    {
+                      step: '1',
+                      title: isVi ? 'Chọn tab Chat AI hoặc Cowork Pro' : 'Choose Chat AI or Cowork Pro',
+                      desc: isVi
+                        ? 'Dùng Chat AI để hỏi đáp, viết lách, dịch thuật. Chuyển sang Cowork Pro khi muốn phân tích số liệu thật (Website DNA) và thực thi trực tiếp vào CMS.'
+                        : 'Use Chat AI for writing & Q&A. Switch to Cowork Pro for Website DNA audits and live PostgreSQL execution.',
+                    },
+                    {
+                      step: '2',
+                      title: isVi ? 'Chọn ngôn ngữ 🌐 & Dán ảnh Ctrl+V' : 'Pick Language 🌐 & Paste Screenshots',
+                      desc: isVi
+                        ? 'Chọn 🌐 [Auto | VI | EN] ở góc trên để ép AI viết bài tiếng Anh kể cả khi bạn ra lệnh tiếng Việt. Dán thẳng ảnh Ads / Banner bằng Ctrl+V hoặc đính kèm file CSV.'
+                        : 'Use 🌐 [Auto | VI | EN] to control AI output language. Paste screenshots with Ctrl+V or attach CSV/TXT files.',
+                    },
+                    {
+                      step: '3',
+                      title: isVi ? 'Gõ "/" tìm lệnh nhanh & Bấm chạy' : 'Type "/" to Search Commands & Run',
+                      desc: isVi
+                        ? 'Gõ "/" hoặc bấm nút Lệnh nhanh → gõ từ khóa không dấu để lọc → chọn thẻ pill màu rồi nhấn Enter chạy ngay (hoặc thêm tên Brand).'
+                        : 'Type "/" or click Slash Prompts → filter by keyword → pick a colored command pill and hit Enter.',
+                    },
+                  ].map((s) => (
+                    <div key={s.step} className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-1.5">
                       <span className="w-6 h-6 rounded-lg bg-brand-primary text-white text-xs font-black inline-flex items-center justify-center">
                         {s.step}
                       </span>
-                      <div className="text-xs font-black text-slate-900">{t(s.title)}</div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">{t(s.desc)}</p>
+                      <div className="text-xs font-black text-slate-900">{s.title}</div>
+                      <p className="text-[11.5px] text-slate-600 leading-relaxed">{s.desc}</p>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Section 2: Built-in CMS Automation Tools */}
+              {/* Section 2: Interactive Slash Commands Reference Grid */}
               <div className="space-y-2.5">
-                <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-400">
-                  {t('Built-in CMS Automation Tools')}
-                </h4>
-                <div className="space-y-2">
-                  {AI_USAGE_GUIDE_CAPABILITIES.map((cap, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-xl border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:border-slate-300 transition"
-                    >
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
-                              cap.mode === 'READ'
-                                ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
-                            }`}
-                          >
-                            {t(cap.mode)}
-                          </span>
-                          <span className="text-xs font-black text-slate-900">{t(cap.title)}</span>
-                        </div>
-                        <p className="text-[11px] text-slate-500">{t(cap.desc)}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowGuideModal(false);
-                          setInput(cap.example);
-                          textareaRef.current?.focus();
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-brand-primary hover:text-white text-[11px] font-bold text-slate-700 inline-flex items-center gap-1 transition cursor-pointer shrink-0 self-start sm:self-center"
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                    {isVi
+                      ? `Bảng Lệnh Nhanh (/) — Bấm "Dùng ngay" để điền vào ô chat (${AI_SLASH_PROMPTS.length} lệnh)`
+                      : `Quick Slash Commands (/) — Click "Use" to insert (${AI_SLASH_PROMPTS.length} commands)`}
+                  </h4>
+                  <div className="flex items-center gap-2 text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Cowork Pro</span>
+                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">{isVi ? 'Hướng dẫn' : 'Guide'}</span>
+                    <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">Chat AI</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {AI_SLASH_PROMPTS.map((cmd) => {
+                    const isCms = isCmsSlashCommand(cmd.command);
+                    const isHelp = cmd.command === '/help';
+                    return (
+                      <div
+                        key={cmd.command}
+                        className="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3 hover:border-indigo-300 transition"
                       >
-                        <span>{t('Try now')}</span>
-                        <ArrowUpRight size={12} />
-                      </button>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-black border ${
+                                isHelp
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : isCms
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              }`}
+                            >
+                              {cmd.command}
+                            </span>
+                            <span className="text-xs font-black text-slate-900 truncate">{t(cmd.label)}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 line-clamp-2">{t(cmd.desc)}</p>
+                          <div className="pt-0.5 text-[10.5px] font-mono text-indigo-600/90 truncate">
+                            <span className="font-sans font-bold text-slate-400 mr-1">{isVi ? 'VD:' : 'Ex:'}</span>
+                            {cmd.example}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowGuideModal(false);
+                            setSelectedSlashCmd(cmd);
+                            setInput('');
+                            if (isCms && workspaceTab !== 'cowork') {
+                              setWorkspaceTab('cowork');
+                              setEnableTools(true);
+                            }
+                            textareaRef.current?.focus();
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-brand-primary hover:text-white text-[11px] font-bold text-slate-700 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                        >
+                          <span>{isVi ? 'Dùng ngay' : 'Use'}</span>
+                          <ArrowUpRight size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section 3: Pro Tips & Safety Notice side by side */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-8 p-4 rounded-xl border border-amber-200/80 bg-amber-50/60 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-black text-amber-900">
+                    <Lightbulb size={14} className="text-amber-600" />
+                    <span>{t('Pro Tips')}</span>
+                  </div>
+                  <ul className="space-y-1.5 text-[11.5px] text-slate-700 leading-relaxed">
+                    {AI_USAGE_GUIDE_TIPS.map((tip, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="text-amber-500 font-black">•</span>
+                        <span>{t(tip)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="md:col-span-4 p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-black text-emerald-900">
+                      <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
+                      <span>{isVi ? 'An toàn dữ liệu tuyệt đối' : '100% Safe Execution'}</span>
                     </div>
-                  ))}
+                    <p className="text-[11.5px] text-slate-700 leading-relaxed">
+                      {t('All AI write actions create DRAFT posts or logged offers and never delete production data.')}
+                    </p>
+                  </div>
+                  <Link
+                    href="/admin/guide"
+                    onClick={() => setShowGuideModal(false)}
+                    className="w-full h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <BookOpen size={12} />
+                    <span>{isVi ? 'Xem Cẩm nang A → Z' : 'Full A → Z Manual'}</span>
+                  </Link>
                 </div>
-              </div>
-
-              {/* Section 3: Pro Tips */}
-              <div className="p-3.5 rounded-xl border border-amber-200/80 bg-amber-50/60 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-black text-amber-900">
-                  <Lightbulb size={14} className="text-amber-600" />
-                  <span>{t('Pro Tips')}</span>
-                </div>
-                <ul className="space-y-1.5 text-[11.5px] text-amber-950/80">
-                  {AI_USAGE_GUIDE_TIPS.map((tip, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="text-amber-600 font-black">•</span>
-                      <span>{t(tip)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {/* Safety Notice */}
-              <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px] font-semibold text-emerald-800">
-                <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                <span>{t('All AI write actions create DRAFT posts or logged offers and never delete production data.')}</span>
               </div>
             </div>
 
             {/* Modal Footer */}
-            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end">
+            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
+              <Link
+                href="/admin/guide"
+                onClick={() => setShowGuideModal(false)}
+                className="text-xs font-bold text-indigo-600 hover:underline inline-flex items-center gap-1"
+              >
+                <span>{isVi ? 'Mở trang Hướng dẫn sử dụng chi tiết (/admin/guide)' : 'Open Full User Guide (/admin/guide)'}</span>
+                <ArrowUpRight size={13} />
+              </Link>
               <button
                 type="button"
                 onClick={() => setShowGuideModal(false)}
-                className="px-4 py-1.5 rounded-xl bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold transition cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold transition cursor-pointer"
               >
                 {t('Got it')}
               </button>

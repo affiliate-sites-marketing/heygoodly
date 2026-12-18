@@ -18,6 +18,9 @@ import {
   CheckCircle2,
   XCircle,
   Info,
+  Link2,
+  ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import { SITE_URL } from '@/constants/site';
@@ -69,10 +72,23 @@ interface ClickRow {
   createdAt?: string;
 }
 
+interface StoreLite {
+  id: number;
+  name: string;
+  slug: string;
+  afWebsite?: string;
+}
+
 export default function AdminTrackingHubPage() {
   const { t, locale } = useAdminI18n();
   const isVi = locale === 'vi';
-  const [tab, setTab] = useState<'overview' | 'pixels' | 'guide'>('overview');
+  const [tab, setTab] = useState<'overview' | 'pixels' | 'redirect' | 'guide'>('overview');
+  const [stores, setStores] = useState<StoreLite[]>([]);
+  const [redirectStoreSlug, setRedirectStoreSlug] = useState('');
+  const [redirectMode, setRedirectMode] = useState<'bridge' | 'instant'>('bridge');
+  const [redirectPlatform, setRedirectPlatform] = useState<'meta' | 'tiktok' | 'google'>('meta');
+  const [redirectCampaign, setRedirectCampaign] = useState('test_direct_brand');
+  const [redirectContent, setRedirectContent] = useState('');
   const [overviewSubTab, setOverviewSubTab] = useState<'conversions' | 'clicks'>('conversions');
   const [overview, setOverview] = useState<TrackingOverview | null>(null);
   const [pixels, setPixels] = useState<PixelRow[]>([]);
@@ -103,18 +119,25 @@ export default function AdminTrackingHubPage() {
   }
 
   async function loadAll() {
-    const [oRes, pRes, cvRes, clkRes, cfgRes] = await Promise.all([
+    const [oRes, pRes, cvRes, clkRes, cfgRes, stRes] = await Promise.all([
       apiClient.get('/api/v1/admin/tracking/overview').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/tracking/pixels').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/conversions?size=40').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/clicks?size=30').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/postback-config').catch(() => ({ data: { data: {} } })),
+      apiClient.get('/api/v1/admin/stores?size=200').catch(() => ({ data: { data: { content: [] } } })),
     ]);
     setOverview(oRes.data?.data ?? null);
     setPixels(Array.isArray(pRes.data?.data) ? pRes.data.data : []);
     setConversions(Array.isArray(cvRes.data?.data) ? cvRes.data.data : []);
     setRecentClicks(Array.isArray(clkRes.data?.data) ? clkRes.data.data : []);
     setPostbackCfg(cfgRes.data?.data ?? {});
+    const rawStores = stRes.data?.data?.content ?? stRes.data?.data ?? [];
+    const list: StoreLite[] = Array.isArray(rawStores) ? rawStores : [];
+    setStores(list);
+    if (!redirectStoreSlug && list.length > 0) {
+      setRedirectStoreSlug(list[0].slug);
+    }
   }
 
   useEffect(() => {
@@ -210,7 +233,8 @@ export default function AdminTrackingHubPage() {
           [
             ['overview', isVi ? `1. Tổng quan & Đơn hàng (${conversions.length})` : `1. Overview & Conversions (${conversions.length})`, Activity],
             ['pixels', isVi ? `2. Cấu hình Pixel (${pixels.length})` : `2. Pixel Setup (${pixels.length})`, SlidersHorizontal],
-            ['guide', isVi ? '3. Hướng dẫn Kết nối & Postback' : '3. Connection Guide & Postback', Code2],
+            ['redirect', isVi ? '3. Link Redirect Chạy Ads' : '3. Ads Redirect Links', Link2],
+            ['guide', isVi ? '4. Hướng dẫn Postback' : '4. Postback Guide', Code2],
           ] as const
         ).map(([k, label, Icon]) => (
           <button
@@ -624,7 +648,244 @@ export default function AdminTrackingHubPage() {
         </div>
       )}
 
-      {/* TAB 3: GUIDE & SNIPPETS */}
+      {/* TAB 3: DIRECT ADS REDIRECT LINK BUILDER (A/B TEST 2 FLOWS) */}
+      {tab === 'redirect' && (() => {
+        const origin =
+          typeof window !== 'undefined' && window.location.origin
+            ? window.location.origin.replace(/\/+$/, '')
+            : SITE_URL.replace(/\/+$/, '');
+        const selectedStore = stores.find((s) => s.slug === redirectStoreSlug) || null;
+        const slug = redirectStoreSlug || 'brand-slug';
+        const params = new URLSearchParams();
+        params.set('utm_source', redirectPlatform);
+        params.set('utm_medium', 'cpc');
+        if (redirectCampaign.trim()) params.set('utm_campaign', redirectCampaign.trim());
+        if (redirectContent.trim()) params.set('utm_content', redirectContent.trim());
+        const qs = params.toString();
+
+        const directBridgeUrl = `${origin}/${redirectMode === 'bridge' ? 'r' : 'go'}/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}`;
+        const onSiteStoreUrl = `${origin}/stores/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}`;
+
+        return (
+          <div className="space-y-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                    <Link2 size={16} className="text-brand-primary" />
+                    {isVi ? 'Tạo Link Redirect trung gian chạy Ads (Ghi nhận Pixel + Postback)' : 'Direct Ads Redirect Link Builder (Pixel + S2S Postback)'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {isVi
+                      ? 'Khách click quảng cáo qua link trung gian sẽ nhảy thẳng về web Brand nhưng hệ thống vẫn bắt đủ fbclid/ttclid, gắn click_id nhận Postback và bắn CAPI về Pixel.'
+                      : 'Ad clicks route through your domain directly to the Brand website while capturing fbclid/ttclid, appending click_id for S2S Postback, and firing CAPI events.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                    {isVi ? 'Chọn Brand / Store *' : 'Select Brand / Store *'}
+                  </label>
+                  <AdminSearchableSelect
+                    value={redirectStoreSlug}
+                    onChange={setRedirectStoreSlug}
+                    placeholder={isVi ? 'Chọn Brand...' : 'Pick Brand...'}
+                    options={stores.map((s) => ({
+                      value: s.slug,
+                      label: s.name,
+                      sublabel: s.afWebsite || `/stores/${s.slug}`,
+                    }))}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                    {isVi ? 'Chế độ Redirect' : 'Redirect Mode'}
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setRedirectMode('bridge')}
+                      className={`h-9 px-2 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                        redirectMode === 'bridge'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Bridge 0.3s (/r/)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRedirectMode('instant')}
+                      className={`h-9 px-2 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                        redirectMode === 'instant'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      302 Fast (/go/)
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                    {isVi ? 'Nền tảng Quảng cáo' : 'Ad Platform'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['meta', 'tiktok', 'google'] as const).map((plat) => (
+                      <button
+                        key={plat}
+                        type="button"
+                        onClick={() => setRedirectPlatform(plat)}
+                        className={`h-9 rounded-xl text-[11px] font-black uppercase border transition cursor-pointer ${
+                          redirectPlatform === plat
+                            ? 'bg-brand-primary text-white border-brand-primary'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {plat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                    utm_campaign
+                  </label>
+                  <input
+                    value={redirectCampaign}
+                    onChange={(e) => setRedirectCampaign(e.target.value)}
+                    placeholder="test_direct_brand"
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                    utm_content ({isVi ? 'tùy chọn — tên mẫu quảng cáo' : 'optional — ad creative name'})
+                  </label>
+                  <input
+                    value={redirectContent}
+                    onChange={(e) => setRedirectContent(e.target.value)}
+                    placeholder="video_hook_1"
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <div className="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 truncate">
+                    <strong className="text-slate-800">{isVi ? 'Link Affiliate đích của Brand:' : 'Destination Affiliate URL:'}</strong>{' '}
+                    <span className="font-mono">{selectedStore?.afWebsite || 'Chưa gắn link afWebsite trong Store'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Side-by-Side A/B Test 2 Flows */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Flow A: Direct Redirect to Brand */}
+              <div className="bg-white border-2 border-emerald-200 rounded-2xl p-5 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase">
+                    {isVi ? 'Luồng A · Chạy Ads thẳng về Web Brand' : 'Flow A · Direct Redirect to Brand'}
+                  </span>
+                  <span className="text-[11px] font-bold text-emerald-700">
+                    {redirectMode === 'bridge' ? 'Smart Bridge 0.3s (EMQ cao)' : '302 Instant (~20ms)'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-xs break-all">
+                  {directBridgeUrl}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyText(directBridgeUrl)}
+                    className="flex-1 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy size={13} /> {isVi ? 'Copy Link Redirect Ads' : 'Copy Ads Redirect Link'}
+                  </button>
+                  <a
+                    href={directBridgeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="h-9 px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink size={13} /> {isVi ? 'Test thử' : 'Test'}
+                  </a>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {redirectMode === 'bridge'
+                    ? isVi
+                      ? 'Trang chuyển tiếp nhẹ 0.3s giúp nạp Browser Pixel (_fbp + PageView/ViewContent), đồng thời lưu S2S click_id + bắn CAPI rồi nhảy thẳng về Brand.'
+                      : 'Lightweight 280ms bridge fires browser pixel (_fbp + PageView/ViewContent) alongside S2S click_id + CAPI before redirecting to Brand.'
+                    : isVi
+                      ? 'Chuyển hướng HTTP 302 tức thì (~20ms) hoàn toàn ở server: bắt fbclid/ttclid, gắn click_id nhận Postback và bắn S2S CAPI.'
+                      : 'Instant server-side HTTP 302 (~20ms): captures fbclid/ttclid, appends click_id for Postback, and fires S2S CAPI.'}
+                </p>
+              </div>
+
+              {/* Flow B: On-site Store Landing Page */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black uppercase">
+                    {isVi ? 'Luồng B · Chạy Ads vào Trang Web mình' : 'Flow B · On-Site Store Page'}
+                  </span>
+                  <span className="text-[11px] font-bold text-indigo-600">
+                    {isVi ? 'Test A/B song song' : 'Parallel A/B Test'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-900 text-indigo-300 font-mono text-xs break-all">
+                  {onSiteStoreUrl}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyText(onSiteStoreUrl)}
+                    className="flex-1 h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy size={13} /> {isVi ? 'Copy Link Trang Store' : 'Copy Store Page Link'}
+                  </button>
+                  <a
+                    href={onSiteStoreUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="h-9 px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink size={13} /> {isVi ? 'Mở xem' : 'Open'}
+                  </a>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {isVi
+                    ? 'Khách xem mã giảm giá & bài Review trên web mình trước, khi bấm lấy mã hoặc sang Brand thì hệ thống tự kế thừa fbclid/ttclid + bắn CAPI & nhận Postback.'
+                    : 'Visitors land on your Store/Coupons page first; clicking any deal preserves fbclid/ttclid and fires CAPI + S2S Postback attribution.'}
+                </p>
+              </div>
+            </div>
+
+            {/* Best Practice Note on Standard Purchase Event */}
+            <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex items-start gap-3 text-xs text-slate-700">
+              <Sparkles size={16} className="text-indigo-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-black text-indigo-900">
+                  {isVi ? 'Khuyến nghị sự kiện chạy Ads: Dùng luôn sự kiện Purchase mặc định' : 'Ads Event Recommendation: Use Standard Purchase Event'}
+                </div>
+                <p className="text-[11.5px] leading-relaxed">
+                  {isVi
+                    ? 'Không cần tạo Custom Event riêng cho từng Brand như luồng n8n cũ. Dùng 1 sự kiện chuẩn Purchase (đã kèm sẵn value hoa hồng, currency USD và URL chứa tên Brand) giúp thuật toán Meta/TikTok thoát Learning Phase nhanh hơn. Nếu cần tách báo cáo/tối ưu riêng từng Brand trên Meta Ads Manager, chỉ cần tạo Custom Conversion lọc theo URL chứa /r/ten-brand hoặc /go/ten-brand.'
+                    : 'No need to create per-brand Custom Events. Standard Purchase (already carrying commission value, currency, and brand URL) helps Meta/TikTok exit Learning Phase faster. To segment by brand in Ads Manager, simply create a Custom Conversion filtering URL contains /r/brand-slug or /go/brand-slug.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* TAB 4: GUIDE & SNIPPETS */}
       {tab === 'guide' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 text-xs max-w-4xl">
           {/* Clear FAQ Callout: 1 Postback serves ALL Pixels */}

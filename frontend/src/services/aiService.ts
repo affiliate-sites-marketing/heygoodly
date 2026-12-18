@@ -108,6 +108,23 @@ export interface AiChatMessage {
   content: string;
 }
 
+export interface AiAgentStep {
+  tool: string;
+  label: string;
+  status: string;
+  summary: string;
+}
+
+export interface AiAgentArtifact {
+  type: string;
+  id: number;
+  title: string;
+  subtitle?: string;
+  status?: string;
+  editUrl?: string;
+  publicUrl?: string;
+}
+
 export interface AiChatPayload {
   sessionId?: number;
   message?: string;
@@ -124,6 +141,10 @@ export interface AiChatPayload {
   editFromMessageId?: number;
   regenerate?: boolean;
   enableTools?: boolean;
+  enableWebSearch?: boolean;
+  mode?: 'chat' | 'cowork';
+  replyLanguage?: 'auto' | 'vi' | 'en';
+  displayMessage?: string;
 }
 
 export interface AiChatResult {
@@ -138,6 +159,9 @@ export interface AiChatResult {
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
+  creditsCharged?: number;
+  steps?: AiAgentStep[];
+  artifacts?: AiAgentArtifact[];
 }
 
 export interface AiChatSessionSummary {

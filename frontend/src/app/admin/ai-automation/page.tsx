@@ -124,7 +124,11 @@ export default function AdminAiAutomationHubPage() {
   const [couponCount, setCouponCount] = useState(3);
   const [writingRuleId, setWritingRuleId] = useState('');
   const [jobPublishMode, setJobPublishMode] = useState<'' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL'>('');
-  const [jobSocialMode, setJobSocialMode] = useState<'QUEUE' | 'NOW'>('QUEUE');
+  const [jobSocialMode, setJobSocialMode] = useState<'QUEUE' | 'NOW' | 'DRAFT'>('QUEUE');
+  const [autoCreateSocial, setAutoCreateSocial] = useState(true);
+  const [socialPostCount, setSocialPostCount] = useState(2);
+  const [socialTonePreset, setSocialTonePreset] = useState<'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION'>('STORY');
+  const [linkInlineImages, setLinkInlineImages] = useState(true);
 
   // Quick News Form (1 required field!)
   const [newsUrl, setNewsUrl] = useState('');
@@ -308,7 +312,11 @@ export default function AdminAiAutomationHubPage() {
         writingRuleId: writingRuleId ? Number(writingRuleId) : null,
         storeExists: brandInputMode === 'existing',
         publishMode: jobPublishMode || null,
-        socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+        socialPublishMode: autoCreateSocial || jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+        autoCreateSocial,
+        socialPostCount: autoCreateSocial ? socialPostCount : 0,
+        socialTonePreset: autoCreateSocial ? socialTonePreset : null,
+        linkInlineImages,
       });
       setStoreName('');
       setAffiliateUrl('');
@@ -331,7 +339,11 @@ export default function AdminAiAutomationHubPage() {
         sourceUrl: newsUrl,
         title: newsTitle,
         publishMode: jobPublishMode || null,
-        socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+        socialPublishMode: autoCreateSocial || jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+        autoCreateSocial,
+        socialPostCount: autoCreateSocial ? socialPostCount : 0,
+        socialTonePreset: autoCreateSocial ? socialTonePreset : null,
+        linkInlineImages,
       });
       setNewsUrl('');
       setNewsTitle('');
@@ -355,7 +367,11 @@ export default function AdminAiAutomationHubPage() {
       writingRuleId: writingRuleId ? Number(writingRuleId) : null,
       storeExists: false,
       publishMode: jobPublishMode || null,
-      socialPublishMode: jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+      socialPublishMode: autoCreateSocial || jobPublishMode === 'AUTO_PUBLISH_AND_SOCIAL' ? jobSocialMode : null,
+      autoCreateSocial,
+      socialPostCount: autoCreateSocial ? socialPostCount : 0,
+      socialTonePreset: autoCreateSocial ? socialTonePreset : null,
+      linkInlineImages,
       manualOffers: r.manualOffers,
     }));
     if (!merged.length) {
@@ -1215,25 +1231,116 @@ export default function AdminAiAutomationHubPage() {
                     </div>
                   </div>
 
+                  {/* Auto-Create Social Posts Toggle (1-Step Review + Social) */}
+                  <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-3">
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <div className="flex items-center gap-2 text-xs font-black text-emerald-900">
+                        <input
+                          type="checkbox"
+                          checked={autoCreateSocial}
+                          onChange={(e) => setAutoCreateSocial(e.target.checked)}
+                          className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                        />
+                        <span>
+                          {isVi ? 'Tự động tạo bài Social luôn (Không cần qua lại 2 lần)' : 'Auto-create Social posts right after writing'}
+                        </span>
+                      </div>
+                      {autoCreateSocial && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black shrink-0">
+                          +{socialPostCount} Social
+                        </span>
+                      )}
+                    </label>
+                    {autoCreateSocial && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                        <div>
+                          <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            {isVi ? 'Số bài / Review' : 'Posts / Review'}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[1, 2, 3, 5].map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => setSocialPostCount(cnt)}
+                                className={`flex-1 h-8 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                                  socialPostCount === cnt
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+                                }`}
+                              >
+                                {cnt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            {isVi ? 'Lịch đăng Social' : 'Social Schedule'}
+                          </div>
+                          <select
+                            value={jobSocialMode}
+                            onChange={(e) => setJobSocialMode(e.target.value as 'QUEUE' | 'NOW' | 'DRAFT')}
+                            className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
+                          >
+                            <option value="QUEUE">{isVi ? 'Hẹn lịch tự động' : 'Auto-Queue (No clash)'}</option>
+                            <option value="NOW">{isVi ? 'Đăng ngay bài 1' : 'Publish Now'}</option>
+                            <option value="DRAFT">{isVi ? 'Lưu nháp Social' : 'Save Social Draft'}</option>
+                          </select>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            {isVi ? 'Hướng viết Social' : 'Social Angle'}
+                          </div>
+                          <select
+                            value={socialTonePreset}
+                            onChange={(e) => setSocialTonePreset(e.target.value as 'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION')}
+                            className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
+                          >
+                            <option value="STORY">{isVi ? 'Kể chuyện (Story)' : 'Storytelling'}</option>
+                            <option value="DEAL_ALERT">{isVi ? 'Săn Deal / Sale' : 'Deal Alert'}</option>
+                            <option value="LISTICLE">{isVi ? 'Tóm tắt Ưu/Nhược' : 'Pros/Cons List'}</option>
+                            <option value="QUESTION">{isVi ? 'Câu hỏi tương tác' : 'Engagement Hook'}</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Auto-Image & Social Integration Quick Info */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex items-center gap-2 text-slate-700">
-                      <ImageIcon size={14} className="text-emerald-600 shrink-0" />
-                      <span>
-                        {isVi ? 'Tự động chèn ảnh & ảnh MXH:' : 'Auto-images & Social media:'}{' '}
-                        <strong className="text-emerald-700">
-                          {settingsForm.imagesPerPost} {isVi ? 'ảnh/bài' : 'img/post'}
-                          {settingsForm.allowAiImageGen ? ' + AI Gen' : ''}
-                        </strong>
-                      </span>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-slate-700">
+                        <ImageIcon size={14} className="text-emerald-600 shrink-0" />
+                        <span>
+                          {isVi ? 'Tự động chèn ảnh SEO:' : 'Auto SEO Images:'}{' '}
+                          <strong className="text-emerald-700">
+                            {settingsForm.imagesPerPost} {isVi ? 'ảnh/bài' : 'img/post'}
+                            {settingsForm.allowAiImageGen ? ' + AI Gen' : ''}
+                          </strong>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab('settings')}
+                        className="text-indigo-600 font-bold hover:underline shrink-0 cursor-pointer"
+                      >
+                        {isVi ? 'Sửa' : 'Edit'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setTab('settings')}
-                      className="text-indigo-600 font-bold hover:underline shrink-0 cursor-pointer"
-                    >
-                      {isVi ? 'Sửa' : 'Edit'}
-                    </button>
+                    <label className="flex items-center gap-2 pt-1.5 border-t border-slate-200/70 text-[11px] font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={linkInlineImages}
+                        onChange={(e) => setLinkInlineImages(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-indigo-600 cursor-pointer"
+                      />
+                      <span>
+                        {isVi
+                          ? 'Gắn link Affiliate & Internal Link vào ảnh trong bài này (bỏ tích nếu chỉ muốn ảnh thuần SEO)'
+                          : 'Attach Affiliate & Internal Links to inline images (uncheck for plain SEO images)'}
+                      </span>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1243,7 +1350,22 @@ export default function AdminAiAutomationHubPage() {
                   {isVi
                     ? 'AI tự động tạo Store SEO + Bài Review (chèn ảnh & link nội bộ) + '
                     : 'AI automatically creates SEO Store + Review Article (images & internal links) + '}
-                  <strong className="text-slate-800">{couponCount} {isVi ? 'mã giảm giá' : 'coupons'}</strong>.
+                  <strong className="text-slate-800">{couponCount} {isVi ? 'mã giảm giá' : 'coupons'}</strong>
+                  {autoCreateSocial && (
+                    <>
+                      {' + '}
+                      <strong className="text-emerald-700">
+                        {socialPostCount} {isVi ? 'bài Social' : 'Social posts'} (
+                        {jobSocialMode === 'QUEUE'
+                          ? isVi ? 'Hẹn lịch tự động' : 'Auto-Queue'
+                          : jobSocialMode === 'NOW'
+                            ? isVi ? 'Đăng ngay' : 'Publish Now'
+                            : isVi ? 'Lưu nháp' : 'Draft'}
+                        )
+                      </strong>
+                    </>
+                  )}
+                  .
                 </div>
                 <button
                   type="submit"
@@ -1289,6 +1411,51 @@ export default function AdminAiAutomationHubPage() {
                       { value: 'AUTO_PUBLISH_AND_SOCIAL', label: isVi ? 'Full Auto: Đăng Web + Tự đăng MXH' : 'Full Auto: Web + Social' },
                     ]}
                   />
+                  <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-2.5">
+                    <label className="flex items-center justify-between gap-2 cursor-pointer text-xs font-black text-emerald-900">
+                      <span className="inline-flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={autoCreateSocial}
+                          onChange={(e) => setAutoCreateSocial(e.target.checked)}
+                          className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                        />
+                        {isVi ? 'Tạo bài Social luôn sau khi xào tin' : 'Auto-create Social posts after rewrite'}
+                      </span>
+                      {autoCreateSocial && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px]">+{socialPostCount}</span>
+                      )}
+                    </label>
+                    {autoCreateSocial && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 5].map((cnt) => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => setSocialPostCount(cnt)}
+                              className={`flex-1 h-7 rounded-lg text-[11px] font-black border cursor-pointer ${
+                                socialPostCount === cnt
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {cnt}
+                            </button>
+                          ))}
+                        </div>
+                        <select
+                          value={jobSocialMode}
+                          onChange={(e) => setJobSocialMode(e.target.value as 'QUEUE' | 'NOW' | 'DRAFT')}
+                          className="h-7 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
+                        >
+                          <option value="QUEUE">{isVi ? 'Hẹn lịch tự động' : 'Auto-Queue'}</option>
+                          <option value="NOW">{isVi ? 'Đăng ngay' : 'Publish Now'}</option>
+                          <option value="DRAFT">{isVi ? 'Lưu nháp' : 'Draft'}</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <button type="submit" disabled={submitting} className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50">
                   <Sparkles size={15} /> {submitting ? t('Submitting...') : t('Rewrite US News Now (~4-6 Credits)')}
@@ -1364,6 +1531,124 @@ export default function AdminAiAutomationHubPage() {
                   </div>
                 </div>
               </label>
+
+              {/* Batch 1-Click Pipeline Settings: Review Outline + Auto-Social for EVERY Brand in File */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-black text-slate-800">
+                    {isVi
+                      ? 'Cấu hình tự động áp dụng cho toàn bộ file Import (Review + Social 1-Click)'
+                      : 'Auto-Pipeline Settings Applied to Every Brand in File (Review + Social)'}
+                  </div>
+                  {autoCreateSocial && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                      {isVi ? `Mỗi Review → +${socialPostCount} bài Social` : `Each Review → +${socialPostCount} Social`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                      {isVi ? 'Hướng viết / Dàn ý Review' : 'Review Outline / Direction'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={writingRuleId}
+                      onChange={setWritingRuleId}
+                      options={[
+                        { value: '', label: isVi ? 'Tự động chọn dàn ý chuẩn' : 'Auto-select default outline' },
+                        ...rules.map((r) => ({ value: String(r.id), label: r.name })),
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                      {isVi ? 'Cơ chế duyệt bài Review' : 'Review Publish Mode'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={jobPublishMode}
+                      onChange={(val) => setJobPublishMode(val as '' | 'DRAFT' | 'AUTO_PUBLISH' | 'AUTO_PUBLISH_AND_SOCIAL')}
+                      searchable={false}
+                      options={[
+                        { value: '', label: isVi ? 'Dùng cấu hình mặc định của Website' : 'Use Site Default' },
+                        { value: 'DRAFT', label: isVi ? 'Lưu Nháp (Chờ duyệt tay)' : 'Save as DRAFT' },
+                        { value: 'AUTO_PUBLISH', label: isVi ? 'Tự động xuất bản lên Website' : 'Auto-Publish' },
+                        { value: 'AUTO_PUBLISH_AND_SOCIAL', label: isVi ? 'Full Auto: Đăng Web + MXH' : 'Full Auto: Web + Social' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-2.5">
+                  <label className="flex items-center gap-2.5 cursor-pointer text-xs font-black text-emerald-950">
+                    <input
+                      type="checkbox"
+                      checked={autoCreateSocial}
+                      onChange={(e) => setAutoCreateSocial(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                    />
+                    <span>
+                      {isVi
+                        ? 'Tự động tạo & lên lịch bài Social luôn cho từng bài Review khi Import file'
+                        : 'Auto-create & schedule Social posts for every Review imported from file'}
+                    </span>
+                  </label>
+                  {autoCreateSocial && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          {isVi ? 'Số bài Social / 1 Review' : 'Social Posts / Review'}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 5].map((cnt) => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => setSocialPostCount(cnt)}
+                              className={`flex-1 h-8 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                                socialPostCount === cnt
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+                              }`}
+                            >
+                              {cnt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          {isVi ? 'Cơ chế lịch đăng' : 'Schedule Mode'}
+                        </div>
+                        <select
+                          value={jobSocialMode}
+                          onChange={(e) => setJobSocialMode(e.target.value as 'QUEUE' | 'NOW' | 'DRAFT')}
+                          className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
+                        >
+                          <option value="QUEUE">{isVi ? 'Hẹn lịch tự động (Chống trùng giờ)' : 'Auto-Queue (Anti-collision)'}</option>
+                          <option value="NOW">{isVi ? 'Đăng ngay bài 1 + Hẹn lịch bài sau' : 'Publish 1st Now + Queue Rest'}</option>
+                          <option value="DRAFT">{isVi ? 'Lưu nháp bên Social Hub' : 'Save as Social Draft'}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          {isVi ? 'Văn phong Social chính' : 'Primary Social Angle'}
+                        </div>
+                        <select
+                          value={socialTonePreset}
+                          onChange={(e) => setSocialTonePreset(e.target.value as 'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION')}
+                          className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
+                        >
+                          <option value="STORY">{isVi ? 'Kể chuyện (Story)' : 'Storytelling'}</option>
+                          <option value="DEAL_ALERT">{isVi ? 'Săn Deal / Sale' : 'Deal Alert'}</option>
+                          <option value="LISTICLE">{isVi ? 'Tóm tắt Ưu/Nhược' : 'Pros/Cons List'}</option>
+                          <option value="QUESTION">{isVi ? 'Câu hỏi tương tác' : 'Engagement Hook'}</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
 
               {/* File Upload Dropzone */}
               <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-300 hover:border-brand-primary bg-slate-50/70 rounded-2xl p-6 text-center cursor-pointer transition-colors">

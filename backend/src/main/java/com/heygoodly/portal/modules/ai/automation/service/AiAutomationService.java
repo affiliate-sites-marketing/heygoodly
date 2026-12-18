@@ -63,8 +63,12 @@ public class AiAutomationService {
             Long writingRuleId,
             boolean storeExists,
             String publishMode,       // DRAFT | AUTO_PUBLISH | AUTO_PUBLISH_AND_SOCIAL (null = use site default)
-            String socialPublishMode, // QUEUE | NOW (null = use site default)
-            List<ManualOfferInput> manualOffers
+            String socialPublishMode, // QUEUE | NOW | DRAFT (null = use site default)
+            List<ManualOfferInput> manualOffers,
+            Boolean autoCreateSocial,
+            Integer socialPostCount,
+            String socialTonePreset,
+            Boolean linkInlineImages
     ) {}
 
     public record NewsRewriteRequest(
@@ -72,7 +76,11 @@ public class AiAutomationService {
             String title,
             Long sourceId,
             String publishMode,       // DRAFT | AUTO_PUBLISH | AUTO_PUBLISH_AND_SOCIAL
-            String socialPublishMode  // QUEUE | NOW
+            String socialPublishMode, // QUEUE | NOW | DRAFT
+            Boolean autoCreateSocial,
+            Integer socialPostCount,
+            String socialTonePreset,
+            Boolean linkInlineImages
     ) {}
 
     public record BatchCheckRowResult(
@@ -287,6 +295,10 @@ public class AiAutomationService {
         input.put("storeExists", req.storeExists());
         if (req.publishMode() != null && !req.publishMode().isBlank()) input.put("publishMode", req.publishMode().toUpperCase());
         if (req.socialPublishMode() != null && !req.socialPublishMode().isBlank()) input.put("socialPublishMode", req.socialPublishMode().toUpperCase());
+        if (req.autoCreateSocial() != null) input.put("autoCreateSocial", req.autoCreateSocial());
+        if (req.socialPostCount() != null && req.socialPostCount() > 0) input.put("socialPostCount", Math.min(5, req.socialPostCount()));
+        if (req.socialTonePreset() != null && !req.socialTonePreset().isBlank()) input.put("socialTonePreset", req.socialTonePreset().trim().toUpperCase());
+        if (req.linkInlineImages() != null) input.put("linkInlineImages", req.linkInlineImages());
         if (req.manualOffers() != null && !req.manualOffers().isEmpty()) {
             List<Map<String, String>> moList = new ArrayList<>();
             for (ManualOfferInput mo : req.manualOffers()) {
@@ -340,6 +352,10 @@ public class AiAutomationService {
         input.put("title", req.title() != null ? req.title().trim() : "");
         if (req.publishMode() != null && !req.publishMode().isBlank()) input.put("publishMode", req.publishMode().toUpperCase());
         if (req.socialPublishMode() != null && !req.socialPublishMode().isBlank()) input.put("socialPublishMode", req.socialPublishMode().toUpperCase());
+        if (req.autoCreateSocial() != null) input.put("autoCreateSocial", req.autoCreateSocial());
+        if (req.socialPostCount() != null && req.socialPostCount() > 0) input.put("socialPostCount", Math.min(5, req.socialPostCount()));
+        if (req.socialTonePreset() != null && !req.socialTonePreset().isBlank()) input.put("socialTonePreset", req.socialTonePreset().trim().toUpperCase());
+        if (req.linkInlineImages() != null) input.put("linkInlineImages", req.linkInlineImages());
         job.inputPayload = input;
         jobRepo.persist(job);
 
@@ -770,7 +786,15 @@ public class AiAutomationService {
                 });
             }
             if (!inlineMinioImages.isEmpty()) {
-                richHtml = injectInlineImagesToHtml(richHtml, inlineMinioImages, captions, job.storeName != null ? job.storeName : title);
+                boolean shouldLinkImages = job.inputPayload == null
+                        || !Boolean.FALSE.equals(job.inputPayload.get("linkInlineImages"));
+                richHtml = injectInlineImagesToHtml(
+                        richHtml,
+                        inlineMinioImages,
+                        captions,
+                        job.storeName != null ? job.storeName : title,
+                        shouldLinkImages ? storeSlugForLink : null
+                );
             }
 
             // Guarantee SEO internal link to Brand Store + Affiliate CTA if LLM omitted it
@@ -798,7 +822,8 @@ public class AiAutomationService {
             summary.put("createdPostSlug", post.slug);
             summary.put("postStatus", post.status);
 
-            if ("AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode)) {
+            boolean explicitAutoSocial = job.inputPayload != null && Boolean.TRUE.equals(job.inputPayload.get("autoCreateSocial"));
+            if ("AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode) || explicitAutoSocial) {
                 Map<String, String> snippets = null;
                 if (article.has("social_snippets") && article.get("social_snippets").isObject()) {
                     snippets = new LinkedHashMap<>();
@@ -808,20 +833,28 @@ public class AiAutomationService {
                         snippets.put(entry.getKey().toLowerCase(), entry.getValue().asText(""));
                     }
                 }
+                int socialCount = 1;
+                if (job.inputPayload != null && job.inputPayload.get("socialPostCount") instanceof Number n) {
+                    socialCount = Math.min(5, Math.max(1, n.intValue()));
+                }
+                String socialTone = (job.inputPayload != null && job.inputPayload.get("socialTonePreset") instanceof String s && !s.isBlank())
+                        ? s.trim().toUpperCase() : "STORY";
                 java.util.Set<Long> configuredChannelIds = resolveConfiguredSocialChannelIds(ps);
                 java.util.Set<String> allowedPlatforms = resolveConfiguredSocialPlatforms(ps);
-                // Strictly opt-in: if user explicitly configured channel IDs as empty, skip auto-share
-                boolean skipBecauseNoneSelected = ps.socialVoiceOverrides != null
+                // Strictly opt-in: if user explicitly configured channel IDs as empty and did not explicitly enable per-job autoCreateSocial, skip
+                boolean skipBecauseNoneSelected = !explicitAutoSocial
+                        && ps.socialVoiceOverrides != null
                         && ps.socialVoiceOverrides.containsKey("default_social_channel_ids")
                         && configuredChannelIds.isEmpty();
                 if (!skipBecauseNoneSelected) {
-                    socialService.autoSharePostIfNotExists(
+                    int createdSocialCount = socialService.autoSharePostBatch(
                             post.id, post.title, post.excerpt, post.slug, post.image,
-                            effectiveSocialMode, "STORY", snippets,
+                            socialCount, effectiveSocialMode, socialTone, snippets,
                             allowedPlatforms,
                             configuredChannelIds.isEmpty() ? null : configuredChannelIds
                     );
-                    summary.put("socialAutoShared", true);
+                    summary.put("socialAutoShared", createdSocialCount > 0);
+                    summary.put("socialPostsCreated", createdSocialCount);
                 }
             }
         }
@@ -898,6 +931,7 @@ public class AiAutomationService {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
+    private static final Pattern MD_LINKED_IMAGE_PATTERN = Pattern.compile("\\[!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)\\]\\(([^)\\s]+)\\)");
     private static final Pattern MD_IMAGE_PATTERN = Pattern.compile("!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)");
     private static final Pattern MD_LINK_PATTERN = Pattern.compile("\\[([^\\]]+)\\]\\(([^)\\s]+)\\)");
     private static final Pattern MD_BOLD_PATTERN = Pattern.compile("\\*\\*([^*]+)\\*\\*");
@@ -906,10 +940,23 @@ public class AiAutomationService {
 
     private String formatInlineMarkdown(String text) {
         String out = escapeHtml(text);
+        out = MD_LINKED_IMAGE_PATTERN.matcher(out).replaceAll(m -> {
+            String alt = m.group(1);
+            String imgUrl = m.group(2);
+            String linkUrl = m.group(3);
+            boolean isExternal = linkUrl.startsWith("http://") || linkUrl.startsWith("https://");
+            String relAttr = (isExternal && !linkUrl.startsWith(siteUrl))
+                    ? " rel=\"nofollow sponsored noopener\" target=\"_blank\""
+                    : "";
+            return "<a href=\"" + linkUrl + "\"" + relAttr + " title=\"" + alt + "\">"
+                    + "<img src=\"" + imgUrl + "\" alt=\"" + alt + "\" title=\"" + alt
+                    + "\" loading=\"lazy\" decoding=\"async\" width=\"1200\" height=\"675\" class=\"rounded-xl my-4 w-full object-cover\" /></a>";
+        });
         out = MD_IMAGE_PATTERN.matcher(out).replaceAll(m -> {
             String alt = m.group(1);
             String url = m.group(2);
-            return "<img src=\"" + url + "\" alt=\"" + alt + "\" loading=\"lazy\" class=\"rounded-xl my-4 w-full object-cover\" />";
+            return "<img src=\"" + url + "\" alt=\"" + alt + "\" title=\"" + alt
+                    + "\" loading=\"lazy\" decoding=\"async\" width=\"1200\" height=\"675\" class=\"rounded-xl my-4 w-full object-cover\" />";
         });
         out = MD_LINK_PATTERN.matcher(out).replaceAll(m -> {
             String label = m.group(1);
@@ -982,7 +1029,7 @@ public class AiAutomationService {
         return sb.toString();
     }
 
-    private String injectInlineImagesToHtml(String html, List<String> imageUrls, List<String> captions, String brandFallback) {
+    private String injectInlineImagesToHtml(String html, List<String> imageUrls, List<String> captions, String brandFallback, String storeSlug) {
         if (html == null || imageUrls == null || imageUrls.isEmpty()) return html;
         String[] sections = html.split("(?i)(?=<h2>)");
         if (sections.length <= 1) {
@@ -990,7 +1037,7 @@ public class AiAutomationService {
             for (int i = 0; i < imageUrls.size(); i++) {
                 String cap = (i < captions.size() && !captions.get(i).isBlank())
                         ? captions.get(i) : (brandFallback + " — Overview " + (i + 1));
-                appended.append(buildFigureHtml(imageUrls.get(i), cap));
+                appended.append(buildFigureHtml(imageUrls.get(i), cap, brandFallback, storeSlug));
             }
             return appended.toString();
         }
@@ -1006,10 +1053,10 @@ public class AiAutomationService {
                     int insertPos = h2End + 5;
                     out.append(sec, 0, insertPos)
                        .append("\n")
-                       .append(buildFigureHtml(imageUrls.get(imgIdx), cap))
+                       .append(buildFigureHtml(imageUrls.get(imgIdx), cap, brandFallback, storeSlug))
                        .append(sec.substring(insertPos));
                 } else {
-                    out.append(sec).append(buildFigureHtml(imageUrls.get(imgIdx), cap));
+                    out.append(sec).append(buildFigureHtml(imageUrls.get(imgIdx), cap, brandFallback, storeSlug));
                 }
                 imgIdx++;
             } else {
@@ -1019,11 +1066,23 @@ public class AiAutomationService {
         return out.toString();
     }
 
-    private String buildFigureHtml(String imgUrl, String caption) {
+    private String buildFigureHtml(String imgUrl, String caption, String brandFallback, String storeSlug) {
         String safeAlt = escapeHtml(caption);
-        return "<figure class=\"my-6\"><img src=\"" + escapeHtml(imgUrl) + "\" alt=\"" + safeAlt
-                + "\" loading=\"lazy\" class=\"rounded-xl w-full object-cover\" />"
-                + "<figcaption class=\"text-xs text-slate-500 mt-2 text-center\">" + safeAlt + "</figcaption></figure>\n";
+        String safeBrand = escapeHtml(brandFallback != null && !brandFallback.isBlank() ? brandFallback : "Brand");
+        String imgTag = "<img src=\"" + escapeHtml(imgUrl) + "\" alt=\"" + safeAlt + "\" title=\"" + safeAlt
+                + "\" loading=\"lazy\" decoding=\"async\" width=\"1200\" height=\"675\" itemprop=\"contentUrl\""
+                + " class=\"rounded-xl w-full object-cover hover:opacity-95 transition\" />";
+        if (storeSlug != null && !storeSlug.isBlank()) {
+            String safeSlug = escapeHtml(storeSlug);
+            String linkedImg = "<a href=\"/go/" + safeSlug + "\" rel=\"nofollow sponsored noopener\" target=\"_blank\""
+                    + " title=\"Check latest " + safeBrand + " deals\">" + imgTag + "</a>";
+            String captionHtml = "<figcaption itemprop=\"caption\" class=\"text-xs text-slate-500 mt-2 text-center\">"
+                    + safeAlt + " — <a href=\"/stores/" + safeSlug + "\" class=\"text-indigo-600 font-semibold hover:underline\">"
+                    + "View verified " + safeBrand + " deals &rarr;</a></figcaption>";
+            return "<figure itemscope itemtype=\"https://schema.org/ImageObject\" class=\"my-6\">" + linkedImg + captionHtml + "</figure>\n";
+        }
+        return "<figure itemscope itemtype=\"https://schema.org/ImageObject\" class=\"my-6\">" + imgTag
+                + "<figcaption itemprop=\"caption\" class=\"text-xs text-slate-500 mt-2 text-center\">" + safeAlt + "</figcaption></figure>\n";
     }
 
     private void dispatchToSharedResearch(AiAutomationJobEntity job, String jobType, int priority, String actionTag) {

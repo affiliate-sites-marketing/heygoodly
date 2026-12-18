@@ -33,6 +33,14 @@ import {
   Eye,
   LayoutDashboard,
   FileText,
+  Store,
+  Heart,
+  MessageCircle,
+  Bookmark,
+  Smartphone,
+  Pencil,
+  CalendarDays,
+  List,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import { POSTIZ_PUBLIC_URL } from '@/constants/site';
@@ -43,6 +51,7 @@ import Pagination from '@/components/admin/Pagination';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import PostizPlatformSetupGuide from '@/components/admin/PostizPlatformSetupGuide';
+import SocialMobilePhonePreview from './_components/SocialMobilePhonePreview';
 import {
   ChannelFilterMode,
   DEFAULT_EVERGREEN_DAYS,
@@ -134,6 +143,14 @@ interface SitePostOption {
   slug: string;
   excerpt?: string;
   featuredImage?: string;
+  storeId?: number;
+}
+interface SiteStoreOption {
+  id: number;
+  name: string;
+  slug: string;
+  logo?: string;
+  afWebsite?: string;
 }
 
 function getPlatformMeta(platform: string): { badgeBg: string; short: string; charLimit: number } {
@@ -161,7 +178,13 @@ export default function AdminSocialHubPage() {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [posts, setPosts] = useState<SocialPostDetailedRow[]>([]);
   const [sitePosts, setSitePosts] = useState<SitePostOption[]>([]);
+  const [siteStores, setSiteStores] = useState<SiteStoreOption[]>([]);
+  const [pickedStoreId, setPickedStoreId] = useState('');
   const [pickedPostId, setPickedPostId] = useState('');
+  const [batchPostCount, setBatchPostCount] = useState(1);
+  const [selectedSlots, setSelectedSlots] = useState<string[]>(DEFAULT_QUEUE_SLOTS);
+  const [phoneViewMode, setPhoneViewMode] = useState<'edit' | 'preview'>('preview');
+  const [disabledPhones, setDisabledPhones] = useState<string[]>([]);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -201,6 +224,7 @@ export default function AdminSocialHubPage() {
   const [postStatusFilter, setPostStatusFilter] = useState('ALL');
   const [postPage, setPostPage] = useState(1);
   const [postPageSize, setPostPageSize] = useState(10);
+  const [queueViewMode, setQueueViewMode] = useState<'list' | 'timeline'>('list');
 
   // Smart Channel Management state (Tab 3)
   const [channelFilter, setChannelFilter] = useState<ChannelFilterMode>(ChannelFilterMode.ALL);
@@ -231,12 +255,13 @@ export default function AdminSocialHubPage() {
   );
 
   async function loadAll() {
-    const [oRes, chRes, pRes, cRes, spRes] = await Promise.all([
+    const [oRes, chRes, pRes, cRes, spRes, stRes] = await Promise.all([
       apiClient.get('/api/v1/admin/social/overview').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/social/channels').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/social/posts/detailed?size=200').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/social/connection').catch(() => ({ data: { data: null } })),
-      apiClient.get('/api/v1/admin/posts?size=50').catch(() => ({ data: { data: { content: [] } } })),
+      apiClient.get('/api/v1/admin/posts?size=100').catch(() => ({ data: { data: { content: [] } } })),
+      apiClient.get('/api/v1/admin/stores?size=200').catch(() => ({ data: { data: { content: [] } } })),
     ]);
     setOverview(oRes.data?.data ?? null);
     const chList: ChannelRow[] = chRes.data?.data ?? [];
@@ -245,11 +270,15 @@ export default function AdminSocialHubPage() {
     setPosts(pRes.data?.data ?? []);
     const rawPosts = spRes.data?.data?.content ?? spRes.data?.data ?? [];
     setSitePosts(Array.isArray(rawPosts) ? rawPosts : []);
+    const rawStores = stRes.data?.data?.content ?? stRes.data?.data ?? [];
+    setSiteStores(Array.isArray(rawStores) ? rawStores : []);
     const conn = cRes.data?.data;
     if (conn) {
       setApiBaseUrl(conn.apiBaseUrl || '');
       if (Array.isArray(conn.queueTimeSlots) && conn.queueTimeSlots.length > 0) {
-        setQueueSlots([...conn.queueTimeSlots].sort());
+        const sortedSlots = [...conn.queueTimeSlots].sort();
+        setQueueSlots(sortedSlots);
+        setSelectedSlots((prev) => (prev.length === 0 ? sortedSlots : prev));
       }
     }
   }
@@ -482,6 +511,84 @@ export default function AdminSocialHubPage() {
     );
   }
 
+  function pickStore(storeIdStr: string) {
+    setPickedStoreId(storeIdStr);
+    const st = siteStores.find((s) => String(s.id) === storeIdStr);
+    if (!st) return;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    if (!pickedPostId) {
+      setTitle(`${st.name} Review & Verified Deals`);
+      setLinkUrl(st.slug ? `${origin}/store/${st.slug}` : st.afWebsite || '');
+      if (st.logo && parseMediaList().length === 0) {
+        setMediaUrlsText(st.logo);
+      }
+    }
+    notify(
+      isVi
+        ? `Đã chọn Brand "${st.name}" — bạn có thể chọn thêm bài Review thuộc Brand này hoặc bấm AI Viết Nháp!`
+        : `Selected Brand "${st.name}" — pick an article or click AI Draft!`
+    );
+  }
+
+  function toggleSlotChip(slot: string) {
+    setSelectedSlots((prev) => {
+      const exists = prev.includes(slot);
+      const next = exists ? prev.filter((s) => s !== slot) : [...prev, slot].sort();
+      return next.length > 0 ? next : [slot];
+    });
+  }
+
+  /**
+   * Smart Auto-Slot Scheduler:
+   * Picks upcoming slots from selectedSlots; if a slot today has already passed
+   * OR collides (±30m) with an existing scheduled post, automatically rolls to the
+   * exact same slot on the next available day.
+   */
+  function computeAutoScheduleSlots(count: number): Date[] {
+    const activeSlots = (selectedSlots.length > 0 ? selectedSlots : queueSlots).slice().sort();
+    if (activeSlots.length === 0 || count <= 0) return [];
+
+    const nowMs = Date.now();
+    const minFutureMs = nowMs + 3 * 60_000;
+    const occupiedMs: number[] = posts
+      .filter((row) => row.post.status === SocialPostStatus.SCHEDULED && row.post.scheduledAt)
+      .map((row) => new Date(row.post.scheduledAt!).getTime())
+      .filter((ms) => !Number.isNaN(ms) && ms > nowMs - 60 * 60_000);
+
+    const results: Date[] = [];
+    const base = new Date();
+    base.setSeconds(0, 0);
+
+    for (let dayOffset = 0; dayOffset < 60 && results.length < count; dayOffset++) {
+      for (const slot of activeSlots) {
+        if (results.length >= count) break;
+        const [hh, mm] = slot.split(':').map((n) => Number(n));
+        if (Number.isNaN(hh) || Number.isNaN(mm)) continue;
+        const candidate = new Date(base);
+        candidate.setDate(base.getDate() + dayOffset);
+        candidate.setHours(hh, mm, 0, 0);
+        const candMs = candidate.getTime();
+        if (candMs < minFutureMs) continue;
+        const hasCollision = occupiedMs.some((occ) => Math.abs(occ - candMs) < 30 * 60_000);
+        if (hasCollision) continue;
+        results.push(candidate);
+        occupiedMs.push(candMs);
+      }
+    }
+    return results;
+  }
+
+  function formatSmartSlotLabel(d: Date): string {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((dStart - todayStart) / 86_400_000);
+    const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    if (diffDays === 0) return `${hhmm} ${isVi ? 'Hôm nay' : 'Today'}`;
+    if (diffDays === 1) return `${hhmm} ${isVi ? 'Ngày mai' : 'Tomorrow'}`;
+    return `${hhmm} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
   function pickSitePost(postIdStr: string) {
     const picked = sitePosts.find((p) => String(p.id) === postIdStr);
     if (!picked) return;
@@ -577,12 +684,19 @@ export default function AdminSocialHubPage() {
 
   async function handlePublish(e: FormEvent) {
     e.preventDefault();
-    if (selectedIds.length === 0) {
+    const effectiveChannelIds = selectedIds.filter((id) => {
+      const ch = activeReadyChannels.find((c) => c.id === id);
+      if (!ch) return false;
+      return !disabledPhones.includes((ch.platform || '').toLowerCase());
+    });
+    if (effectiveChannelIds.length === 0) {
       notify(t('Please select at least 1 active social channel first.'), 'err');
       return;
     }
     if (publishMode !== SocialPublishMode.DRAFT) {
-      const missingMedia = getMissingMediaPlatforms();
+      const missingMedia = getMissingMediaPlatforms().filter(
+        (p) => !disabledPhones.includes(p.toLowerCase())
+      );
       if (missingMedia.length > 0) {
         notify(
           isVi
@@ -595,24 +709,37 @@ export default function AdminSocialHubPage() {
     }
     setPublishing(true);
     try {
-      await apiClient.post('/api/v1/admin/social/posts', {
-        sourceType: SocialSourceType.MANUAL,
-        baseCaption: captions.facebook || title,
-        tonePreset,
-        firstComment,
-        firstCommentDelayMinutes: firstCommentDelay,
-        threadParts: threadParts.filter((s) => s.trim()),
-        mediaType,
-        mediaUrls: parseMediaList(),
-        linkUrl,
-        publishMode,
-        usePostizSlot,
-        evergreenEnabled,
-        evergreenIntervalDays: evergreenDays,
-        channelIds: selectedIds,
-        customCaptionsByPlatform: captions,
-        customMediaByPlatform: platformMedia,
-      });
+      const totalToCreate = publishMode === SocialPublishMode.NOW ? 1 : Math.max(1, batchPostCount);
+      const plannedDates =
+        publishMode === SocialPublishMode.QUEUE || publishMode === SocialPublishMode.SCHEDULE
+          ? computeAutoScheduleSlots(totalToCreate)
+          : [];
+      const toneCycle = [tonePreset, SocialTonePreset.REVIEW_HONEST, SocialTonePreset.DEAL_ALERT, SocialTonePreset.STORY];
+
+      for (let i = 0; i < totalToCreate; i++) {
+        const slotDate = plannedDates[i];
+        const useExplicitSchedule = Boolean(slotDate) && (publishMode === SocialPublishMode.QUEUE || publishMode === SocialPublishMode.SCHEDULE);
+        await apiClient.post('/api/v1/admin/social/posts', {
+          sourceType: SocialSourceType.MANUAL,
+          baseCaption: captions.facebook || title,
+          tonePreset: i === 0 ? tonePreset : toneCycle[i % toneCycle.length],
+          firstComment,
+          firstCommentDelayMinutes: firstCommentDelay,
+          threadParts: threadParts.filter((s) => s.trim()),
+          mediaType,
+          mediaUrls: parseMediaList(),
+          linkUrl,
+          publishMode: useExplicitSchedule ? SocialPublishMode.SCHEDULE : publishMode,
+          scheduledAt: useExplicitSchedule ? slotDate.toISOString() : null,
+          usePostizSlot: !useExplicitSchedule && usePostizSlot,
+          evergreenEnabled,
+          evergreenIntervalDays: evergreenDays,
+          channelIds: effectiveChannelIds,
+          customCaptionsByPlatform: captions,
+          customMediaByPlatform: platformMedia,
+        });
+      }
+
       setTitle('');
       setSummary('');
       notify(
@@ -620,7 +747,9 @@ export default function AdminSocialHubPage() {
           ? isVi
             ? 'Đã gửi đăng bài! Link bài viết trên MXH sẽ tự hiện sau vài giây.'
             : 'Published! Live social post links will appear automatically in a few seconds.'
-          : t('Post added to multi-channel publishing queue!')
+          : isVi
+          ? `Đã tự động xếp lịch ${totalToCreate} bài vào các khung giờ trống không trùng lặp!`
+          : `Scheduled ${totalToCreate} post(s) into non-overlapping slots!`
       );
       setTab(SocialTab.QUEUE);
       await loadAll();
@@ -1210,303 +1339,468 @@ export default function AdminSocialHubPage() {
             </div>
           )}
 
-          {/* Step 2: Source Article / Quick AI Fill */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-            {sitePosts.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-slate-100">
-                <span className="text-[11px] font-black text-indigo-700 uppercase shrink-0">
-                  {isVi ? 'Chọn nhanh bài trên web:' : 'Quick pick article:'}
-                </span>
-                <div className="flex-1 min-w-60">
-                  <AdminSearchableSelect
-                    value={pickedPostId}
-                    onChange={(val) => { setPickedPostId(val); pickSitePost(val); }}
-                    placeholder={isVi ? '-- Chọn bài viết để tự điền Tiêu đề, Link & Ảnh --' : '-- Pick an article to auto-fill --'}
-                    options={sitePosts.map((sp) => ({ value: String(sp.id), label: `#${sp.id} — ${sp.title}` }))}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={generate4Tones}
-                  disabled={generating || !title.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer disabled:opacity-50"
-                >
-                  <Sparkles size={14} />{' '}
-                  {generating
-                    ? isVi ? 'AI đang viết nháp...' : 'AI Drafting...'
-                    : isVi ? 'AI Viết Nháp (Chưa đăng)' : 'AI Draft Captions (No Auto-Post)'}
-                </button>
-              </div>
-            )}
+          {/* ==================== ROW 1: CAMPAIGN SETUP, MEDIA & SMART AUTO-SLOT ==================== */}
+          {(() => {
+            const selectedStoreObj = siteStores.find((s) => String(s.id) === pickedStoreId);
+            const filteredPosts = selectedStoreObj
+              ? sitePosts.filter(
+                  (sp) =>
+                    sp.storeId === selectedStoreObj.id ||
+                    sp.title.toLowerCase().includes(selectedStoreObj.name.toLowerCase())
+                )
+              : sitePosts;
+            const postOptionsSource = filteredPosts.length > 0 ? filteredPosts : sitePosts;
+            const plannedSlots = computeAutoScheduleSlots(
+              publishMode === SocialPublishMode.NOW ? 1 : batchPostCount
+            );
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <input
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t('Article / Deal Title *')}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
-              />
-              <input
-                value={linkUrl}
-                onChange={(e) => setLinkUrl(e.target.value)}
-                placeholder={t('Article URL (auto-appends ?sp_id=...)')}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
-              />
-            </div>
+            return (
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                {/* 1A: Brand + Review Article + Tone + Single Primary AI Draft Button */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="md:col-span-3">
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1 flex items-center gap-1">
+                      <Store size={11} className="text-indigo-600" />
+                      {isVi ? '1. Chọn Brand (Store)' : '1. Select Brand'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={pickedStoreId}
+                      onChange={pickStore}
+                      placeholder={isVi ? '-- Tất cả Brand --' : '-- All Brands --'}
+                      options={[
+                        { value: '', label: isVi ? 'Tất cả Brand' : 'All Brands' },
+                        ...siteStores.map((st) => ({ value: String(st.id), label: st.name })),
+                      ]}
+                    />
+                  </div>
 
-            <div className="flex flex-wrap gap-2.5 items-center">
-              <input
-                value={summary}
-                onChange={(e) => setSummary(e.target.value)}
-                placeholder={t('Short summary (optional)...')}
-                className="flex-1 min-w-52 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
-              />
-              <div className="w-44">
-                <AdminSearchableSelect
-                  value={tonePreset}
-                  onChange={setTonePreset}
-                  searchable={false}
-                  options={[
-                    { value: 'STORY', label: isVi ? 'Giọng kể chuyện' : 'Storytelling Tone' },
-                    { value: 'DEAL_ALERT', label: isVi ? 'Săn Deal khẩn cấp' : 'Urgent Deal Alert' },
-                    { value: 'REVIEW_HONEST', label: isVi ? 'Review chân thực' : 'Honest Review' },
-                  ]}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={generate4Tones}
-                disabled={generating || !title.trim()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer disabled:opacity-50"
-              >
-                <Sparkles size={14} /> {generating ? t('AI Writing...') : isVi ? 'AI viết theo kênh' : 'AI Write Captions'}
-              </button>
-            </div>
+                  <div className="md:col-span-4">
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1 flex items-center gap-1">
+                      <FileText size={11} className="text-blue-600" />
+                      {isVi ? '2. Chọn Bài Review trên Web' : '2. Pick Review Article'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={pickedPostId}
+                      onChange={(val) => {
+                        setPickedPostId(val);
+                        pickSitePost(val);
+                      }}
+                      placeholder={isVi ? '-- Tự điền Tiêu đề, Link & Ảnh --' : '-- Auto-fill Title, Link & Image --'}
+                      options={postOptionsSource.map((sp) => ({
+                        value: String(sp.id),
+                        label: `#${sp.id} — ${sp.title}`,
+                      }))}
+                    />
+                  </div>
 
-            {/* Smart Media Picker Strip (MinIO Library + Stock Photos + Video + Auto Quote Card Fallback) */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-black uppercase text-slate-600 flex items-center gap-1">
-                    <Layers size={12} className="text-indigo-600" />
-                    {isVi ? 'Ảnh / Video dùng chung (tất cả kênh):' : 'Shared Media (all channels):'}
-                  </span>
-                  <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
+                  <div className="md:col-span-2">
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                      {isVi ? '3. Văn phong AI' : '3. Voice / Tone'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={tonePreset}
+                      onChange={setTonePreset}
+                      searchable={false}
+                      options={[
+                        { value: 'STORY', label: isVi ? 'Kể chuyện' : 'Storytelling' },
+                        { value: 'DEAL_ALERT', label: isVi ? 'Săn Deal gấp' : 'Deal Alert' },
+                        { value: 'REVIEW_HONEST', label: isVi ? 'Review thật' : 'Honest Review' },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="md:col-span-3">
                     <button
                       type="button"
-                      onClick={() => setMediaType(SocialMediaType.IMAGE)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
-                        mediaType === SocialMediaType.IMAGE ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500'
-                      }`}
+                      onClick={generate4Tones}
+                      disabled={generating || !title.trim()}
+                      className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs font-black bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer disabled:opacity-50 shadow-xs"
                     >
-                      <ImageIcon size={11} /> {isVi ? 'Ảnh / Carousel' : 'Image'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMediaType(SocialMediaType.VIDEO)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
-                        mediaType === SocialMediaType.VIDEO ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500'
-                      }`}
-                    >
-                      <Video size={11} /> Video
+                      <Sparkles size={14} />
+                      {generating
+                        ? isVi ? 'AI đang viết 4 nền tảng...' : 'AI Writing 4 Platforms...'
+                        : isVi ? 'AI Viết Nháp 4 Nền Tảng' : 'AI Draft All 4 Platforms'}
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openMediaPicker('shared', 'library')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
-                  >
-                    <ImageIcon size={12} /> {isVi ? 'Chọn từ Thư viện MinIO' : 'Pick from MinIO'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openMediaPicker('shared', 'pixabay')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold hover:bg-emerald-100 cursor-pointer"
-                  >
-                    <Sparkles size={12} /> {isVi ? 'Tìm ảnh Stock (Pixabay / Unsplash)' : 'Stock Photos'}
-                  </button>
-                </div>
-              </div>
 
-              {/* Visual Thumbnails of Selected Media */}
-              {parseMediaList().length > 0 ? (
-                <div className="flex flex-wrap gap-2">
-                  {parseMediaList().map((url, idx) => (
-                    <div key={url} className="relative group w-20 h-20 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
-                      {mediaType === 'VIDEO' ? (
-                        <div className="w-full h-full flex flex-col items-center justify-center text-[10px] font-bold text-slate-600 p-1 text-center">
-                          <Video size={18} className="text-indigo-600 mb-0.5" />
-                          Video #{idx + 1}
-                        </div>
-                      ) : (
-                        <img src={url} alt={`Media ${idx + 1}`} className="w-full h-full object-cover" />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeMediaUrl(url)}
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center opacity-90 hover:opacity-100 cursor-pointer"
-                      >
-                        <X size={11} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div
-                  className={`text-[11px] rounded-xl px-3 py-2 border ${
-                    getMissingMediaPlatforms().length > 0
-                      ? 'text-amber-900 bg-amber-50 border-amber-300 font-semibold'
-                      : 'text-slate-500 bg-slate-50 border-dashed border-slate-200'
-                  }`}
-                >
-                  {getMissingMediaPlatforms().length > 0
-                    ? isVi
-                      ? `⚠ Các kênh đang chọn BẮT BUỘC có ảnh/video trước khi đăng: ${getMissingMediaPlatforms().join(', ')}. Chọn ảnh chung ở trên hoặc chọn ảnh riêng cho từng kênh bên dưới.`
-                      : `⚠ Media required before publishing to: ${getMissingMediaPlatforms().join(', ')}. Pick shared media above or custom media per channel below.`
-                    : isVi
-                    ? 'Chưa chọn ảnh/video dùng chung (có thể để trống nếu chỉ đăng Facebook / X / Threads / LinkedIn).'
-                    : 'No shared media selected (optional for text-friendly networks like Facebook, X, Threads, LinkedIn).'}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Step 3: Dynamic Platform Caption Cards with Live Character Limit */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {(() => {
-              const dynamicPlatforms = Array.from(
-                new Set(
-                  activeReadyChannels
-                    .filter((c) => selectedIds.length === 0 || selectedIds.includes(c.id))
-                    .map((c) => c.platform?.trim().toLowerCase())
-                    .filter(Boolean)
-                )
-              );
-              const renderPlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : ['facebook', 'instagram', 'threads', 'tiktok'];
-              return renderPlatforms.map((plat) => {
-                const meta = getPlatformMeta(plat);
-                const val = captions[plat] || '';
-                const overLimit = val.length > meta.charLimit;
-                const needsMedia =
-                  isMediaRequiredPlatform(plat) &&
-                  (platformMedia[plat] || []).length === 0 &&
-                  parseMediaList().length === 0;
-                return (
-                  <div
-                    key={plat}
-                    className={`bg-white border rounded-2xl p-3.5 space-y-2 ${
-                      needsMedia ? 'border-amber-300' : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${meta.badgeBg}`}>
-                          {meta.short}
-                        </span>
-                        <span className="text-xs font-black uppercase text-slate-700">{plat}</span>
-                        {needsMedia && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[9px] font-black">
-                            {isVi ? 'Bắt buộc ảnh/video' : 'Media required'}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-[10px] font-mono font-bold ${
-                          overLimit ? 'text-rose-600' : 'text-slate-400'
-                        }`}
-                      >
-                        {val.length} / {meta.charLimit}
-                      </span>
-                    </div>
-                    <textarea
-                      rows={3}
-                      value={val}
-                      onChange={(e) => setCaptions({ ...captions, [plat]: e.target.value })}
-                      placeholder={isVi ? `Nội dung riêng cho ${plat}...` : `Caption for ${plat}...`}
-                      className={`w-full text-xs bg-slate-50 border rounded-xl p-2.5 ${
-                        overLimit ? 'border-rose-400' : 'border-slate-200'
-                      }`}
+                {/* 1B: Title, Affiliate Link & Brief */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="md:col-span-4">
+                    <input
+                      required
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder={t('Article / Deal Title *')}
+                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
                     />
-                    {/* Per-Platform Custom Media Override (or inherit Shared Media) */}
-                    <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className={`text-[10px] font-bold ${needsMedia ? 'text-amber-700' : 'text-slate-500'}`}>
-                          {(platformMedia[plat] || []).length > 0
-                            ? isVi
-                              ? `Ảnh riêng (${platformMedia[plat].length})`
-                              : `Custom media (${platformMedia[plat].length})`
-                            : parseMediaList().length > 0
-                            ? isVi
-                              ? `Đang dùng ảnh chung (${parseMediaList().length})`
-                              : `Using shared media (${parseMediaList().length})`
-                            : needsMedia
-                            ? isVi
-                              ? '⚠ Thiếu ảnh/video bắt buộc'
-                              : '⚠ Media required'
-                            : isVi
-                            ? 'Không bắt buộc ảnh'
-                            : 'Media optional'}
+                  </div>
+                  <div className="md:col-span-4">
+                    <input
+                      value={linkUrl}
+                      onChange={(e) => setLinkUrl(e.target.value)}
+                      placeholder={t('Article URL (auto-appends ?sp_id=...)')}
+                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                    />
+                  </div>
+                  <div className="md:col-span-4">
+                    <input
+                      value={summary}
+                      onChange={(e) => setSummary(e.target.value)}
+                      placeholder={isVi ? 'Brief / Ý chính, điểm nhấn ưu đãi (tùy chọn)...' : 'Campaign brief / key angles (optional)...'}
+                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                    />
+                  </div>
+                </div>
+
+                {/* 1C: Shared Media Library + Post Count + Smart Auto-Slot Scheduler */}
+                <div className="pt-3 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* Left 6 cols: Shared Media Picker */}
+                  <div className="lg:col-span-6 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-black uppercase text-slate-600 flex items-center gap-1">
+                          <Layers size={12} className="text-indigo-600" />
+                          {isVi ? 'Kho Ảnh / Video dùng chung' : 'Shared Media'}
                         </span>
-                        <div className="flex items-center gap-1">
-                          {(platformMedia[plat] || []).length > 0 && (
+                        <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setMediaType(SocialMediaType.IMAGE)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                              mediaType === SocialMediaType.IMAGE ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500'
+                            }`}
+                          >
+                            <ImageIcon size={10} /> {isVi ? 'Ảnh' : 'Image'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMediaType(SocialMediaType.VIDEO)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                              mediaType === SocialMediaType.VIDEO ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500'
+                            }`}
+                          >
+                            <Video size={10} /> Video
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openMediaPicker('shared', 'library')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
+                        >
+                          <ImageIcon size={11} /> MinIO
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openMediaPicker('shared', 'pixabay')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <Sparkles size={11} /> Stock
+                        </button>
+                      </div>
+                    </div>
+
+                    {parseMediaList().length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {parseMediaList().map((url, idx) => (
+                          <div key={url} className="relative group w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                            {mediaType === 'VIDEO' ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center text-[10px] font-bold text-slate-600 p-1 text-center">
+                                <Video size={16} className="text-indigo-600 mb-0.5" />
+                                #{idx + 1}
+                              </div>
+                            ) : (
+                              <img src={url} alt={`Media ${idx + 1}`} className="w-full h-full object-cover" />
+                            )}
                             <button
                               type="button"
-                              onClick={() =>
-                                setPlatformMedia((prev) => {
-                                  const copy = { ...prev };
-                                  delete copy[plat];
-                                  return copy;
-                                })
-                              }
-                              className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold hover:bg-slate-200 cursor-pointer"
+                              onClick={() => removeMediaUrl(url)}
+                              className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center opacity-90 hover:opacity-100 cursor-pointer"
                             >
-                              {isVi ? 'Dùng ảnh chung' : 'Use shared'}
+                              <X size={10} />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openMediaPicker(plat, 'library')}
-                            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold hover:bg-indigo-100 cursor-pointer"
-                          >
-                            <Plus size={10} /> {isVi ? 'Ảnh riêng (MinIO)' : 'MinIO'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openMediaPicker(plat, 'pixabay')}
-                            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-bold hover:bg-emerald-100 cursor-pointer"
-                          >
-                            <Plus size={10} /> Stock
-                          </button>
-                        </div>
+                          </div>
+                        ))}
                       </div>
-                      {(platformMedia[plat] || []).length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {(platformMedia[plat] || []).map((url, idx) => (
-                            <div
-                              key={url}
-                              className="relative w-14 h-14 rounded-lg overflow-hidden border border-indigo-200 bg-slate-100"
+                    ) : (
+                      <div
+                        className={`text-[11px] rounded-xl px-3 py-2 border ${
+                          getMissingMediaPlatforms().length > 0
+                            ? 'text-amber-900 bg-amber-50 border-amber-300 font-semibold'
+                            : 'text-slate-500 bg-slate-50 border-dashed border-slate-200'
+                        }`}
+                      >
+                        {getMissingMediaPlatforms().length > 0
+                          ? isVi
+                            ? `⚠ Bắt buộc có ảnh/video cho: ${getMissingMediaPlatforms().join(', ')}. Chọn từ MinIO/Stock ở trên hoặc chọn riêng trên từng điện thoại.`
+                            : `⚠ Media required for: ${getMissingMediaPlatforms().join(', ')}.`
+                          : isVi
+                          ? 'Chưa chọn ảnh chung — bạn có thể chọn từ MinIO / Stock hoặc gắn ảnh riêng trên từng màn hình điện thoại bên dưới.'
+                          : 'No shared media yet — pick from MinIO/Stock or attach directly per phone mockup below.'}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right 6 cols: Publish Now vs Smart Auto-Slot Scheduler */}
+                  <div className="lg:col-span-6 space-y-2.5 lg:border-l lg:border-slate-100 lg:pl-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setPublishMode(SocialPublishMode.NOW)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-colors ${
+                            publishMode === SocialPublishMode.NOW
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <Send size={10} /> {isVi ? 'Đăng ngay' : 'Publish Now'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPublishMode(SocialPublishMode.QUEUE)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-colors ${
+                            publishMode === SocialPublishMode.QUEUE || publishMode === SocialPublishMode.SCHEDULE
+                              ? 'bg-indigo-600 text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <CalendarDays size={10} /> {isVi ? 'Hẹn lịch tự động' : 'Auto-Schedule'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPublishMode(SocialPublishMode.DRAFT)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-black cursor-pointer transition-colors ${
+                            publishMode === SocialPublishMode.DRAFT
+                              ? 'bg-slate-800 text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {isVi ? 'Lưu nháp' : 'Draft'}
+                        </button>
+                      </div>
+
+                      {publishMode !== SocialPublishMode.NOW && (
+                        <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+                          {[1, 2, 3, 5].map((cnt) => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => setBatchPostCount(cnt)}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-black cursor-pointer transition-colors ${
+                                batchPostCount === cnt
+                                  ? 'bg-brand-primary text-white shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
                             >
-                              <img src={url} alt={`${plat} #${idx + 1}`} className="w-full h-full object-cover" />
-                              <button
-                                type="button"
-                                onClick={() => removePlatformMediaUrl(plat, url)}
-                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer"
-                              >
-                                <X size={9} />
-                              </button>
-                            </div>
+                              {cnt} {isVi ? 'bài' : cnt === 1 ? 'post' : 'posts'}
+                            </button>
                           ))}
                         </div>
                       )}
                     </div>
+
+                    {publishMode === SocialPublishMode.NOW ? (
+                      <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-[11px] text-emerald-900 font-semibold flex items-center justify-between gap-2">
+                        <span>
+                          {isVi
+                            ? '⚡ Chế độ Đăng ngay: Bài sẽ được gửi lên các kênh MXH đã chọn ngay lập tức khi bấm nút Đăng.'
+                            : '⚡ Publish Now: Post will be published immediately to all selected channels when you click Publish.'}
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Toggleable Peak Time Slots */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {Array.from(new Set([...queueSlots, ...selectedSlots])).sort().map((slot) => {
+                            const active = selectedSlots.includes(slot);
+                            return (
+                              <button
+                                key={slot}
+                                type="button"
+                                onClick={() => toggleSlotChip(slot)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-black border transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:border-indigo-300'
+                                }`}
+                              >
+                                <Clock size={10} /> {slot}
+                              </button>
+                            );
+                          })}
+                          <div className="inline-flex items-center gap-1">
+                            <input
+                              type="time"
+                              value={newSlotTime}
+                              onChange={(e) => setNewSlotTime(e.target.value)}
+                              className="h-7 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg px-1.5"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const clean = newSlotTime.trim();
+                                if (/^\d{2}:\d{2}$/.test(clean)) {
+                                  addQueueSlot(clean);
+                                  setSelectedSlots((prev) => Array.from(new Set([...prev, clean])).sort());
+                                }
+                              }}
+                              className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                            >
+                              + {isVi ? 'Giờ' : 'Slot'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Live Auto-Resolved Schedule Preview */}
+                        {plannedSlots.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <span className="text-[10px] font-bold text-emerald-700">
+                              {isVi ? 'Lịch dự kiến (trùng tự sang ngày mai):' : 'Auto-schedule:'}
+                            </span>
+                            {plannedSlots.map((d, i) => (
+                              <span
+                                key={d.toISOString()}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold"
+                              >
+                                {isVi ? `Bài ${i + 1}:` : `#${i + 1}:`} {formatSmartSlotLabel(d)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
-                );
-              });
-            })()}
-          </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* ==================== ROW 2: DYNAMIC MOBILE PHONE MOCKUPS (ONLY SELECTED POSTIZ CHANNELS) ==================== */}
+          {(() => {
+            const hasConnectedChannels = activeReadyChannels.length > 0;
+            const selectedChannelPlatforms = Array.from(
+              new Set(
+                activeReadyChannels
+                  .filter((c) => selectedIds.includes(c.id))
+                  .map((c) => c.platform?.trim().toLowerCase())
+                  .filter((p): p is string => Boolean(p))
+              )
+            );
+            const renderPlatforms = hasConnectedChannels
+              ? selectedChannelPlatforms
+              : ['facebook', 'instagram', 'threads', 'tiktok'];
+
+            const gridColsClass =
+              renderPlatforms.length === 1
+                ? 'grid-cols-1 max-w-sm mx-auto'
+                : renderPlatforms.length === 2
+                ? 'grid-cols-1 md:grid-cols-2 max-w-3xl mx-auto'
+                : renderPlatforms.length === 3
+                ? 'grid-cols-1 md:grid-cols-3'
+                : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4';
+
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-black text-slate-800">
+                    <Smartphone size={15} className="text-brand-primary" />
+                    {hasConnectedChannels
+                      ? isVi
+                        ? `Xem trước & Chỉnh sửa trên Điện thoại (${renderPlatforms.length} kênh đã chọn)`
+                        : `Live Mobile Preview & Editor (${renderPlatforms.length} selected)`
+                      : isVi
+                      ? 'Xem trước mẫu 4 Màn hình Điện thoại (Chưa kết nối Postiz)'
+                      : 'Demo Mobile Preview (Connect Postiz to sync live channels)'}
+                  </div>
+                  <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setPhoneViewMode('edit')}
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                        phoneViewMode === 'edit' ? 'bg-brand-primary text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Pencil size={11} /> {isVi ? 'Chỉnh sửa trực tiếp' : 'Live Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPhoneViewMode('preview')}
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                        phoneViewMode === 'preview' ? 'bg-brand-primary text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Eye size={11} /> {isVi ? 'Xem như App điện thoại' : 'Phone Preview'}
+                    </button>
+                  </div>
+                </div>
+
+                {hasConnectedChannels && renderPlatforms.length === 0 ? (
+                  <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
+                    <Smartphone size={28} className="mx-auto text-slate-300" />
+                    <div className="text-xs font-bold text-slate-600">
+                      {isVi
+                        ? 'Hãy bấm chọn ít nhất 1 kênh MXH ở thanh phía trên để hiện màn hình điện thoại xem trước & soạn bài.'
+                        : 'Select at least 1 social channel above to preview & edit its mobile post.'}
+                    </div>
+                  </div>
+                ) : (
+                  <div className={`grid gap-4 ${gridColsClass}`}>
+                    {renderPlatforms.map((plat) => {
+                      const meta = getPlatformMeta(plat);
+                      const val = captions[plat] || '';
+                      const customImgs = platformMedia[plat] || [];
+                      const sharedImgs = parseMediaList();
+                      const effectiveImgs = customImgs.length > 0 ? customImgs : sharedImgs;
+                      const needsMedia = isMediaRequiredPlatform(plat) && effectiveImgs.length === 0;
+                      const matchedChannel = activeReadyChannels.find(
+                        (c) => selectedIds.includes(c.id) && (c.platform || '').toLowerCase() === plat
+                      );
+                      const handleName = matchedChannel?.name || `${plat.charAt(0).toUpperCase() + plat.slice(1)} Official`;
+
+                      return (
+                        <SocialMobilePhonePreview
+                          key={plat}
+                          platform={plat}
+                          handleName={handleName}
+                          caption={val}
+                          onCaptionChange={(next) => setCaptions({ ...captions, [plat]: next })}
+                          charLimit={meta.charLimit}
+                          mediaUrls={effectiveImgs}
+                          hasCustomMedia={customImgs.length > 0}
+                          mediaType={mediaType}
+                          needsMedia={needsMedia}
+                          linkUrl={linkUrl}
+                          title={title}
+                          firstComment={firstComment}
+                          viewMode={phoneViewMode}
+                          isVi={isVi}
+                          hasConnectedChannels={hasConnectedChannels}
+                          onRemoveChannel={() => {
+                            const idsOfPlatform = activeReadyChannels
+                              .filter((c) => (c.platform || '').toLowerCase() === plat)
+                              .map((c) => c.id);
+                            setSelectedIds((prev) => prev.filter((id) => !idsOfPlatform.includes(id)));
+                          }}
+                          onOpenMinio={() => openMediaPicker(plat, 'library')}
+                          onOpenStock={() => openMediaPicker(plat, 'pixabay')}
+                          onResetMedia={() =>
+                            setPlatformMedia((prev) => {
+                              const copy = { ...prev };
+                              delete copy[plat];
+                              return copy;
+                            })
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Step 4: Clean Publish Bar + Collapsible Pro Options */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
@@ -1816,11 +2110,41 @@ export default function AdminSocialHubPage() {
                       ]}
                     />
                   </div>
-                  <span className="ml-auto text-xs font-bold text-slate-500">
-                    {filteredPosts.length} / {posts.length} {isVi ? 'bài' : 'posts'}
-                  </span>
+                  <div className="ml-auto flex items-center gap-2.5">
+                    <span className="text-xs font-bold text-slate-500">
+                      {filteredPosts.length} / {posts.length} {isVi ? 'bài' : 'posts'}
+                    </span>
+                    <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setQueueViewMode('list')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          queueViewMode === 'list'
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <List size={13} />
+                        {isVi ? 'Danh sách' : 'List'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQueueViewMode('timeline')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          queueViewMode === 'timeline'
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <CalendarDays size={13} />
+                        Timeline
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
+                {queueViewMode === 'list' ? (
+                <>
                 <AdminTableShell
                   columns={[
                     { label: 'sp_id' },
@@ -1996,6 +2320,343 @@ export default function AdminSocialHubPage() {
                     pageSizeOptions={[10, 20, 30, 50]}
                     itemName={isVi ? 'bài đăng' : 'posts'}
                   />
+                )}
+                </>
+                ) : (
+                  (() => {
+                    if (filteredPosts.length === 0) {
+                      return (
+                        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
+                          <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                            <CalendarDays size={22} />
+                          </div>
+                          <div className="text-sm font-bold text-slate-800">
+                            {isVi ? 'Chưa có bài đăng nào trên Timeline' : 'No posts on the Timeline yet'}
+                          </div>
+                          <p className="text-xs text-slate-500 max-w-md mx-auto">
+                            {isVi
+                              ? 'Hãy sang Tab Soạn & Đăng bài để lên lịch tự động hoặc đăng ngay lên các kênh MXH.'
+                              : 'Switch to Compose & Publish to schedule or publish posts to your social channels.'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setTab(SocialTab.COMPOSE)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
+                          >
+                            <PenSquare size={13} />
+                            {isVi ? 'Soạn & Lên lịch ngay' : 'Compose & Schedule'}
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    const today = new Date();
+                    const toDateKey = (d: Date) =>
+                      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    const todayKey = toDateKey(today);
+                    const tomorrow = new Date(today);
+                    tomorrow.setDate(tomorrow.getDate() + 1);
+                    const tomorrowKey = toDateKey(tomorrow);
+                    const yesterday = new Date(today);
+                    yesterday.setDate(yesterday.getDate() - 1);
+                    const yesterdayKey = toDateKey(yesterday);
+
+                    const groupsMap = new Map<string, { dateObj: Date | null; items: SocialPostDetailedRow[] }>();
+                    for (const item of filteredPosts) {
+                      const rawTs = item.post.scheduledAt || item.post.createdAt;
+                      const d = rawTs ? new Date(rawTs) : null;
+                      const validDate = d && !Number.isNaN(d.getTime()) ? d : null;
+                      const key = validDate ? toDateKey(validDate) : 'UNSCHEDULED';
+                      const existing = groupsMap.get(key);
+                      if (existing) {
+                        existing.items.push(item);
+                      } else {
+                        groupsMap.set(key, { dateObj: validDate, items: [item] });
+                      }
+                    }
+
+                    // Sort date groups descending (upcoming/newest days first); within each day sort ascending by HH:mm
+                    const sortedGroups = Array.from(groupsMap.entries())
+                      .sort(([kA], [kB]) => {
+                        if (kA === 'UNSCHEDULED') return 1;
+                        if (kB === 'UNSCHEDULED') return -1;
+                        return kB.localeCompare(kA);
+                      })
+                      .map(([key, group]) => ({
+                        key,
+                        dateObj: group.dateObj,
+                        items: [...group.items].sort((a, b) => {
+                          const tA = new Date(a.post.scheduledAt || a.post.createdAt || 0).getTime();
+                          const tB = new Date(b.post.scheduledAt || b.post.createdAt || 0).getTime();
+                          return tA - tB;
+                        }),
+                      }));
+
+                    const formatDayLabel = (key: string, d: Date | null) => {
+                      if (!d || key === 'UNSCHEDULED') {
+                        return isVi ? 'Chưa có lịch cụ thể' : 'Unscheduled';
+                      }
+                      const dateStr = d.toLocaleDateString(isVi ? 'vi-VN' : 'en-US', {
+                        weekday: 'short',
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                      });
+                      if (key === todayKey) return isVi ? `Hôm nay · ${dateStr}` : `Today · ${dateStr}`;
+                      if (key === tomorrowKey) return isVi ? `Ngày mai · ${dateStr}` : `Tomorrow · ${dateStr}`;
+                      if (key === yesterdayKey) return isVi ? `Hôm qua · ${dateStr}` : `Yesterday · ${dateStr}`;
+                      return dateStr;
+                    };
+
+                    const getDotClass = (status: string) => {
+                      if (status === SocialPostStatus.PUBLISHED) return 'bg-emerald-500 ring-emerald-100';
+                      if (status === SocialPostStatus.SCHEDULED || status === 'QUEUED')
+                        return 'bg-indigo-500 ring-indigo-100';
+                      if (status === SocialPostStatus.FAILED || status === SocialPostStatus.PARTIAL)
+                        return 'bg-rose-500 ring-rose-100';
+                      return 'bg-slate-400 ring-slate-100';
+                    };
+
+                    const getStatusBadgeClass = (status: string) => {
+                      if (status === SocialPostStatus.PUBLISHED)
+                        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                      if (status === SocialPostStatus.SCHEDULED || status === 'QUEUED')
+                        return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+                      if (status === SocialPostStatus.FAILED || status === SocialPostStatus.PARTIAL)
+                        return 'bg-rose-50 text-rose-700 border-rose-200';
+                      return 'bg-slate-100 text-slate-600 border-slate-200';
+                    };
+
+                    return (
+                      <div className="space-y-5">
+                        {sortedGroups.map((group) => (
+                          <div key={group.key} className="space-y-3">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${
+                                  group.key === todayKey
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : group.key === tomorrowKey
+                                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                    : 'bg-white text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                <CalendarDays size={13} />
+                                {formatDayLabel(group.key, group.dateObj)}
+                              </span>
+                              <span className="text-[11px] font-bold text-slate-500">
+                                {group.items.length} {isVi ? 'bài' : 'posts'}
+                              </span>
+                              <div className="flex-1 h-px bg-slate-200" />
+                            </div>
+
+                            <div className="relative pl-7 space-y-3 before:content-[''] before:absolute before:left-[11px] before:top-3 before:bottom-3 before:w-0.5 before:bg-slate-200">
+                              {group.items.map(({ post: p, targets }) => {
+                                const ts = p.scheduledAt || p.createdAt;
+                                const timeLabel = ts
+                                  ? new Date(ts).toLocaleTimeString(isVi ? 'vi-VN' : 'en-US', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      hour12: false,
+                                    })
+                                  : '--:--';
+                                const thumb = p.mediaUrls && p.mediaUrls.length > 0 ? p.mediaUrls[0] : null;
+                                return (
+                                  <div
+                                    key={p.id}
+                                    className="relative bg-white border border-slate-200 rounded-2xl p-3.5 hover:border-indigo-300 transition shadow-xs"
+                                  >
+                                    <span
+                                      className={`absolute -left-[22px] top-4 w-3 h-3 rounded-full ring-4 ${getDotClass(
+                                        p.status
+                                      )}`}
+                                    />
+
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 font-mono text-xs font-black">
+                                          <Clock size={11} className="text-indigo-600" />
+                                          {timeLabel}
+                                        </span>
+                                        <span className="text-[10px] font-semibold text-slate-400">
+                                          {p.scheduledAt
+                                            ? isVi
+                                              ? 'Lịch đăng'
+                                              : 'Scheduled'
+                                            : isVi
+                                            ? 'Tạo lúc'
+                                            : 'Created'}
+                                        </span>
+                                        <span className="font-mono text-xs font-bold text-slate-500">#{p.id}</span>
+                                        <span
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${getStatusBadgeClass(
+                                            p.status
+                                          )}`}
+                                        >
+                                          {p.status}
+                                        </span>
+                                        {p.sourceType === SocialSourceType.EVERGREEN && (
+                                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-black">
+                                            EVERGREEN
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                                        <span>
+                                          <strong className="text-slate-700">{(p.impressionsCount ?? 0).toLocaleString()}</strong> reach
+                                        </span>
+                                        <span>
+                                          <strong className="text-slate-700">{p.clicksCount}</strong> clicks
+                                        </span>
+                                        <strong className="text-emerald-700">${Number(p.revenueAmount).toFixed(2)}</strong>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex flex-col sm:flex-row gap-3 pt-2.5">
+                                      {thumb && (
+                                        <img
+                                          src={thumb}
+                                          alt=""
+                                          className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-50"
+                                        />
+                                      )}
+                                      <div className="min-w-0 flex-1 space-y-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => setDetailItem({ post: p, targets })}
+                                          className="block w-full text-left text-xs font-semibold text-slate-800 hover:text-indigo-600 line-clamp-2 cursor-pointer"
+                                        >
+                                          {p.baseCaption}
+                                        </button>
+
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          {p.linkUrl && (
+                                            <a
+                                              href={p.linkUrl}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold hover:bg-slate-200"
+                                            >
+                                              {isVi ? 'Bài gốc' : 'Article'} <ExternalLink size={9} />
+                                            </a>
+                                          )}
+                                          {targets.map((tg) =>
+                                            tg.publishedUrl ? (
+                                              <a
+                                                key={tg.id}
+                                                href={tg.publishedUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                title={tg.publishedUrl}
+                                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 text-[10px] font-black hover:bg-emerald-100"
+                                              >
+                                                {tg.platform.toUpperCase()} · {isVi ? 'Xem bài' : 'View'} <ExternalLink size={10} />
+                                              </a>
+                                            ) : (
+                                              <span
+                                                key={tg.id}
+                                                title={tg.errorMessage || ''}
+                                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                                  tg.status === SocialTargetStatus.FAILED
+                                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                                }`}
+                                              >
+                                                {tg.platform.toUpperCase()} · {tg.status}
+                                              </span>
+                                            )
+                                          )}
+                                        </div>
+
+                                        {targets.some((tg) => tg.status === SocialTargetStatus.FAILED && tg.errorMessage) && (
+                                          <div className="space-y-0.5">
+                                            {targets
+                                              .filter((tg) => tg.status === SocialTargetStatus.FAILED && tg.errorMessage)
+                                              .map((tg) => (
+                                                <div key={`tl-err-${tg.id}`} className="text-[10px] text-rose-600 truncate" title={tg.errorMessage}>
+                                                  <strong>{tg.platform.toUpperCase()}:</strong> {tg.errorMessage}
+                                                </div>
+                                              ))}
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      <div className="flex sm:flex-col items-end justify-end gap-1.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => setDetailItem({ post: p, targets })}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                        >
+                                          <Eye size={12} /> {isVi ? 'Chi tiết' : 'Details'}
+                                        </button>
+                                        {p.status !== SocialPostStatus.PUBLISHED ? (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              await apiClient.post(`/api/v1/admin/social/posts/${p.id}/retry`);
+                                              notify(
+                                                isVi
+                                                  ? 'Đã gửi lệnh đăng — link bài trên MXH sẽ tự hiện sau vài giây!'
+                                                  : 'Publishing — live link will appear shortly!'
+                                              );
+                                              await loadAll();
+                                              scheduleAutoLinkRefresh();
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100 cursor-pointer"
+                                          >
+                                            <RotateCcw size={12} />{' '}
+                                            {p.status === SocialPostStatus.PARTIAL
+                                              ? isVi
+                                                ? 'Đăng lại lỗi'
+                                                : 'Retry'
+                                              : isVi
+                                              ? 'Đăng'
+                                              : 'Publish'}
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              await apiClient.post(`/api/v1/admin/social/posts/${p.id}/repost-now`);
+                                              notify(
+                                                isVi
+                                                  ? 'AI đã viết góc nhìn mới & đẩy lịch Evergreen vào Postiz!'
+                                                  : 'Evergreen repost queued in Postiz!'
+                                              );
+                                              await loadAll();
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                          >
+                                            <Repeat size={12} /> Repost
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            await apiClient.delete(`/api/v1/admin/social/posts/${p.id}`);
+                                            notify(
+                                              isVi
+                                                ? 'Đã xóa bài (đồng thời hủy lịch trên Postiz).'
+                                                : 'Deleted locally & cancelled on Postiz.'
+                                            );
+                                            await loadAll();
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+                                        >
+                                          <Trash2 size={12} /> {isVi ? 'Xóa' : 'Delete'}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()
                 )}
               </div>
             );
