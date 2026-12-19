@@ -29,19 +29,27 @@ import {
   X,
   Command,
   Loader2,
+  Bot,
+  Wand2,
+  Share2,
+  Activity,
+  BookOpen,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import { useTheme } from '@/context/ThemeContext';
 import searchService, { type UniversalSearchResult } from '@/services/searchService';
 import { useOsShortcut } from '@/lib/utils/useOsShortcut';
+import { downloadBatchTemplateXlsx } from '@/lib/excelParser';
+import { apiClient } from '@/lib/api/axios-client';
 
 interface CommandItem {
   id: string;
   title: string;
   subtitle?: string;
   keywords?: string;
-  category: 'Operations' | 'CMS & Channels' | 'Security & Settings' | 'Quick Actions' | 'Live Database';
+  category: 'AI & Growth' | 'Operations' | 'CMS & Channels' | 'Security & Settings' | 'Quick Actions' | 'Live Database';
   icon: React.ElementType;
   iconColor: string;
   badge?: string;
@@ -119,6 +127,81 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
           window.open('/', '_blank');
           onClose();
         },
+      },
+      {
+        id: 'quick-download-excel-template',
+        title: locale === 'vi' ? 'Tải file mẫu Excel AI (3 Sheet + Dropdown)' : 'Download AI Batch Excel Template (.xlsx)',
+        subtitle: locale === 'vi' ? 'Brands & Offers + Hướng dẫn + Danh mục thật' : '3-Sheet template with Guide & live Categories',
+        keywords: 'excel xlsx template mau import batch sheet download tai file',
+        category: 'Quick Actions',
+        icon: FileSpreadsheet,
+        iconColor: 'text-emerald-500',
+        badge: 'XLSX',
+        action: async () => {
+          onClose();
+          try {
+            const res = await apiClient.get('/api/v1/admin/categories?size=100');
+            const raw = res.data?.data?.content ?? res.data?.data ?? [];
+            const names = Array.isArray(raw) ? raw.map((c: { name?: string }) => c.name || '').filter(Boolean) : [];
+            downloadBatchTemplateXlsx(names);
+          } catch {
+            downloadBatchTemplateXlsx();
+          }
+        },
+      },
+
+      // AI & Growth
+      {
+        id: 'nav-ai-chat',
+        title: locale === 'vi' ? 'Trợ lý AI (Chat & Cowork Pro)' : 'AI Assistant (Chat & Cowork Pro)',
+        subtitle: '/admin/ai-chat',
+        keywords: 'ai chat cowork pro tro ly agent health score seo audit search web slash command',
+        category: 'AI & Growth',
+        icon: Bot,
+        iconColor: 'text-violet-400',
+        badge: 'Pro',
+        action: () => navigateTo('/admin/ai-chat'),
+      },
+      {
+        id: 'nav-ai-automation',
+        title: locale === 'vi' ? 'AI Viết Bài SEO, Excel & Ví Credit' : 'AI Content Factory, Excel & Credits',
+        subtitle: '/admin/ai-automation',
+        keywords: 'ai viet bai review automation excel csv google sheet credit wallet seo keyword',
+        category: 'AI & Growth',
+        icon: Wand2,
+        iconColor: 'text-indigo-400',
+        badge: 'SEO',
+        action: () => navigateTo('/admin/ai-automation'),
+      },
+      {
+        id: 'nav-social-hub',
+        title: locale === 'vi' ? 'Mạng Xã Hội — Social Hub (Postiz)' : 'Social Hub & Scheduler (Postiz)',
+        subtitle: '/admin/social',
+        keywords: 'social hub mang xa hoi facebook instagram threads tiktok postiz lich dang timeline',
+        category: 'AI & Growth',
+        icon: Share2,
+        iconColor: 'text-sky-400',
+        action: () => navigateTo('/admin/social'),
+      },
+      {
+        id: 'nav-ads-tracking',
+        title: locale === 'vi' ? 'Quảng cáo, S2S Tracking & Link Redirect /r/' : 'Ads Tracking, CAPI & Smart Redirect /r/',
+        subtitle: '/admin/tracking',
+        keywords: 'ads tracking quang cao pixel meta tiktok capi postback s2s redirect link ab test',
+        category: 'AI & Growth',
+        icon: Activity,
+        iconColor: 'text-emerald-400',
+        action: () => navigateTo('/admin/tracking'),
+      },
+      {
+        id: 'nav-user-guide',
+        title: locale === 'vi' ? 'Hướng dẫn sử dụng ProCMS (A→Z)' : 'ProCMS User Guide (A→Z)',
+        subtitle: '/admin/guide',
+        keywords: 'guide huong dan su dung docs handbook manual tro giup help faq',
+        category: 'AI & Growth',
+        icon: BookOpen,
+        iconColor: 'text-amber-400',
+        action: () => navigateTo('/admin/guide'),
       },
 
       // Operations
@@ -432,6 +515,11 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
         id: 'Quick Actions',
         label: locale === 'vi' ? 'Thao tác nhanh' : 'Quick Actions',
         count: commandItems.filter((i) => i.category === 'Quick Actions').length,
+      },
+      {
+        id: 'AI & Growth',
+        label: locale === 'vi' ? 'Tăng trưởng & AI' : 'AI & Growth',
+        count: commandItems.filter((i) => i.category === 'AI & Growth').length,
       },
       {
         id: 'Operations',
