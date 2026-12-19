@@ -125,6 +125,7 @@ public class SocialService implements SocialAttributionPort {
     private final SocialPostRepository postRepo;
     private final SocialPostTargetRepository targetRepo;
     private final PostizClient postizClient;
+    private final DirectMetaPublisher directMetaPublisher;
     private final SocialImageAdapterService imageAdapter;
     private final TelegramNotificationService telegramService;
     private final ObjectMapper objectMapper;
@@ -145,6 +146,7 @@ public class SocialService implements SocialAttributionPort {
             SocialPostRepository postRepo,
             SocialPostTargetRepository targetRepo,
             PostizClient postizClient,
+            DirectMetaPublisher directMetaPublisher,
             SocialImageAdapterService imageAdapter,
             TelegramNotificationService telegramService,
             ObjectMapper objectMapper,
@@ -162,6 +164,7 @@ public class SocialService implements SocialAttributionPort {
         this.postRepo = postRepo;
         this.targetRepo = targetRepo;
         this.postizClient = postizClient;
+        this.directMetaPublisher = directMetaPublisher;
         this.imageAdapter = imageAdapter;
         this.telegramService = telegramService;
         this.objectMapper = objectMapper;
@@ -403,8 +406,11 @@ public class SocialService implements SocialAttributionPort {
                     channelRepo.persist(ch);
                 }
             }
-            // Mark or clean up channels that were removed on Postiz
+            // Mark or clean up Postiz channels that were removed on Postiz (never touch DIRECT_META channels)
             for (SocialChannelEntity existing : channelRepo.listOrdered()) {
+                if (directMetaPublisher.isDirectChannel(existing)) {
+                    continue;
+                }
                 if (conn.id.equals(existing.connectionId)
                         && existing.externalId != null
                         && !fetchedExternalIds.contains(existing.externalId)) {
@@ -414,7 +420,7 @@ public class SocialService implements SocialAttributionPort {
             }
             conn.lastSyncedAt = Instant.now();
             conn.lastStatus = "OK";
-            return channelRepo.listOrdered();
+            return listChannels();
         } catch (Exception e) {
             conn.lastSyncedAt = Instant.now();
             conn.lastStatus = "ERROR";
@@ -423,15 +429,56 @@ public class SocialService implements SocialAttributionPort {
     }
 
     public List<SocialChannelEntity> listChannels() {
-        return channelRepo.listOrdered();
+        return channelRepo.listOrdered().stream().map(this::sanitizeChannelForView).toList();
+    }
+
+    public SocialChannelEntity sanitizeChannelForView(SocialChannelEntity src) {
+        if (src == null) return null;
+        SocialChannelEntity copy = new SocialChannelEntity();
+        copy.id = src.id;
+        copy.connectionId = src.connectionId;
+        copy.externalId = src.externalId;
+        copy.platform = src.platform;
+        copy.name = src.name;
+        copy.handle = src.handle;
+        copy.avatarUrl = src.avatarUrl;
+        copy.status = src.status;
+        copy.active = src.active;
+        copy.defaultAutoShare = src.defaultAutoShare;
+        copy.createdAt = src.createdAt;
+        copy.updatedAt = src.updatedAt;
+        Map<String, Object> safeSettings = new LinkedHashMap<>();
+        if (src.platformSettings != null) {
+            for (Map.Entry<String, Object> e : src.platformSettings.entrySet()) {
+                if ("_encToken".equals(e.getKey()) || "_encRefreshToken".equals(e.getKey()) || "_repliedCommentIds".equals(e.getKey())) continue;
+                safeSettings.put(e.getKey(), e.getValue());
+            }
+        }
+        copy.platformSettings = safeSettings;
+        return copy;
     }
 
     @Transactional
     public SocialChannelEntity saveChannelSettings(Long channelId, Map<String, Object> platformSettings) {
         SocialChannelEntity ch = channelRepo.findById(channelId);
         if (ch == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Social channel not found");
-        ch.platformSettings = platformSettings != null ? new LinkedHashMap<>(platformSettings) : new LinkedHashMap<>();
-        return ch;
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (ch.platformSettings != null) {
+            for (Map.Entry<String, Object> e : ch.platformSettings.entrySet()) {
+                if (e.getKey().startsWith("_") || e.getKey().startsWith("autoReply")) {
+                    merged.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        if (platformSettings != null) {
+            for (Map.Entry<String, Object> e : platformSettings.entrySet()) {
+                if (e.getKey() != null && !e.getKey().startsWith("_")) {
+                    merged.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        ch.platformSettings = merged;
+        return sanitizeChannelForView(ch);
     }
 
     @Transactional
@@ -1420,7 +1467,7 @@ public class SocialService implements SocialAttributionPort {
     private void dispatchPostTargets(SocialPostEntity post) {
         SocialConnectionEntity conn = connRepo.findActive().orElse(null);
         List<SocialPostTargetEntity> targets = targetRepo.listByPostId(post.id);
-        if (conn == null || targets.isEmpty()) {
+        if (targets.isEmpty()) {
             post.status = "FAILED";
             return;
         }
@@ -1442,40 +1489,53 @@ public class SocialService implements SocialAttributionPort {
                 }
             }
 
-            Map<String, Object> mergedSettings = new LinkedHashMap<>();
-            if (ch.platformSettings != null && !ch.platformSettings.isEmpty()) {
-                mergedSettings.putAll(ch.platformSettings);
-            }
-            String platLower = ch.platform != null ? ch.platform.toLowerCase() : "";
-            if ((platLower.contains("pinterest") || platLower.contains("reddit")) && t.utmUrl != null && !t.utmUrl.isBlank()) {
-                mergedSettings.putIfAbsent("link", t.utmUrl);
-            }
-            if ((platLower.contains("youtube") || platLower.contains("pinterest") || platLower.contains("reddit") || platLower.contains("medium") || platLower.contains("devto"))
-                    && post.baseCaption != null && !post.baseCaption.isBlank()) {
-                String firstLine = post.baseCaption.replace("\r\n", "\n").split("\n")[0].trim();
-                if (!firstLine.isBlank()) {
-                    mergedSettings.putIfAbsent("title", firstLine.length() > 95 ? firstLine.substring(0, 92) + "..." : firstLine);
+            String scheduledIso = null;
+            PostizClient.PublishResult res;
+            if (directMetaPublisher.isDirectChannel(ch)) {
+                res = directMetaPublisher.publishPost(
+                        ch,
+                        t.customCaption,
+                        t.customFirstComment,
+                        t.platformMediaUrls
+                );
+            } else {
+                if (conn == null) {
+                    res = new PostizClient.PublishResult(false, 400, null, null, "No active Postiz connection", false);
+                } else {
+                    Map<String, Object> mergedSettings = new LinkedHashMap<>();
+                    if (ch.platformSettings != null && !ch.platformSettings.isEmpty()) {
+                        mergedSettings.putAll(ch.platformSettings);
+                    }
+                    String platLower = ch.platform != null ? ch.platform.toLowerCase() : "";
+                    if ((platLower.contains("pinterest") || platLower.contains("reddit")) && t.utmUrl != null && !t.utmUrl.isBlank()) {
+                        mergedSettings.putIfAbsent("link", t.utmUrl);
+                    }
+                    if ((platLower.contains("youtube") || platLower.contains("pinterest") || platLower.contains("reddit") || platLower.contains("medium") || platLower.contains("devto"))
+                            && post.baseCaption != null && !post.baseCaption.isBlank()) {
+                        String firstLine = post.baseCaption.replace("\r\n", "\n").split("\n")[0].trim();
+                        if (!firstLine.isBlank()) {
+                            mergedSettings.putIfAbsent("title", firstLine.length() > 95 ? firstLine.substring(0, 92) + "..." : firstLine);
+                        }
+                    }
+                    if (post.usePostizSlot && !"NOW".equalsIgnoreCase(post.publishMode)) {
+                        Instant slot = postizClient.findNextSlot(conn.apiBaseUrl, conn.apiKey, ch.externalId);
+                        if (slot != null) scheduledIso = slot.toString();
+                    }
+                    res = postizClient.publishPost(
+                            conn.apiBaseUrl,
+                            conn.apiKey,
+                            ch.externalId,
+                            ch.platform,
+                            t.customCaption,
+                            t.customFirstComment,
+                            post.firstCommentDelayMinutes,
+                            post.threadParts,
+                            t.platformMediaUrls,
+                            scheduledIso,
+                            mergedSettings
+                    );
                 }
             }
-            String scheduledIso = null;
-            if (post.usePostizSlot && !"NOW".equalsIgnoreCase(post.publishMode)) {
-                Instant slot = postizClient.findNextSlot(conn.apiBaseUrl, conn.apiKey, ch.externalId);
-                if (slot != null) scheduledIso = slot.toString();
-            }
-
-            PostizClient.PublishResult res = postizClient.publishPost(
-                    conn.apiBaseUrl,
-                    conn.apiKey,
-                    ch.externalId,
-                    ch.platform,
-                    t.customCaption,
-                    t.customFirstComment,
-                    post.firstCommentDelayMinutes,
-                    post.threadParts,
-                    t.platformMediaUrls,
-                    scheduledIso,
-                    mergedSettings
-            );
             if (res.ok()) {
                 t.status = (scheduledIso != null ? SocialTargetStatus.SCHEDULED : SocialTargetStatus.PUBLISHED).name();
                 t.externalPostId = res.externalPostId();

@@ -22,7 +22,7 @@ public class SettingService {
 
     public record SettingResponse(Map<String, String> settings) {}
 
-    private static final Set<String> SECRET_KEY_FRAGMENTS = Set.of("secret", "password", "api_key", "token", "private", "telegram_", "ads_redirect_");
+    private static final Set<String> SECRET_KEY_FRAGMENTS = Set.of("secret", "password", "api_key", "token", "private", "telegram_", "ads_redirect_", "social_direct_");
     private static final Map<String, String> COUNTRY_TIMEZONES = Map.ofEntries(
             Map.entry("US", "America/New_York"),
             Map.entry("GB", "Europe/London"),

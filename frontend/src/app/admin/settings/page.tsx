@@ -2582,7 +2582,7 @@ export default function AdminSettingsPage() {
                       {t('Telegram Notifications (Per-Site)')}
                     </CardTitle>
                     <CardDescription className="text-xs text-slate-500 mt-0.5">
-                      {`Cấu hình Bot & Nhóm Telegram riêng cho ${SITE_NAME} — nhận cảnh báo Postiz, Đơn hàng Postback, AI/Credit, Liên hệ & Báo cáo 08:00 sáng.`}
+                      {`Cấu hình Bot & Nhóm Telegram riêng cho ${SITE_NAME} — nhận cảnh báo Mạng xã hội, Đơn hàng Postback, AI/Credit, Liên hệ & Báo cáo 08:00 sáng.`}
                     </CardDescription>
                   </div>
                 </div>
@@ -2644,7 +2644,7 @@ export default function AdminSettingsPage() {
                     {
                       key: 'telegram_notify_social',
                       def: 'true',
-                      title: '🚨 Cảnh báo Social / Postiz (Lỗi & Hết hạn)',
+                      title: '🚨 Cảnh báo Mạng Xã Hội (Lỗi & Hết hạn)',
                       desc: 'Báo ngay khi kênh FB/IG/Threads/TikTok bị EXPIRED hoặc bài đăng FAILED.',
                     },
                     {

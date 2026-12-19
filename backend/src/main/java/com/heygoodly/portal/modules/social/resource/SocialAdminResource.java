@@ -5,7 +5,11 @@ import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialConnectionEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
 import com.heygoodly.portal.modules.social.entity.SocialShareRuleEntity;
+import com.heygoodly.portal.modules.social.service.DirectSocialAppService;
+import com.heygoodly.portal.modules.social.service.DirectSocialOAuthService;
+import com.heygoodly.portal.modules.social.service.SocialCommentService;
 import com.heygoodly.portal.modules.social.service.SocialService;
+import io.quarkus.runtime.annotations.RegisterForReflection;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -36,16 +40,35 @@ public class SocialAdminResource {
     public record ChannelSettingsRequest(Map<String, Object> platformSettings) {}
     public record ChannelToggleRequest(boolean active) {}
     public record EvergreenRequest(boolean enabled, Integer intervalDays) {}
+    @RegisterForReflection
+    public record DirectOAuthUrlRequest(String origin) {}
+    @RegisterForReflection
+    public record ConfirmConnectRequest(String sessionId, List<String> externalIds) {}
+    @RegisterForReflection
+    public record ReplyCommentRequest(String message) {}
+    @RegisterForReflection
+    public record SuggestReplyRequest(String customerComment, String lang) {}
+    @RegisterForReflection
+    public record HideCommentRequest(boolean hide) {}
 
     private final SocialService socialService;
+    private final DirectSocialAppService directAppService;
+    private final DirectSocialOAuthService directOAuthService;
+    private final SocialCommentService commentService;
     private final String postizCookieDomain;
 
     @Inject
     public SocialAdminResource(
             SocialService socialService,
+            DirectSocialAppService directAppService,
+            DirectSocialOAuthService directOAuthService,
+            SocialCommentService commentService,
             @ConfigProperty(name = "app.social.postiz-cookie-domain") Optional<String> postizCookieDomain
     ) {
         this.socialService = socialService;
+        this.directAppService = directAppService;
+        this.directOAuthService = directOAuthService;
+        this.commentService = commentService;
         this.postizCookieDomain = postizCookieDomain.map(String::trim).orElse("");
     }
 
@@ -134,6 +157,88 @@ public class SocialAdminResource {
     public ApiResponse<Void> disconnectChannel(@PathParam("id") Long id) {
         socialService.disconnectChannel(id);
         return ApiResponse.ok("Social channel disconnected", null);
+    }
+
+    // ---- Direct Multi-App Management (Facebook / Instagram Standalone — zero restart) ----
+
+    @GET @Path("/direct/apps")
+    public ApiResponse<List<DirectSocialAppService.DirectAppViewDto>> listDirectApps() {
+        return ApiResponse.ok(directAppService.listApps());
+    }
+
+    @POST @Path("/direct/apps")
+    public ApiResponse<DirectSocialAppService.DirectAppViewDto> saveDirectApp(DirectSocialAppService.SaveDirectAppRequest req) {
+        return ApiResponse.ok(directAppService.saveApp(req));
+    }
+
+    @DELETE @Path("/direct/apps/{id}")
+    public ApiResponse<Void> deleteDirectApp(@PathParam("id") String id) {
+        directAppService.deleteApp(id);
+        return ApiResponse.ok("App deleted", null);
+    }
+
+    @POST @Path("/direct/apps/{id}/oauth-url")
+    public ApiResponse<Map<String, Object>> buildDirectOAuthUrl(@PathParam("id") String id, DirectOAuthUrlRequest req) {
+        return ApiResponse.ok(directOAuthService.buildOAuthUrl(id, req != null ? req.origin() : ""));
+    }
+
+    @GET @Path("/direct/pending/{sessionId}")
+    public ApiResponse<List<DirectSocialOAuthService.PendingAccountView>> listPendingDirectAccounts(@PathParam("sessionId") String sessionId) {
+        return ApiResponse.ok(directOAuthService.getPendingAccounts(sessionId));
+    }
+
+    @POST @Path("/direct/connect-accounts")
+    public ApiResponse<List<SocialChannelEntity>> confirmDirectAccounts(ConfirmConnectRequest req) {
+        List<SocialChannelEntity> saved = directOAuthService.confirmConnectAccounts(
+                req != null ? req.sessionId() : null,
+                req != null ? req.externalIds() : List.of()
+        );
+        return ApiResponse.ok(saved.stream().map(socialService::sanitizeChannelForView).toList());
+    }
+
+    // ---- Comment Inbox, AI Reply, Hide Spam & Keyword Auto-Reply ----
+
+    @GET @Path("/targets/{targetId}/comments")
+    public ApiResponse<List<SocialCommentService.SocialCommentDto>> listTargetComments(@PathParam("targetId") Long targetId) {
+        return ApiResponse.ok(commentService.listComments(targetId));
+    }
+
+    @POST @Path("/targets/{targetId}/comments/{commentId}/reply")
+    public ApiResponse<Map<String, Object>> replyTargetComment(
+            @PathParam("targetId") Long targetId,
+            @PathParam("commentId") String commentId,
+            ReplyCommentRequest req
+    ) {
+        return ApiResponse.ok(commentService.replyToComment(targetId, commentId, req != null ? req.message() : ""));
+    }
+
+    @POST @Path("/targets/{targetId}/comments/ai-suggest")
+    public ApiResponse<Map<String, Object>> suggestAiCommentReply(
+            @PathParam("targetId") Long targetId,
+            SuggestReplyRequest req
+    ) {
+        return ApiResponse.ok(commentService.suggestAiReply(
+                targetId,
+                req != null ? req.customerComment() : "",
+                req != null ? req.lang() : "vi"
+        ));
+    }
+
+    @POST @Path("/targets/{targetId}/comments/{commentId}/hide")
+    public ApiResponse<Map<String, Object>> hideTargetComment(
+            @PathParam("targetId") Long targetId,
+            @PathParam("commentId") String commentId,
+            HideCommentRequest req
+    ) {
+        return ApiResponse.ok(commentService.toggleHideComment(targetId, commentId, req != null && req.hide()));
+    }
+
+    @PUT @Path("/channels/{id}/auto-reply")
+    public ApiResponse<SocialChannelEntity> saveChannelAutoReply(
+            @PathParam("id") Long id,
+            SocialCommentService.AutoReplyConfigRequest req
+    ) {
+        return ApiResponse.ok(socialService.sanitizeChannelForView(commentService.saveAutoReplyConfig(id, req)));
     }
 
     @GET @Path("/channels/{id}/options")

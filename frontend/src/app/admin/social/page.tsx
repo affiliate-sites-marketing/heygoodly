@@ -41,6 +41,7 @@ import {
   Pencil,
   CalendarDays,
   List,
+  MessageSquare,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
 import { POSTIZ_PUBLIC_URL } from '@/constants/site';
@@ -50,8 +51,9 @@ import AdminTableShell from '@/components/admin/AdminTableShell';
 import Pagination from '@/components/admin/Pagination';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
-import PostizPlatformSetupGuide from '@/components/admin/PostizPlatformSetupGuide';
 import SocialMobilePhonePreview from './_components/SocialMobilePhonePreview';
+import DirectSocialAppsPanel from './_components/DirectSocialAppsPanel';
+import { SocialCommentsModal, ChannelAutoReplyModal } from './_components/SocialCommentsModal';
 import {
   ChannelFilterMode,
   DEFAULT_EVERGREEN_DAYS,
@@ -248,6 +250,8 @@ export default function AdminSocialHubPage() {
   const [channelSettingKey, setChannelSettingKey] = useState('');
   const [channelSettingVal, setChannelSettingVal] = useState('');
   const [channelOptions, setChannelOptions] = useState<{ id?: string; name?: string }[]>([]);
+  const [commentModalTarget, setCommentModalTarget] = useState<{ targetId: number; channelName: string; platform: string } | null>(null);
+  const [autoReplyChannel, setAutoReplyChannel] = useState<ChannelRow | null>(null);
   const pendingAutoSyncRef = useRef(false);
 
   // Settings state (loaded from backend DB — no hardcoded host)
@@ -375,12 +379,12 @@ export default function AdminSocialHubPage() {
         setNextSlotPreview(new Date(iso).toLocaleString());
         notify(
           isVi
-            ? `Khung giờ trống tiếp theo từ Postiz: ${new Date(iso).toLocaleString()}`
-            : `Next Postiz slot: ${new Date(iso).toLocaleString()}`
+            ? `Khung giờ trống tiếp theo: ${new Date(iso).toLocaleString()}`
+            : `Next available slot: ${new Date(iso).toLocaleString()}`
         );
       }
     } catch {
-      notify(isVi ? 'Không lấy được khung giờ trống từ Postiz.' : 'Could not fetch next slot from Postiz.', 'err');
+      notify(isVi ? 'Không lấy được khung giờ trống tiếp theo.' : 'Could not fetch next available slot.', 'err');
     }
   }
 
@@ -391,12 +395,12 @@ export default function AdminSocialHubPage() {
       const d = res.data?.data ?? {};
       notify(
         isVi
-          ? `Đã đồng bộ ngược ${d.syncedTargets ?? 0} kênh & cập nhật ${d.updatedPosts ?? 0} bài từ Postiz!`
-          : `Synced ${d.syncedTargets ?? 0} targets & updated ${d.updatedPosts ?? 0} posts from Postiz!`
+          ? `Đã đồng bộ tương tác ${d.syncedTargets ?? 0} kênh & cập nhật ${d.updatedPosts ?? 0} bài!`
+          : `Synced ${d.syncedTargets ?? 0} targets & updated ${d.updatedPosts ?? 0} posts!`
       );
       await loadAll();
     } catch {
-      notify(isVi ? 'Đồng bộ trạng thái Postiz thất bại.' : 'Postiz status sync failed.', 'err');
+      notify(isVi ? 'Cập nhật trạng thái tương tác thất bại.' : 'Status sync failed.', 'err');
     } finally {
       setSyncingAnalytics(false);
     }
@@ -940,34 +944,20 @@ export default function AdminSocialHubPage() {
     <div className="space-y-5">
       <AdminPageHeader
         icon={Share2}
-        title={isVi ? 'Mạng Xã Hội (Postiz Hub)' : 'Social Publishing (Postiz Hub)'}
+        title={isVi ? 'Mạng Xã Hội & Auto-Comment' : 'Social Hub & Auto-Comment'}
         description={
           isVi
-            ? 'Quản lý kết nối MXH, soạn bài AI theo từng nền tảng, theo dõi Reach → Click → Doanh thu và tự động đăng lại Evergreen.'
-            : 'Manage social channels, compose AI multi-platform posts, track Reach → Clicks → Revenue, and automate Evergreen reposts.'
+            ? 'Kết nối trực tiếp đa App (FB, IG, Threads, TikTok), soạn bài AI, hẹn lịch khung giờ vàng & tự động trả lời bình luận.'
+            : 'Direct Multi-App publishing (FB, IG, Threads, TikTok), AI captions, smart scheduling & keyword comment auto-reply.'
         }
       >
         <Link
-          href="/admin/social/guide"
-          target="_blank"
-          rel="noreferrer"
+          href="/admin/guide"
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 shadow-2xs"
         >
           <BookOpen size={14} className="text-amber-600" />
-          {isVi ? 'Tài liệu hướng dẫn MXH' : 'Social Setup Guide'}
-          <ExternalLink size={12} />
+          {isVi ? 'Hướng dẫn Kết nối MXH' : 'Social Setup Guide'}
         </Link>
-        <button
-          type="button"
-          disabled={autoConnecting}
-          onClick={() => handleAutoConnectPostiz(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer disabled:opacity-50"
-        >
-          <ExternalLink size={13} />
-          {autoConnecting
-            ? isVi ? 'Đang đăng nhập Postiz...' : 'Signing into Postiz...'
-            : isVi ? 'Mở Postiz (Tự đăng nhập)' : 'Open Postiz (Auto-Login)'}
-        </button>
         <span className="px-3 py-1.5 rounded-full text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
           {t('Social Revenue')}: ${Number(overview?.totalRevenueUsd ?? 0).toFixed(2)}
         </span>
@@ -1063,8 +1053,8 @@ export default function AdminSocialHubPage() {
                   <AlertTriangle size={15} className="text-amber-600 shrink-0" />
                   <span>
                     {isVi
-                      ? 'Cấu hình Postiz chưa kết nối hoặc chưa đồng bộ kênh mạng xã hội.'
-                      : 'Postiz is not connected yet or no social channels have been synced.'}
+                      ? 'Chưa kết nối kênh mạng xã hội nào.'
+                      : 'No social channels connected yet.'}
                   </span>
                 </div>
                 <button
@@ -1247,7 +1237,7 @@ export default function AdminSocialHubPage() {
                   </div>
                   <div className="space-y-2.5 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-500">API Postiz</span>
+                      <span className="text-slate-500">{isVi ? 'Kết nối MXH' : 'Social API'}</span>
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
                           isPostizConnected
@@ -1374,8 +1364,8 @@ export default function AdminSocialHubPage() {
               <div>
                 <strong>{isVi ? 'Chưa có kênh MXH nào đang bật.' : 'No active social channels yet.'}</strong>{' '}
                 {isVi
-                  ? 'Vào Tab 3 để bấm "+ Thêm kênh trên Postiz" hoặc bật lại các kênh đang tạm dừng.'
-                  : 'Open Tab 3 to connect channels in Postiz or resume paused channels.'}
+                  ? 'Vào Tab 3 để thêm App & kết nối trực tiếp Facebook, Instagram, Threads, TikTok hoặc bật lại các kênh đang tạm dừng.'
+                  : 'Open Tab 3 to add an App & connect Facebook, Instagram, Threads, or TikTok directly.'}
               </div>
               <button
                 type="button"
@@ -1936,8 +1926,8 @@ export default function AdminSocialHubPage() {
                         ? `Xem trước & Chỉnh sửa trên Điện thoại (${renderPlatforms.length} kênh đã chọn)`
                         : `Live Mobile Preview & Editor (${renderPlatforms.length} selected)`
                       : isVi
-                      ? 'Xem trước mẫu 4 Màn hình Điện thoại (Chưa kết nối Postiz)'
-                      : 'Demo Mobile Preview (Connect Postiz to sync live channels)'}
+                      ? 'Xem trước mẫu 4 Màn hình Điện thoại (Chưa có kênh nào kết nối)'
+                      : 'Demo Mobile Preview (Connect channels in Tab 3)'}
                   </div>
                   <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 shadow-2xs">
                     <button
@@ -2174,7 +2164,7 @@ export default function AdminSocialHubPage() {
                         onChange={(e) => setUsePostizSlot(e.target.checked)}
                         className="rounded accent-indigo-600"
                       />
-                      <span>{isVi ? 'Tự chọn khung giờ trống Postiz (find-slot)' : 'Auto-find next Postiz slot'}</span>
+                      <span>{isVi ? 'Tự chọn khung giờ trống thông minh' : 'Auto-find next optimal slot'}</span>
                     </label>
                     <button
                       type="button"
@@ -2216,7 +2206,7 @@ export default function AdminSocialHubPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
               <BarChart3 size={14} className="text-indigo-600" />
-              {isVi ? 'Phễu Social Analytics (Postiz) → Click (sp_id) → Doanh thu Affiliate' : 'Social Funnel: Postiz Reach → sp_id Clicks → Affiliate Revenue'}
+              {isVi ? 'Phễu Social Analytics → Click (sp_id) → Doanh thu Affiliate' : 'Social Funnel: Reach → sp_id Clicks → Affiliate Revenue'}
             </div>
             <button
               type="button"
@@ -2226,7 +2216,7 @@ export default function AdminSocialHubPage() {
             >
               <RefreshCw size={13} className={syncingAnalytics ? 'animate-spin' : ''} />
               {syncingAnalytics
-                ? isVi ? 'Đang đồng bộ Postiz...' : 'Syncing Postiz...'
+                ? isVi ? 'Đang cập nhật...' : 'Syncing...'
                 : isVi ? 'Đồng bộ trạng thái, Link bài & Analytics' : 'Sync Status, Links & Analytics'}
             </button>
           </div>
@@ -2262,7 +2252,7 @@ export default function AdminSocialHubPage() {
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-black text-slate-800">
-                  {isVi ? 'Xem chỉ số 30 ngày gần nhất theo từng kênh Postiz' : '30-Day Channel Analytics from Postiz'}
+                  {isVi ? 'Xem chỉ số 30 ngày gần nhất theo từng kênh MXH' : '30-Day Channel Analytics'}
                 </div>
                 <div className="w-64">
                   <AdminSearchableSelect
@@ -2273,7 +2263,7 @@ export default function AdminSocialHubPage() {
                   />
                 </div>
               </div>
-              {loadingAnalytics && <div className="text-xs text-slate-500">{isVi ? 'Đang tải dữ liệu từ Postiz...' : 'Loading Postiz analytics...'}</div>}
+              {loadingAnalytics && <div className="text-xs text-slate-500">{isVi ? 'Đang tải dữ liệu tương tác...' : 'Loading analytics...'}</div>}
               {!loadingAnalytics && channelAnalytics.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {channelAnalytics.map((s) => (
@@ -2510,7 +2500,7 @@ export default function AdminSocialHubPage() {
                       type="button"
                       onClick={async () => {
                         await apiClient.post(`/api/v1/admin/social/posts/${p.id}/repost-now`);
-                        notify(isVi ? 'AI đã viết góc nhìn mới & đẩy lịch Evergreen vào Postiz!' : 'Evergreen repost queued in Postiz!');
+                        notify(isVi ? 'AI đã viết góc nhìn mới & đưa vào lịch đăng Evergreen!' : 'Evergreen repost scheduled!');
                         await loadAll();
                       }}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 cursor-pointer"
@@ -2522,7 +2512,7 @@ export default function AdminSocialHubPage() {
                     type="button"
                     onClick={async () => {
                       await apiClient.delete(`/api/v1/admin/social/posts/${p.id}`);
-                      notify(isVi ? 'Đã xóa bài (đồng thời hủy lịch trên Postiz).' : 'Deleted locally & cancelled on Postiz.');
+                      notify(isVi ? 'Đã xóa bài viết khỏi lịch đăng.' : 'Post deleted from schedule.');
                       await loadAll();
                     }}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 cursor-pointer"
@@ -2847,8 +2837,8 @@ export default function AdminSocialHubPage() {
                                               await apiClient.post(`/api/v1/admin/social/posts/${p.id}/repost-now`);
                                               notify(
                                                 isVi
-                                                  ? 'AI đã viết góc nhìn mới & đẩy lịch Evergreen vào Postiz!'
-                                                  : 'Evergreen repost queued in Postiz!'
+                                                  ? 'AI đã viết góc nhìn mới & đưa vào lịch đăng Evergreen!'
+                                                  : 'Evergreen repost scheduled!'
                                               );
                                               await loadAll();
                                             }}
@@ -2863,8 +2853,8 @@ export default function AdminSocialHubPage() {
                                             await apiClient.delete(`/api/v1/admin/social/posts/${p.id}`);
                                             notify(
                                               isVi
-                                                ? 'Đã xóa bài (đồng thời hủy lịch trên Postiz).'
-                                                : 'Deleted locally & cancelled on Postiz.'
+                                                ? 'Đã xóa bài viết khỏi lịch đăng.'
+                                                : 'Post deleted from schedule.'
                                             );
                                             await loadAll();
                                           }}
@@ -2890,42 +2880,16 @@ export default function AdminSocialHubPage() {
         </div>
       )}
 
-      {/* ==================== TAB 3: SMART CONNECTED CHANNELS & POSTIZ SETUP ==================== */}
+      {/* ==================== TAB 3: DIRECT MULTI-APP CHANNELS & SCHEDULE ==================== */}
       {tab === SocialTab.SETTINGS && (
         <div className="space-y-5">
-          {/* Quick Action Strip */}
-          <div className="bg-gradient-to-r from-indigo-600 to-indigo-800 text-white rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-            <div className="space-y-1 max-w-2xl">
-              <div className="text-sm font-black">
-                {isVi ? 'Quản lý Kênh Mạng Xã Hội thông minh (Postiz Workspace)' : 'Smart Social Channel Manager (Postiz Workspace)'}
-              </div>
-              <div className="text-xs text-indigo-100 leading-relaxed">
-                {isVi
-                  ? 'Bấm "Thêm kênh MXH trên Postiz" để mở Postiz (tự đăng nhập đúng Workspace) và nối bất kỳ nền tảng nào (Facebook, Instagram, Threads, TikTok, YouTube, Pinterest, X, LinkedIn, Reddit...). Khi quay lại tab này, web sẽ tự động đồng bộ kênh mới nhất!'
-                  : 'Click "Add Channel in Postiz" to open Postiz (auto-logged into your Workspace) and connect any platform. Returning to this tab automatically syncs your latest channels!'}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={autoConnecting}
-                onClick={() => handleAutoConnectPostiz(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-indigo-800 text-xs font-black hover:bg-indigo-50 cursor-pointer disabled:opacity-50"
-              >
-                <Plus size={14} />
-                {isVi ? 'Thêm kênh MXH trên Postiz' : 'Add Channel in Postiz'}
-              </button>
-              <button
-                type="button"
-                disabled={autoConnecting || syncing}
-                onClick={() => handleAutoConnectPostiz(false)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-white text-xs font-black hover:bg-emerald-600 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw size={13} className={autoConnecting || syncing ? 'animate-spin' : ''} />
-                {isVi ? '1-Click Đồng bộ kênh' : '1-Click Sync Channels'}
-              </button>
-            </div>
-          </div>
+          {/* Direct Multi-App Facebook / Instagram / Threads / TikTok Panel */}
+          <DirectSocialAppsPanel
+            isVi={isVi}
+            channels={channels}
+            onNotify={notify}
+            onChannelsConnected={loadAll}
+          />
 
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2953,33 +2917,25 @@ export default function AdminSocialHubPage() {
             </div>
             <button
               type="button"
-              disabled={syncing}
-              onClick={syncChannels}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+              onClick={loadAll}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
-              {isVi ? 'Làm mới từ Postiz' : 'Refresh from Postiz'}
+              <RefreshCw size={13} />
+              {isVi ? 'Làm mới danh sách' : 'Refresh Channels'}
             </button>
           </div>
 
           {/* Smart Channel Cards Grid */}
           {filteredChannels.length === 0 ? (
-            <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3">
+            <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
               <div className="text-sm font-black text-slate-800">
                 {isVi ? 'Chưa có kênh mạng xã hội nào trong mục này' : 'No social channels in this view'}
               </div>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
                 {isVi
-                  ? 'Bấm "Thêm kênh MXH trên Postiz" để nối Facebook, Instagram, Pinterest, X, Threads, TikTok, LinkedIn, Bluesky... rồi quay lại bấm "1-Click Đồng bộ".'
-                  : 'Click "Add Channel in Postiz" to connect Facebook, Instagram, Pinterest, X, Threads, TikTok, LinkedIn, or Bluesky, then sync.'}
+                  ? 'Bấm "+ Thêm App MXH" ở khung phía trên để nhập App ID & Secret (Facebook, Instagram, Threads, TikTok) rồi bấm "Kết nối Kênh" ngay trên web!'
+                  : 'Click "+ Add Social App" above to enter your App ID & Secret (Facebook, Instagram, Threads, TikTok) and connect channels directly.'}
               </p>
-              <button
-                type="button"
-                onClick={() => handleAutoConnectPostiz(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
-              >
-                <Plus size={14} /> {isVi ? 'Mở Postiz & Thêm kênh đầu tiên' : 'Open Postiz & Add First Channel'}
-              </button>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -3026,6 +2982,11 @@ export default function AdminSocialHubPage() {
                               <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${meta.badgeBg}`}>
                                 {ch.platform}
                               </span>
+                              {ch.platformSettings?._provider === 'DIRECT_META' && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase">
+                                  Direct API
+                                </span>
+                              )}
                               {ch.handle && (
                                 <span className="text-[11px] text-slate-500 truncate">{ch.handle}</span>
                               )}
@@ -3048,7 +3009,7 @@ export default function AdminSocialHubPage() {
                           {isExpired
                             ? isVi ? 'Hết hạn' : 'Expired'
                             : isDisconnected
-                            ? isVi ? 'Đã gỡ Postiz' : 'Removed'
+                            ? isVi ? 'Đã gỡ' : 'Removed'
                             : isOn
                             ? isVi ? 'Đang bật' : 'Active'
                             : isVi ? 'Tạm dừng' : 'Paused'}
@@ -3121,16 +3082,6 @@ export default function AdminSocialHubPage() {
                             >
                               {isVi ? 'Xác nhận gỡ khỏi web' : 'Confirm Remove'}
                             </button>
-                            {postizDashboardUrl && (
-                              <a
-                                href={postizDashboardUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 text-[11px] font-bold hover:bg-rose-100"
-                              >
-                                {isVi ? 'Ngắt hẳn trên Postiz' : 'Revoke in Postiz'} <ExternalLink size={10} />
-                              </a>
-                            )}
                             <button
                               type="button"
                               onClick={() => setConfirmDisconnectId(null)}
@@ -3145,19 +3096,37 @@ export default function AdminSocialHubPage() {
 
                     {/* Card Footer Actions */}
                     <div className="flex items-center justify-between gap-1.5 pt-2.5 border-t border-slate-100">
-                      <button
-                        type="button"
-                        disabled={isBusy || isDisconnected}
-                        onClick={() => handleToggleChannelActive(ch)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer disabled:opacity-40 ${
-                          isOn
-                            ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                        }`}
-                      >
-                        <Power size={11} />
-                        {isOn ? (isVi ? 'Tạm dừng' : 'Pause') : (isVi ? 'Bật lại' : 'Resume')}
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={isBusy || isDisconnected}
+                          onClick={() => handleToggleChannelActive(ch)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer disabled:opacity-40 ${
+                            isOn
+                              ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                          }`}
+                        >
+                          <Power size={11} />
+                          {isOn ? (isVi ? 'Tạm dừng' : 'Pause') : (isVi ? 'Bật lại' : 'Resume')}
+                        </button>
+                        {ch.platformSettings?._provider === 'DIRECT_META' && (
+                          <button
+                            type="button"
+                            onClick={() => setAutoReplyChannel(ch)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                              Boolean(ch.platformSettings?.autoReplyEnabled)
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                            }`}
+                          >
+                            <MessageSquare size={11} />
+                            {Boolean(ch.platformSettings?.autoReplyEnabled)
+                              ? isVi ? 'Auto CMT: BẬT' : 'Auto CMT: ON'
+                              : isVi ? 'Auto CMT' : 'Auto CMT'}
+                          </button>
+                        )}
+                      </div>
 
                       <div className="flex items-center gap-1">
                         <button
@@ -3273,22 +3242,7 @@ export default function AdminSocialHubPage() {
               </div>
             </div>
 
-            <details className="pt-2 border-t border-slate-100">
-              <summary className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer select-none">
-                {isVi ? 'Cấu hình thủ công API URL / API Key (Nâng cao — chỉ dùng khi ghi đè tay)' : 'Manual API URL / API Key Override (Advanced)'}
-              </summary>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
-                <input value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="Postiz Public API Base URL (e.g. .../api/public/v1)" className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="POSTIZ_API_KEY (để trống nếu giữ nguyên)" className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-              </div>
-            </details>
           </form>
-
-          <PostizPlatformSetupGuide
-            apiBaseUrl={apiBaseUrl}
-            postizDashboardUrl={postizDashboardUrl}
-            connectedPlatforms={activeReadyChannels.map((c) => c.platform)}
-          />
         </div>
       )}
 
@@ -3431,6 +3385,25 @@ export default function AdminSocialHubPage() {
                               {new Date(tg.publishedAt).toLocaleString()}
                             </span>
                           )}
+                          {tg.status === SocialTargetStatus.PUBLISHED && tg.externalPostId && (() => {
+                            const matchedCh = channels.find((c) => c.id === tg.channelId);
+                            if (matchedCh?.platformSettings?._provider !== 'DIRECT_META') return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCommentModalTarget({
+                                    targetId: tg.id,
+                                    channelName: matchedCh.name,
+                                    platform: tg.platform,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                <MessageSquare size={11} /> {isVi ? 'Bình luận' : 'Comments'}
+                              </button>
+                            );
+                          })()}
                           {tg.publishedUrl && (
                             <a
                               href={tg.publishedUrl}
@@ -3509,6 +3482,33 @@ export default function AdminSocialHubPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Direct Social Comment Inbox Modal */}
+      {commentModalTarget && (
+        <SocialCommentsModal
+          targetId={commentModalTarget.targetId}
+          channelName={commentModalTarget.channelName}
+          platform={commentModalTarget.platform}
+          isVi={isVi}
+          onClose={() => setCommentModalTarget(null)}
+          onNotify={notify}
+        />
+      )}
+
+      {/* Channel Keyword Auto-Reply Config Modal */}
+      {autoReplyChannel && (
+        <ChannelAutoReplyModal
+          channelId={autoReplyChannel.id}
+          channelName={autoReplyChannel.name}
+          initialEnabled={Boolean(autoReplyChannel.platformSettings?.autoReplyEnabled)}
+          initialKeywords={String(autoReplyChannel.platformSettings?.autoReplyKeywords || '')}
+          initialTemplates={String(autoReplyChannel.platformSettings?.autoReplyTemplates || '')}
+          isVi={isVi}
+          onClose={() => setAutoReplyChannel(null)}
+          onSaved={loadAll}
+          onNotify={notify}
+        />
       )}
 
       {/* MinIO + Pixabay/Unsplash Stock Media Picker Modal */}
