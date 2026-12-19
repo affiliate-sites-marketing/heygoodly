@@ -120,6 +120,7 @@ export default function AdminUserGuidePage() {
   const [search, setSearch] = useState('');
   const [activeId, setActiveId] = useState('quickstart');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [postizPlatformTab, setPostizPlatformTab] = useState<'facebook' | 'instagram' | 'threads' | 'tiktok'>('facebook');
 
   const visibleSections = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -412,33 +413,33 @@ export default function AdminUserGuidePage() {
                     {isVi ? '1. Viết Review 1 Brand' : '1. Single Brand Review'}
                   </div>
                   <ul className="space-y-1.5 text-[11.5px] text-slate-600">
-                    <li>• {isVi ? 'Chọn "Tạo Brand mới" hoặc "Chọn Brand có sẵn" từ danh bạ.' : 'Choose "New Brand" or pick an existing Store.'}</li>
-                    <li>• {isVi ? 'Nhập Tên Brand + Link trang chủ/Affiliate (từ khóa SEO để trống AI tự nghiên cứu).' : 'Enter Brand Name + Affiliate URL (SEO keyword optional).'}</li>
-                    <li>• {isVi ? 'Chọn số Coupon tự tạo (mặc định 3) và Dàn ý bài viết.' : 'Pick Coupon count (default 3) & Outline preset.'}</li>
+                    <li>• {isVi ? 'Chọn 1 trong 3 nút Preset 1 chạm (⚡ Autopilot · 📝 Nháp kiểm duyệt · 🎯 Thuần SEO Web) — hệ thống tự ghi nhớ cho các lần sau.' : 'Pick a 1-Click Preset (⚡ Autopilot · 📝 Draft Review · 🎯 SEO Web Only) — auto-remembered across sessions.'}</li>
+                    <li>• {isVi ? 'Chỉ cần nhập Tên Brand + Link Affiliate (từ khóa SEO để trống AI tự nghiên cứu 1 Primary + 6–10 LSI, hoặc bấm "✨ AI Gợi ý Từ khóa SEO").' : 'Enter Brand Name + Affiliate URL (leave keyword blank for AI auto-research, or click "AI Suggest Keywords").'}</li>
+                    <li>• {isVi ? 'Bài tạo ra chuẩn Google SEO 2026 + CRO: tự điền Meta Title/Desc/Keywords, SEO Slug ngắn, Rating, FAQPage Schema, ảnh SEO gắn link Affiliate tùy bài & chấm điểm SEO /100.' : 'Outputs Google SEO 2026 + CRO: Meta Title/Desc/Keywords, clean SEO slug, Rating, FAQPage Schema, optional linked SEO images & 0-100 SEO Score.'}</li>
                   </ul>
                 </div>
 
                 <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
                   <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
                     <FileSpreadsheet size={14} className="text-emerald-600" />
-                    {isVi ? '2. Chạy Hàng Loạt (Excel / Sheet)' : '2. Excel / Google Sheet Batch'}
+                    {isVi ? '2. Chạy Hàng Loạt (Excel 3 Sheet / Sheet)' : '2. 3-Sheet Excel / Google Sheet Batch'}
                   </div>
                   <ul className="space-y-1.5 text-[11.5px] text-slate-600">
-                    <li>• {isVi ? 'Bấm "Chạy Hàng Loạt (Excel / CSV)" → tải file mẫu .xlsx.' : 'Click "Batch Upload (Excel / CSV)" → download template.'}</li>
-                    <li>• {isVi ? 'Nhiều dòng cùng 1 Brand tự gom thành 1 Job AI + nhiều Offer riêng (tiết kiệm Credit).' : 'Multiple rows with the same Brand auto-group into 1 AI job + separate Offers.'}</li>
-                    <li>• {isVi ? 'Hoặc dán thẳng link Google Sheet (chế độ Viewer).' : 'Or paste a public Google Sheet link directly.'}</li>
+                    <li>• {isVi ? 'Tải file mẫu .xlsx 3 Sheet (Brands & Offers 6 cột siêu gọn chỉ bắt buộc A+B, Huong_Dan chi tiết, Categories_List nuôi Dropdown Category thật từ DB).' : 'Download 3-Sheet .xlsx template (lean 6-col input, in-file Guide, live DB Categories dropdown + Date/URL validation).'}</li>
+                    <li>• {isVi ? '1 ô Coupon Codes nhập nhiều mã (vd: SAVE20, VIP20, NEW20, PRO20) tự tách thành 4 Offer riêng bật Verified; để trống ngày hết hạn = vô thời hạn; dòng dưới để trống tên Store tự gom vào Store trên.' : 'Multi-code cells (e.g. SAVE20, VIP20, NEW20, PRO20) auto-split into 4 Verified Offers; blank Expire Date = ongoing; blank Store Name inherits row above.'}</li>
+                    <li>• {isVi ? 'Chống trùng 2 lớp (Store theo slug/domain, Offer theo mã/tên) + nút 1-click "Chỉ chạy Brand chưa có bài Review".' : '2-layer dedup (Store by slug/domain, Offer by code/name) + 1-click "Only Brands Without Review" filter.'}</li>
                   </ul>
                 </div>
 
                 <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2">
                   <div className="text-xs font-black text-emerald-900 flex items-center gap-1.5">
                     <Share2 size={14} className="text-emerald-600" />
-                    {isVi ? '3. Tự động tạo bài Social luôn' : '3. Auto-Create Social Posts'}
+                    {isVi ? '3. Tự động tạo bài Social & Chọn kênh MXH' : '3. Auto-Social & Channel Picker'}
                   </div>
                   <ul className="space-y-1.5 text-[11.5px] text-slate-700">
-                    <li>• {isVi ? 'Tích chọn "Tự động tạo bài Social luôn" (áp dụng cho cả từng bài & file Import).' : 'Enable "Auto-create Social posts" for single & CSV batch jobs.'}</li>
+                    <li>• {isVi ? 'Tích chọn "Tự động tạo bài Social luôn" (áp dụng cho cả bài lẻ, Xào tin & lô Excel) và bấm chọn trực tiếp các kênh MXH Postiz cần đăng.' : 'Enable "Auto-create Social posts" and toggle exact Postiz channels per job or Excel batch.'}</li>
                     <li>• {isVi ? 'Chọn số bài Social / 1 Review (1 · 2 · 3 · 5 bài) + Văn phong + Lịch đăng.' : 'Pick 1/2/3/5 Social posts per review + angle + schedule mode.'}</li>
-                    <li>• {isVi ? 'Hệ thống tự xoay góc viết và rải khung giờ trống không bao giờ trùng lịch!' : 'Auto-rotates angles and spaces posts into collision-free time slots.'}</li>
+                    <li>• {isVi ? 'AI gộp 1 lần gọi duy nhất (tiết kiệm 40–50% Credit) để sinh N biến thể Hook hoàn toàn khác nhau, lồng từ khóa SEO và tự rải khung giờ trống!' : 'Single-shot batch AI (40-50% fewer credits) creates N distinct hooks with Social Search SEO in collision-free slots.'}</li>
                   </ul>
                 </div>
               </div>
@@ -611,6 +612,7 @@ export default function AdminUserGuidePage() {
                     { cmd: '/help', grp: 'Guide', desc: isVi ? 'Hỏi cách dùng bất kỳ tính năng nào (vd: /help pixel)' : 'Ask step-by-step how to use any CMS feature' },
                     { cmd: '/review · /seo · /compare', grp: 'Chat AI', desc: isVi ? 'Viết dàn ý Review, 5 tiêu đề CTR cao, bảng so sánh' : 'Write review outlines, high-CTR titles, comparisons' },
                     { cmd: '/rewrite · /faq · /translate · /plan', grp: 'Chat AI', desc: isVi ? 'Xào tin, tạo 6 FAQ, dịch EN↔VI, lập lịch 7 ngày' : 'Rewrite news, 6 buyer FAQs, translate EN↔VI, 7-day plan' },
+                    { cmd: '/search', grp: 'Chat AI', desc: isVi ? 'Tìm kiếm Internet trực tiếp (SearXNG) & trích dẫn nguồn thật' : 'Live Internet web search (SearXNG) with source citations' },
                   ].map((row) => (
                     <div key={row.cmd} className="flex items-start gap-2 p-2 rounded-xl bg-white border border-slate-200/80">
                       <span
@@ -627,6 +629,27 @@ export default function AdminUserGuidePage() {
                       <span className="text-slate-600 leading-snug">{row.desc}</span>
                     </div>
                   ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-[11px] text-slate-700">
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <strong className="text-indigo-700">{isVi ? '🌐 Bật/tắt Search Web & Ảnh MinIO:' : '🌐 Live Web Search & MinIO Vision:'}</strong>{' '}
+                    {isVi
+                      ? 'Dán ảnh (Ctrl+V) hoặc đính kèm file/CSV — ảnh tự lưu vĩnh viễn vào MinIO & PostgreSQL (F5 không mất). Bật nút Search Web khi cần tra cứu giá/tin mới ngoài Internet.'
+                      : 'Paste/upload images (saved permanently to MinIO + DB) or CSV files. Toggle Web Search for live Internet lookups.'}
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <strong className="text-emerald-700">{isVi ? '⭕ Vòng tròn Context (kiểu Kiro):' : '⭕ Kiro-Style Context Ring:'}</strong>{' '}
+                    {isVi
+                      ? 'Theo dõi % dung lượng hội thoại (~20k token tối ưu). Khi đầy, bấm vào vòng tròn chọn "Mở phiên mới & Giữ ngữ cảnh" (0 Credit) hoặc "Mở phiên mới hoàn toàn".'
+                      : 'Tracks optimal ~20k token window. Click the ring to start a new session with 0-credit context handoff or a fresh slate.'}
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <strong className="text-amber-700">{isVi ? '⌨️ Phím tắt nhanh Cmd+K / Ctrl+K:' : '⌨️ Global Cmd+K / Ctrl+K:'}</strong>{' '}
+                    {isVi
+                      ? 'Bấm Cmd+K ở bất kỳ trang nào để nhảy ngay tới Trợ lý AI, AI Viết Bài, Social Hub, Ads Tracking, Hướng dẫn hoặc tải nhanh file mẫu Excel 3 Sheet!'
+                      : 'Press Cmd+K anywhere to jump to AI Chat, AI Content, Social Hub, Ads Tracking, Guide, or download the 3-sheet Excel template.'}
+                  </div>
                 </div>
               </div>
             </section>
@@ -665,9 +688,9 @@ export default function AdminUserGuidePage() {
                     {isVi ? 'Tab 1: Soạn & Xem trước trên 4 Điện thoại thật' : 'Tab 1: Compose & Authentic Mobile Previews'}
                   </div>
                   <ul className="space-y-1.5 text-[11.5px] text-slate-600">
-                    <li>• <strong>{isVi ? 'Hàng 1 (Cài đặt):' : 'Row 1 (Controls):'}</strong> {isVi ? 'Chọn Brand → bài Review → Văn phong → Kho ảnh (MinIO / Pixabay Stock) → bấm "AI Viết Nháp 4 Nền Tảng".' : 'Pick Brand → Review → Voice → Shared Media (MinIO/Stock) → click AI Draft.'}</li>
-                    <li>• <strong>{isVi ? 'Hàng 2 (Preview thực tế):' : 'Row 2 (Live Mockups):'}</strong> {isVi ? 'Tự động chỉ hiển thị đúng các kênh đã kết nối & tick chọn trên Postiz với giao diện y hệt app Facebook, Instagram, Threads, TikTok trên điện thoại.' : 'Dynamically renders only selected Postiz channels in authentic FB, IG, Threads & TikTok phone frames.'}</li>
-                    <li>• {isVi ? 'Chuyển nhanh 1-click giữa chế độ "Xem thực tế" và "Sửa chữ" ngay trên từng điện thoại.' : 'Toggle 1-click between Live Preview and Edit mode per phone.'}</li>
+                    <li>• <strong>{isVi ? 'Hàng 1 (Social Playbook 2026):' : 'Row 1 (Social Playbook 2026):'}</strong> {isVi ? 'Chọn Brand → bài Review → Văn phong → Kiểu Hook mở đầu (Nỗi đau / Bất ngờ / Chốt thẳng / Deal gấp / Tranh luận) → Ngôn ngữ (🇺🇸 EN mặc định / 🇻🇳 VI) → Brief/Mã giảm giá → bấm "AI Viết Nháp Chuẩn MXH".' : 'Pick Brand → Review → Voice → Hook Style → Language (EN/VI) → Brief/Promo → click AI Draft.'}</li>
+                    <li>• <strong>{isVi ? 'Hàng 2 (Preview & Chấm điểm chuẩn thuật toán):' : 'Row 2 (Live Mockups & Readiness Bar):'}</strong> {isVi ? 'Hiển thị đúng các kênh Postiz đã chọn kèm thanh kiểm tra Hook dòng 1 (≤105 ký tự trước "Xem thêm"), cảnh báo nếu lỡ dính URL thô, bộ đếm #hashtag chuẩn từng mạng và nút "🔄 Viết lại" riêng từng điện thoại.' : 'Renders selected Postiz channels with Line-1 Hook check, raw-URL warning, hashtag meter, and 1-click per-platform Rewrite.'}</li>
+                    <li>• {isVi ? 'Tự động bỏ link thô khỏi caption FB/IG/Threads/TikTok và đặt link gọn trong First Comment kèm lời mời hấp dẫn để không bị bóp reach.' : 'Automatically keeps outbound links in First Comment (no raw URLs in FB/IG/Threads/TikTok captions) to protect reach.'}</li>
                   </ul>
                 </div>
 
@@ -681,6 +704,190 @@ export default function AdminUserGuidePage() {
                     <li>• <strong>{isVi ? 'Chống trùng lịch thông minh:' : 'Smart Anti-Collision:'}</strong> {isVi ? 'Chọn nhiều khung giờ vàng (09:00, 13:00, 20:00) & số lượng bài (1/2/3/5). Nếu giờ hôm nay đã có bài (±30 phút), tự động đẩy sang đúng giờ đó ngày hôm sau.' : 'Pick peak slots & batch count; occupied slots (±30m) automatically roll to the next day.'}</li>
                     <li>• <strong>{isVi ? 'Tab 2 (Lịch đăng):' : 'Tab 2 (Queue):'}</strong> {isVi ? 'Chuyển linh hoạt giữa chế độ "Danh sách" (bảng đầy đủ) và "Timeline" (gom bài theo từng ngày Hôm nay / Ngày mai theo trục giờ).' : 'Switch between List View and chronological Timeline View grouped by day.'}</li>
                   </ul>
+                </div>
+              </div>
+
+              {/* Step-by-step Postiz & Social Network Connection Guide */}
+              <div className="p-4 rounded-2xl border border-cyan-200 bg-cyan-50/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                    <Link2 size={14} className="text-cyan-600" />
+                    {isVi
+                      ? 'Hướng dẫn Liên kết Postiz với các Mạng Xã Hội (3 bước — 2 phút)'
+                      : 'How to Connect Postiz & Link Social Networks (3 Steps — 2 Mins)'}
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-600 text-white text-[10px] font-black">
+                    {isVi ? 'Tự động SSO' : '1-Click SSO'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11.5px] text-slate-700">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                    <div className="font-black text-cyan-700">
+                      {isVi ? 'Bước 1 · Tự kết nối Postiz (1-Click)' : 'Step 1 · Auto-Connect Postiz'}
+                    </div>
+                    <p>
+                      {isVi
+                        ? 'Vào Mạng Xã Hội (/admin/social) → Tab 3 (Kênh) hoặc Tab 4 (Cài đặt) → bấm "Tự động kết nối Postiz (SSO)". Hệ thống tự tạo không gian riêng & đồng bộ API Key, sau đó bấm "Mở Dashboard Postiz".'
+                        : 'Go to Social Hub → Tab 3/4 → click "Auto-Connect Postiz (SSO)" to provision your workspace automatically, then click "Open Postiz Dashboard".'}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                    <div className="font-black text-indigo-700">
+                      {isVi ? 'Bước 2 · Thêm kênh trên Postiz' : 'Step 2 · Add Channels in Postiz'}
+                    </div>
+                    <ul className="space-y-1">
+                      <li>• <strong>Facebook:</strong> {isVi ? 'Đăng nhập nick quản trị → chọn Fanpage (không hỗ trợ trang cá nhân).' : 'Sign in & select your Facebook Page.'}</li>
+                      <li>• <strong>Instagram:</strong> {isVi ? 'Chuyển sang tài khoản Business/Creator & liên kết sẵn với Facebook Page.' : 'Use IG Business/Creator linked to a FB Page.'}</li>
+                      <li>• <strong>Threads / TikTok / X / Pinterest:</strong> {isVi ? 'Bấm Add Channel → chọn mạng tương ứng → Allow cấp quyền OAuth.' : 'Click Add Channel → pick network → Allow OAuth.'}</li>
+                    </ul>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                    <div className="font-black text-emerald-700">
+                      {isVi ? 'Bước 3 · Đồng bộ về Website' : 'Step 3 · Sync Back to Website'}
+                    </div>
+                    <p>
+                      {isVi
+                        ? 'Quay lại /admin/social → Tab 3 → bấm "Đồng bộ Kênh từ Postiz". Các kênh ACTIVE sẽ hiện ngay trên màn hình Preview điện thoại và mục Chọn kênh MXH khi AI Viết Bài / Import Excel!'
+                        : 'Return to /admin/social → Tab 3 → click "Sync Channels". Active channels immediately appear in Phone Previews and AI Auto-Social!'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Detailed 4-Platform Interactive Connection Tabs (Facebook, Instagram, Threads, TikTok) */}
+                <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+                  <div className="flex flex-wrap items-center gap-1.5 p-2 bg-slate-50 border-b border-slate-200">
+                    {(
+                      [
+                        { id: 'facebook', label: 'Facebook Page', activeCls: 'bg-[#1877F2] text-white border-[#1877F2]' },
+                        { id: 'instagram', label: 'Instagram', activeCls: 'bg-pink-600 text-white border-pink-600' },
+                        { id: 'threads', label: 'Threads', activeCls: 'bg-slate-900 text-white border-slate-900' },
+                        { id: 'tiktok', label: 'TikTok', activeCls: 'bg-cyan-600 text-white border-cyan-600' },
+                      ] as const
+                    ).map((pt) => (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        onClick={() => setPostizPlatformTab(pt.id)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                          postizPlatformTab === pt.id
+                            ? pt.activeCls
+                            : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        {pt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="p-3.5 text-[11.5px] text-slate-700 space-y-2.5">
+                    {postizPlatformTab === 'facebook' && (
+                      <>
+                        <div className="font-black text-slate-900">
+                          {isVi ? 'Hướng dẫn chi tiết liên kết Facebook Fanpage' : 'Facebook Page Connection Steps'}
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện bắt buộc:' : 'Prerequisites:'}</strong>{' '}
+                          {isVi
+                            ? 'Nick Facebook phải có quyền Quản trị viên (Full Control) của Fanpage. Meta API chỉ hỗ trợ đăng Fanpage, không hỗ trợ tường Facebook cá nhân.'
+                            : 'Your Facebook account must have Full Control (Admin) on a Facebook Page (personal profiles are not supported by Meta API).'}
+                        </div>
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>{isVi ? 'Trên Dashboard Postiz → bấm "Add Channel" → chọn biểu tượng Facebook Page.' : 'In Postiz Dashboard → click "Add Channel" → choose Facebook Page.'}</li>
+                          <li>{isVi ? 'Đăng nhập Facebook → bấm "Chỉnh sửa cài đặt / Edit access" → tích chọn tất cả các Fanpage muốn quản lý.' : 'Sign in to Facebook → click "Edit access" → check every Fanpage you want to manage.'}</li>
+                          <li>{isVi ? 'Bật đầy đủ các quyền: Quản lý bài viết, Quản lý bình luận (để tự đăng First Comment chứa link), Hiển thị danh sách Trang → bấm Lưu.' : 'Grant full permissions (Manage Posts, Comments for First Comment link, Page List) → Save.'}</li>
+                          <li>{isVi ? 'Quay lại /admin/social → Tab 3 → bấm "Đồng bộ Kênh từ Postiz" để Fanpage hiện ACTIVE.' : 'Return to /admin/social → Tab 3 → click "Sync Channels" until ACTIVE.'}</li>
+                        </ol>
+                        <div className="text-[11px] text-amber-700 font-semibold">
+                          {isVi
+                            ? '⚠️ Lỗi hay gặp: Không thấy Fanpage hiện ra → kiểm tra lại bước "Edit access" đã tích chọn đúng Trang đó và nick Facebook có quyền Admin trên Business Suite chưa.'
+                            : '⚠️ Common issue: Page missing → re-check "Edit access" and verify your account has Full Control in Meta Business Suite.'}
+                        </div>
+                      </>
+                    )}
+
+                    {postizPlatformTab === 'instagram' && (
+                      <>
+                        <div className="font-black text-slate-900">
+                          {isVi ? 'Hướng dẫn chi tiết liên kết Instagram (Business / Creator)' : 'Instagram (Business / Creator) Connection Steps'}
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <strong className="text-slate-900">{isVi ? '2 điều kiện bắt buộc trước khi nối:' : '2 Required Prerequisites:'}</strong>{' '}
+                          {isVi
+                            ? '(1) Chuyển tài khoản IG sang loại Chuyên nghiệp (Business hoặc Creator) trong App Instagram → Cài đặt → Loại tài khoản. (2) Liên kết sẵn tài khoản IG đó với 1 Facebook Page (trong Cài đặt Fanpage → Tài khoản đã liên kết → Instagram).'
+                            : '(1) Switch IG to a Business or Creator account in IG Settings. (2) Link that IG account to a Facebook Page in Meta Business Suite.'}
+                        </div>
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>{isVi ? 'Trên Dashboard Postiz → bấm "Add Channel" → chọn biểu tượng Instagram.' : 'In Postiz Dashboard → click "Add Channel" → select Instagram.'}</li>
+                          <li>{isVi ? 'Đăng nhập bằng tài khoản Facebook đang quản lý Fanpage đã liên kết với Instagram.' : 'Log in with the Facebook account managing the linked Facebook Page.'}</li>
+                          <li>{isVi ? 'Tích chọn cả tài khoản Instagram Business lẫn Facebook Page tương ứng → bấm Cho phép (Allow).' : 'Select both the Instagram account and its linked Facebook Page → Allow.'}</li>
+                          <li>{isVi ? 'Quay lại /admin/social → Tab 3 → bấm "Đồng bộ Kênh từ Postiz".' : 'Return to /admin/social → Tab 3 → click "Sync Channels".'}</li>
+                        </ol>
+                        <div className="text-[11px] text-amber-700 font-semibold">
+                          {isVi
+                            ? '⚠️ Lưu ý: Instagram bắt buộc bài đăng phải có tối thiểu 1 ảnh (tỷ lệ 1:1 hoặc 4:5) hoặc Video/Reel — nếu không gắn ảnh, hệ thống sẽ báo thiếu media.'
+                            : '⚠️ Note: Instagram requires at least 1 image (1:1 or 4:5) or Video/Reel for every post.'}
+                        </div>
+                      </>
+                    )}
+
+                    {postizPlatformTab === 'threads' && (
+                      <>
+                        <div className="font-black text-slate-900">
+                          {isVi ? 'Hướng dẫn chi tiết liên kết Threads' : 'Threads Connection Steps'}
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện bắt buộc:' : 'Prerequisites:'}</strong>{' '}
+                          {isVi
+                            ? 'Đã tạo hồ sơ Threads công khai (Public profile) gắn với tài khoản Instagram của bạn.'
+                            : 'An active public Threads profile linked to your Instagram account.'}
+                        </div>
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>{isVi ? 'Trên Dashboard Postiz → bấm "Add Channel" → chọn biểu tượng Threads.' : 'In Postiz Dashboard → click "Add Channel" → select Threads.'}</li>
+                          <li>{isVi ? 'Đăng nhập tài khoản Threads/Instagram → bấm "Tiếp tục / Continue".' : 'Sign in with your Threads/Instagram credentials → Continue.'}</li>
+                          <li>{isVi ? 'Cấp đầy đủ quyền đăng bài (threads_content_publish) và quyền trả lời (threads_manage_replies) để hệ thống tự gắn link vào Reply đầu tiên.' : 'Approve threads_content_publish and threads_manage_replies permissions (required for auto First-Reply links).'}</li>
+                          <li>{isVi ? 'Quay lại /admin/social → Tab 3 → bấm "Đồng bộ Kênh từ Postiz".' : 'Return to /admin/social → Tab 3 → click "Sync Channels".'}</li>
+                        </ol>
+                        <div className="text-[11px] text-amber-700 font-semibold">
+                          {isVi
+                            ? '⚠️ Mẹo tăng reach Threads: Giữ bài ngắn 160–360 ký tự (tối đa 500 ký tự), chỉ dùng 0–1 hashtag và luôn đặt link ở Reply đầu tiên.'
+                            : '⚠️ Reach tip: Keep posts 160–360 chars (max 500), 0–1 hashtag, and keep links in the First Reply.'}
+                        </div>
+                      </>
+                    )}
+
+                    {postizPlatformTab === 'tiktok' && (
+                      <>
+                        <div className="font-black text-slate-900">
+                          {isVi ? 'Hướng dẫn chi tiết liên kết TikTok' : 'TikTok Connection Steps'}
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện bắt buộc:' : 'Prerequisites:'}</strong>{' '}
+                          {isVi
+                            ? 'Tài khoản TikTok đang ở chế độ Công khai (Public), đã xác minh email/SĐT (khuyến nghị Business hoặc Creator).'
+                            : 'Public TikTok account with verified email/phone (Business or Creator recommended).'}
+                        </div>
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>{isVi ? 'Trên Dashboard Postiz → bấm "Add Channel" → chọn biểu tượng TikTok.' : 'In Postiz Dashboard → click "Add Channel" → select TikTok.'}</li>
+                          <li>{isVi ? 'Quét mã QR bằng App TikTok hoặc đăng nhập Email/SĐT.' : 'Scan QR with TikTok mobile app or log in via email/phone.'}</li>
+                          <li>{isVi ? 'Tích chọn đầy đủ quyền đăng video/ảnh (video.publish & video.upload) → bấm "Ủy quyền (Authorize)".' : 'Enable video.publish & video.upload permissions → Authorize.'}</li>
+                          <li>{isVi ? 'Quay lại /admin/social → Tab 3 → bấm "Đồng bộ Kênh" → bấm biểu tượng ⚙️ trên kênh TikTok chọn privacy_level = PUBLIC_TO_EVERYONE.' : 'Return to /admin/social → Tab 3 → Sync Channels → click ⚙️ on TikTok to set privacy_level = PUBLIC_TO_EVERYONE.'}</li>
+                        </ol>
+                        <div className="text-[11px] text-amber-700 font-semibold">
+                          {isVi
+                            ? '⚠️ Lưu ý: TikTok bắt buộc phải có Video (.mp4) hoặc Ảnh (Photo Carousel). Nếu tài khoản ở chế độ Riêng tư (Private), bài đăng sẽ chỉ hiện ở mục nháp/riêng tư.'
+                            : '⚠️ Note: TikTok requires Video (.mp4) or Photo Carousel. Private accounts cannot publish publicly.'}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white border border-amber-200 text-[11px] text-slate-700">
+                  <strong className="text-amber-700">{isVi ? 'Lưu ý quan trọng:' : 'Important Tips:'}</strong>{' '}
+                  {isVi
+                    ? '• Với Pinterest: sau khi đồng bộ, bấm nút ⚙️ trên kênh để chọn Board ID mặc định. • Khi kênh báo EXPIRED (do Meta/TikTok hết hạn token sau 60–90 ngày): chỉ cần vào Postiz bấm Reconnect kênh đó rồi quay lại web bấm "Đồng bộ Kênh" là chạy lại ngay.'
+                    : '• For Pinterest: click ⚙️ on the synced channel to set a default Board ID. • If a channel shows EXPIRED (Meta/TikTok OAuth refresh), reconnect it in Postiz then click "Sync Channels".'}
                 </div>
               </div>
             </section>
@@ -829,6 +1036,17 @@ export default function AdminUserGuidePage() {
                       : 'Enable Google Authenticator 2FA under "2FA & Profile". All admin changes are logged in Action Tracing.'}
                   </p>
                 </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/50 text-[11.5px] text-slate-700 space-y-1">
+                <div className="font-black text-slate-900">
+                  {isVi ? '📣 Cấu hình Thông báo Telegram riêng cho từng Website (/admin/settings?tab=telegram)' : '📣 Per-Site Telegram Alerts (/admin/settings?tab=telegram)'}
+                </div>
+                <p>
+                  {isVi
+                    ? 'Vào Cài đặt Hệ thống → tab Telegram Alerts → điền Bot Token (từ @BotFather) + Chat/Group ID (từ @userinfobot) → bấm "Gửi tin nhắn Test Telegram" → Lưu. Tự động báo kênh Postiz EXPIRED, bài đăng FAILED, đơn hàng Postback, Job AI/Credit, Liên hệ khách hàng & Báo cáo tổng hợp 08:00 sáng.'
+                    : 'Go to System Settings → Telegram Alerts → enter your Bot Token & Chat/Group ID → click Test → Save. Automatically alerts on Postiz EXPIRED/FAILED, S2S conversions, AI/Credits, inquiries & 08:00 daily briefing.'}
+                </p>
               </div>
             </section>
           )}

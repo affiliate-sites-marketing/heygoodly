@@ -18,6 +18,7 @@ import com.heygoodly.portal.modules.offer.repository.OfferRepository;
 import com.heygoodly.portal.modules.post.entity.PostEntity;
 import com.heygoodly.portal.modules.post.repository.PostRepository;
 import com.heygoodly.portal.modules.media.service.MinioStorageService;
+import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
 import com.heygoodly.portal.modules.social.service.SocialService;
 import com.heygoodly.portal.modules.store.entity.StoreEntity;
 import com.heygoodly.portal.modules.store.repository.StoreRepository;
@@ -129,6 +130,7 @@ public class AiAutomationService {
     private final OfferRepository offerRepo;
     private final PostRepository postRepo;
     private final SocialService socialService;
+    private final TelegramNotificationService telegramService;
     private final MinioStorageService minioStorage;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -150,6 +152,7 @@ public class AiAutomationService {
             OfferRepository offerRepo,
             PostRepository postRepo,
             SocialService socialService,
+            TelegramNotificationService telegramService,
             MinioStorageService minioStorage,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.site.slug") String siteSlug,
@@ -168,6 +171,7 @@ public class AiAutomationService {
         this.offerRepo = offerRepo;
         this.postRepo = postRepo;
         this.socialService = socialService;
+        this.telegramService = telegramService;
         this.minioStorage = minioStorage;
         this.objectMapper = objectMapper;
         this.siteSlug = siteSlug;
@@ -469,6 +473,12 @@ public class AiAutomationService {
                     persistGeneratedEntities(job, result, summary);
                 }
                 job.resultSummary = summary;
+                Integer seoScoreVal = summary.get("seoScore") instanceof Number n ? n.intValue() : null;
+                int offerCnt = summary.get("createdOfferIds") instanceof List<?> l ? l.size() : 0;
+                int socialCnt = summary.get("socialPostsCreated") instanceof Number n ? n.intValue() : 0;
+                telegramService.notifyAiJobResult(job.id, job.storeName, job.status, seoScoreVal, offerCnt, socialCnt, job.errorMessage);
+            } else if (!"COMPLETED".equalsIgnoreCase(status)) {
+                telegramService.notifyAiJobResult(job.id, job.storeName, job.status, null, 0, 0, job.errorMessage);
             }
         } catch (AppException e) {
             throw e;

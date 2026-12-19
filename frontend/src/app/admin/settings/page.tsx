@@ -35,7 +35,9 @@ import {
   Trash2,
   Pencil,
   Star,
+  Send,
 } from 'lucide-react';
+import { apiClient } from '@/lib/api/axios-client';
 import {
   validateCustomHeadHtml,
   type CustomHeadValidationResult,
@@ -84,7 +86,7 @@ import {
 } from '@/constants/ai';
 import Link from 'next/link';
 
-type SettingsTab = 'general' | 'seo' | 'tracking' | 'ads' | 'newsletter' | 'ai' | 'security';
+type SettingsTab = 'general' | 'seo' | 'tracking' | 'ads' | 'newsletter' | 'telegram' | 'ai' | 'security';
 
 function parseTabParam(search: string): SettingsTab | null {
   const paramTab = new URLSearchParams(search).get('tab');
@@ -94,6 +96,7 @@ function parseTabParam(search: string): SettingsTab | null {
     paramTab === 'ads' ||
     paramTab === 'general' ||
     paramTab === 'newsletter' ||
+    paramTab === 'telegram' ||
     paramTab === 'security'
   ) {
     return paramTab;
@@ -107,6 +110,8 @@ export default function AdminSettingsPage() {
   const { t, locale } = useAdminI18n();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [showTelegramToken, setShowTelegramToken] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
   const [gtmGuideOpen, setGtmGuideOpen] = useState(false);
 
   useEffect(() => {
@@ -394,6 +399,23 @@ export default function AdminSettingsPage() {
   const hasAdsActive =
     settings.header_ads_active === 'true' || settings.news_side_banners_active === 'true';
   const hasNewsletterActive = settings.newsletter_enabled === 'true';
+  const hasTelegramActive = settings.telegram_enabled === 'true' && Boolean(settings.telegram_bot_token?.trim() && settings.telegram_chat_id?.trim());
+
+  async function handleTestTelegram() {
+    setTestingTelegram(true);
+    try {
+      const res = await apiClient.post('/api/v1/admin/settings/telegram/test', {
+        botToken: settings.telegram_bot_token || '',
+        chatId: settings.telegram_chat_id || '',
+      });
+      toast.success(res.data?.data?.message || 'Đã gửi tin nhắn kiểm tra về Telegram thành công!');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      toast.error(msg || 'Không thể gửi tin nhắn kiểm tra tới Telegram.');
+    } finally {
+      setTestingTelegram(false);
+    }
+  }
   const hasAiActive =
     settings.ai_enabled !== 'false' &&
     Boolean(aiEngineStatus?.ready || settings.ai_api_key?.trim() || settings.ai_provider === 'ollama');
@@ -644,6 +666,13 @@ export default function AdminSettingsPage() {
           subtitle: 'Homepage email dispatch block',
           icon: Mail,
           status: hasNewsletterActive ? 'active' : undefined,
+        },
+        {
+          id: 'telegram',
+          label: 'Telegram Alerts',
+          subtitle: 'Per-site Bot notifications & 08:00 briefing',
+          icon: Send,
+          status: hasTelegramActive ? 'active' : undefined,
         },
       ],
     },
@@ -2536,6 +2565,155 @@ export default function AdminSettingsPage() {
                     </div>
                   )}
                 </div>
+              </div>
+            </Card>
+          )}
+
+          {/* ==================== TELEGRAM NOTIFICATIONS TAB (PER-SITE) ==================== */}
+          {activeTab === 'telegram' && (
+            <Card className="p-6 space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center shrink-0">
+                    <Send size={19} />
+                  </div>
+                  <div>
+                    <CardTitle className="text-base font-black text-slate-900">
+                      {t('Telegram Notifications (Per-Site)')}
+                    </CardTitle>
+                    <CardDescription className="text-xs text-slate-500 mt-0.5">
+                      {`Cấu hình Bot & Nhóm Telegram riêng cho ${SITE_NAME} — nhận cảnh báo Postiz, Đơn hàng Postback, AI/Credit, Liên hệ & Báo cáo 08:00 sáng.`}
+                    </CardDescription>
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-black text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.telegram_enabled === 'true'}
+                    onChange={() => toggleField('telegram_enabled', settings.telegram_enabled ?? 'false')}
+                    className="w-4 h-4 accent-sky-600"
+                  />
+                  <span>{settings.telegram_enabled === 'true' ? 'Đang BẬT Telegram' : 'Đang TẮT'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">Telegram Bot Token *</label>
+                  <div className="relative">
+                    <Input
+                      type={showTelegramToken ? 'text' : 'password'}
+                      value={settings.telegram_bot_token ?? ''}
+                      onChange={(e) => updateField('telegram_bot_token', e.target.value)}
+                      placeholder="123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxx"
+                      className="pr-10 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowTelegramToken((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showTelegramToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Lấy từ <strong>@BotFather</strong> trên Telegram (gõ <code>/newbot</code>). Được bảo vệ tuyệt đối, không lộ ra API public.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">Chat ID / Group ID *</label>
+                  <Input
+                    value={settings.telegram_chat_id ?? ''}
+                    onChange={(e) => updateField('telegram_chat_id', e.target.value)}
+                    placeholder="-1001234567890 hoặc 987654321"
+                    className="font-mono text-xs"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Nhắn <code>/start</code> cho Bot (hoặc thêm Bot vào Nhóm). Lấy ID từ <strong>@userinfobot</strong> (nhóm có dấu <code>-100...</code>).
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="text-xs font-black uppercase tracking-wider text-slate-500">
+                  Chọn các thông tin gửi về Telegram
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {[
+                    {
+                      key: 'telegram_notify_social',
+                      def: 'true',
+                      title: '🚨 Cảnh báo Social / Postiz (Lỗi & Hết hạn)',
+                      desc: 'Báo ngay khi kênh FB/IG/Threads/TikTok bị EXPIRED hoặc bài đăng FAILED.',
+                    },
+                    {
+                      key: 'telegram_notify_conversions',
+                      def: 'true',
+                      title: '💰 Đơn hàng Affiliate Postback & Hoa hồng',
+                      desc: 'Báo ngay khi có đơn hàng S2S mới (Brand, hoa hồng $, trạng thái CAPI).',
+                    },
+                    {
+                      key: 'telegram_notify_ai',
+                      def: 'true',
+                      title: '🤖 AI Viết Bài & Cảnh báo Credit',
+                      desc: 'Báo khi bài Review / Lô Excel hoàn thành (kèm SEO /100) hoặc hết Credit.',
+                    },
+                    {
+                      key: 'telegram_notify_inquiries',
+                      def: 'true',
+                      title: '📩 Liên hệ khách hàng mới',
+                      desc: 'Báo ngay khi khách hàng hoặc Brand gửi form liên hệ trên website.',
+                    },
+                    {
+                      key: 'telegram_notify_daily_summary',
+                      def: 'true',
+                      title: '📊 Báo cáo Tổng hợp 08:00 sáng (Giờ VN)',
+                      desc: 'Tóm tắt 24h: Clicks, Đơn hàng, Hoa hồng, Bài AI/Social & Mã sắp hết hạn.',
+                    },
+                    {
+                      key: 'telegram_notify_social_success',
+                      def: 'false',
+                      title: '✅ Báo cả khi bài Social đăng thành công',
+                      desc: 'Mặc định TẮT để tránh spam nếu bạn đăng nhiều bài mỗi ngày.',
+                    },
+                  ].map((item) => {
+                    const checked = (settings[item.key] ?? item.def) === 'true';
+                    return (
+                      <label
+                        key={item.key}
+                        className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:border-sky-300 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => updateField(item.key, checked ? 'false' : 'true')}
+                          className="w-4 h-4 mt-0.5 accent-sky-600 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900">{item.title}</div>
+                          <div className="text-[11px] text-slate-500 leading-snug">{item.desc}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <div className="text-[11px] text-slate-500">
+                  Nhớ bấm <strong>Lưu cấu hình</strong> ở góc trên cùng sau khi kiểm tra thành công.
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleTestTelegram}
+                  disabled={testingTelegram || !settings.telegram_bot_token?.trim() || !settings.telegram_chat_id?.trim()}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  {testingTelegram ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                  {testingTelegram ? 'Đang gửi thử...' : 'Gửi tin nhắn Test Telegram'}
+                </Button>
               </div>
             </Card>
           )}

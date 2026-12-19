@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   Share2,
@@ -153,27 +153,37 @@ interface SiteStoreOption {
   afWebsite?: string;
 }
 
-function getPlatformMeta(platform: string): { badgeBg: string; short: string; charLimit: number } {
+function getPlatformMeta(platform: string): {
+  badgeBg: string;
+  short: string;
+  charLimit: number;
+  mediaReq: 'image' | 'video' | 'any' | 'none';
+  requiredSetting: 'board' | 'subreddit' | 'channel' | null;
+} {
   const p = (platform || '').toLowerCase();
-  if (p.includes('facebook')) return { badgeBg: 'bg-blue-600 text-white', short: 'FB', charLimit: 63206 };
-  if (p.includes('instagram')) return { badgeBg: 'bg-pink-600 text-white', short: 'IG', charLimit: 2200 };
-  if (p.includes('threads')) return { badgeBg: 'bg-zinc-900 text-white', short: 'TH', charLimit: 500 };
-  if (p.includes('tiktok')) return { badgeBg: 'bg-cyan-700 text-white', short: 'TT', charLimit: 2200 };
-  if (p.includes('pinterest')) return { badgeBg: 'bg-red-600 text-white', short: 'PIN', charLimit: 500 };
-  if (p === 'x' || p.includes('twitter')) return { badgeBg: 'bg-slate-900 text-white', short: 'X', charLimit: 280 };
-  if (p.includes('linkedin')) return { badgeBg: 'bg-sky-700 text-white', short: 'IN', charLimit: 3000 };
-  if (p.includes('bluesky')) return { badgeBg: 'bg-sky-500 text-white', short: 'BSKY', charLimit: 300 };
-  if (p.includes('youtube')) return { badgeBg: 'bg-rose-600 text-white', short: 'YT', charLimit: 5000 };
-  if (p.includes('reddit')) return { badgeBg: 'bg-orange-600 text-white', short: 'RD', charLimit: 300 };
-  if (p.includes('telegram')) return { badgeBg: 'bg-sky-600 text-white', short: 'TG', charLimit: 1024 };
-  if (p.includes('discord')) return { badgeBg: 'bg-indigo-600 text-white', short: 'DC', charLimit: 2000 };
-  return { badgeBg: 'bg-indigo-600 text-white', short: (platform || 'MXH').slice(0, 3).toUpperCase(), charLimit: 2000 };
+  if (p.includes('facebook')) return { badgeBg: 'bg-blue-600 text-white', short: 'FB', charLimit: 63206, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('instagram')) return { badgeBg: 'bg-pink-600 text-white', short: 'IG', charLimit: 2200, mediaReq: 'any', requiredSetting: null };
+  if (p.includes('threads')) return { badgeBg: 'bg-zinc-900 text-white', short: 'TH', charLimit: 500, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('tiktok')) return { badgeBg: 'bg-cyan-700 text-white', short: 'TT', charLimit: 2200, mediaReq: 'any', requiredSetting: null };
+  if (p.includes('pinterest')) return { badgeBg: 'bg-red-600 text-white', short: 'PIN', charLimit: 500, mediaReq: 'image', requiredSetting: 'board' };
+  if (p === 'x' || p.includes('twitter')) return { badgeBg: 'bg-slate-900 text-white', short: 'X', charLimit: 280, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('linkedin')) return { badgeBg: 'bg-sky-700 text-white', short: 'IN', charLimit: 3000, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('bluesky')) return { badgeBg: 'bg-sky-500 text-white', short: 'BSKY', charLimit: 300, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('youtube')) return { badgeBg: 'bg-rose-600 text-white', short: 'YT', charLimit: 5000, mediaReq: 'video', requiredSetting: null };
+  if (p.includes('reddit')) return { badgeBg: 'bg-orange-600 text-white', short: 'RD', charLimit: 300, mediaReq: 'none', requiredSetting: 'subreddit' };
+  if (p.includes('telegram')) return { badgeBg: 'bg-sky-600 text-white', short: 'TG', charLimit: 1024, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('discord')) return { badgeBg: 'bg-indigo-600 text-white', short: 'DC', charLimit: 2000, mediaReq: 'none', requiredSetting: 'channel' };
+  if (p.includes('mastodon')) return { badgeBg: 'bg-violet-700 text-white', short: 'MST', charLimit: 500, mediaReq: 'none', requiredSetting: null };
+  if (p.includes('medium') || p.includes('devto') || p.includes('hashnode') || p.includes('wordpress')) {
+    return { badgeBg: 'bg-emerald-700 text-white', short: p.slice(0, 3).toUpperCase(), charLimit: 10000, mediaReq: 'none', requiredSetting: null };
+  }
+  return { badgeBg: 'bg-indigo-600 text-white', short: (platform || 'MXH').slice(0, 3).toUpperCase(), charLimit: 2000, mediaReq: 'none', requiredSetting: null };
 }
 
 export default function AdminSocialHubPage() {
   const { t, locale } = useAdminI18n();
   const isVi = locale === 'vi';
-  const [tab, setTab] = useState<SocialTab>(SocialTab.OVERVIEW);
+  const [tab, setTab] = useState<SocialTab>(SocialTab.COMPOSE);
   const [overview, setOverview] = useState<SocialOverview | null>(null);
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [posts, setPosts] = useState<SocialPostDetailedRow[]>([]);
@@ -238,6 +248,7 @@ export default function AdminSocialHubPage() {
   const [channelSettingKey, setChannelSettingKey] = useState('');
   const [channelSettingVal, setChannelSettingVal] = useState('');
   const [channelOptions, setChannelOptions] = useState<{ id?: string; name?: string }[]>([]);
+  const pendingAutoSyncRef = useRef(false);
 
   // Settings state (loaded from backend DB — no hardcoded host)
   const [apiBaseUrl, setApiBaseUrl] = useState('');
@@ -498,6 +509,24 @@ export default function AdminSocialHubPage() {
       if (qUrl) setLinkUrl(qUrl.startsWith('/') ? `${window.location.origin}${qUrl}` : qUrl);
       if (qSummary) setSummary(qSummary);
       if (qTitle || qUrl) setTab(SocialTab.COMPOSE);
+
+      const handleFocusAutoSync = async () => {
+        if (!pendingAutoSyncRef.current) return;
+        pendingAutoSyncRef.current = false;
+        try {
+          await apiClient.post('/api/v1/admin/social/channels/sync');
+          await loadAll();
+          notify(
+            isVi
+              ? 'Đã tự động đồng bộ danh sách kênh mới nhất!'
+              : 'Automatically synced latest connected channels!'
+          );
+        } catch {
+          // ignore silent background sync errors
+        }
+      };
+      window.addEventListener('focus', handleFocusAutoSync);
+      return () => window.removeEventListener('focus', handleFocusAutoSync);
     }
   }, []);
 
@@ -865,6 +894,7 @@ export default function AdminSocialHubPage() {
           : `Auto-connected Postiz (Workspace: ${data.organizationName || 'Default'} · ${data.syncedChannels ?? 0} channels)!`
       );
       if (openDashboardAfter) {
+        pendingAutoSyncRef.current = true;
         const targetUrl = data.dashboardUrl || postizDashboardUrl;
         if (targetUrl) {
           window.open(targetUrl, '_blank', 'noopener,noreferrer');
@@ -874,6 +904,7 @@ export default function AdminSocialHubPage() {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       notify(msg || (isVi ? 'Tự động kết nối Postiz thất bại — kiểm tra kết nối Core Hub.' : 'Postiz auto-connect failed.'), 'err');
       if (openDashboardAfter && postizDashboardUrl) {
+        pendingAutoSyncRef.current = true;
         window.open(postizDashboardUrl, '_blank', 'noopener,noreferrer');
       }
     } finally {
@@ -962,29 +993,42 @@ export default function AdminSocialHubPage() {
         </div>
       )}
 
-      {/* Framed Main 4-Tab Navigation Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            [SocialTab.OVERVIEW, isVi ? '0. Tổng quan' : '0. Overview', LayoutDashboard],
-            [SocialTab.COMPOSE, isVi ? '1. Soạn & Đăng bài' : '1. Compose & Publish', PenSquare],
-            [SocialTab.QUEUE, isVi ? `2. Lịch đăng & Analytics (${posts.length})` : `2. Queue & Analytics (${posts.length})`, CalendarClock],
-            [SocialTab.SETTINGS, isVi ? `3. Kênh kết nối (${activeReadyChannels.length}/${channels.length})` : `3. Connected Channels (${activeReadyChannels.length}/${channels.length})`, Settings],
-          ] as const
-        ).map(([k, label, Icon]) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => setTab(k)}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-              tab === k
-                ? 'bg-brand-primary text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <Icon size={15} /> {label}
-          </button>
-        ))}
+      {/* Framed Main 3-Tab Work-First Navigation Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              [SocialTab.COMPOSE, isVi ? '1. Soạn & Đăng bài' : '1. Compose & Publish', PenSquare],
+              [SocialTab.QUEUE, isVi ? `2. Lịch đăng & Hiệu quả (${posts.length})` : `2. Queue & Analytics (${posts.length})`, CalendarClock],
+              [SocialTab.SETTINGS, isVi ? `3. Kênh & Cài đặt (${activeReadyChannels.length}/${channels.length})` : `3. Channels & Settings (${activeReadyChannels.length}/${channels.length})`, Settings],
+            ] as const
+          ).map(([k, label, Icon]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                tab === k
+                  ? 'bg-brand-primary text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setTab(tab === SocialTab.OVERVIEW ? SocialTab.COMPOSE : SocialTab.OVERVIEW)}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+            tab === SocialTab.OVERVIEW
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+          }`}
+          title={isVi ? 'Xem báo cáo tổng quan MXH' : 'View Social Overview'}
+        >
+          <LayoutDashboard size={13} /> {isVi ? 'Tổng quan' : 'Overview'}
+        </button>
       </div>
 
       {toast && (
@@ -1399,6 +1443,57 @@ export default function AdminSocialHubPage() {
                   );
                 })}
               </div>
+
+              {/* Smart Preflight Guardrails for Selected Platforms */}
+              {(() => {
+                const chosen = activeReadyChannels.filter((c) => selectedIds.includes(c.id));
+                const sharedMedia = parseMediaList();
+                const warnings: string[] = [];
+                let missingChannelConfig = false;
+                for (const ch of chosen) {
+                  const meta = getPlatformMeta(ch.platform);
+                  const platKey = (ch.platform || '').toLowerCase();
+                  const hasMedia = sharedMedia.length > 0 || (platformMedia[platKey]?.length ?? 0) > 0;
+                  if (meta.mediaReq !== 'none' && !hasMedia) {
+                    const reqText =
+                      meta.mediaReq === 'video'
+                        ? isVi ? 'cần Video (.mp4)' : 'requires a Video'
+                        : meta.mediaReq === 'image'
+                          ? isVi ? 'cần ít nhất 1 Ảnh' : 'requires at least 1 Image'
+                          : isVi ? 'cần Ảnh hoặc Video' : 'requires Image or Video';
+                    warnings.push(`${ch.name} (${meta.short}): ${reqText}`);
+                  }
+                  if (meta.requiredSetting && !ch.platformSettings?.[meta.requiredSetting]) {
+                    missingChannelConfig = true;
+                    warnings.push(
+                      `${ch.name} (${meta.short}): ${
+                        isVi ? `chưa chọn ${meta.requiredSetting}` : `missing ${meta.requiredSetting}`
+                      }`
+                    );
+                  }
+                }
+                if (warnings.length === 0) return null;
+                return (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-black">{isVi ? 'Lưu ý trước khi đăng:' : 'Preflight check:'}</span>{' '}
+                        {warnings.join(' · ')}
+                      </div>
+                    </div>
+                    {missingChannelConfig && (
+                      <button
+                        type="button"
+                        onClick={() => setTab(SocialTab.SETTINGS)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[10px] cursor-pointer shrink-0"
+                      >
+                        {isVi ? 'Cấu hình kênh →' : 'Configure →'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -2806,8 +2901,8 @@ export default function AdminSocialHubPage() {
               </div>
               <div className="text-xs text-indigo-100 leading-relaxed">
                 {isVi
-                  ? 'Bấm "+ Thêm kênh MXH" để mở Postiz (tự đăng nhập đúng Workspace), sau đó bấm "1-Click Đồng bộ". Bạn có thể Tạm dừng, Cấu hình Board/Subreddit, hoặc Hủy kết nối từng kênh ngay bên dưới.'
-                  : 'Click "+ Add Channel" to open Postiz (auto-logged into your Workspace), then click "1-Click Sync". Pause, configure Boards/Subreddits, or disconnect any channel below.'}
+                  ? 'Bấm "Thêm kênh MXH trên Postiz" để mở Postiz (tự đăng nhập đúng Workspace) và nối bất kỳ nền tảng nào (Facebook, Instagram, Threads, TikTok, YouTube, Pinterest, X, LinkedIn, Reddit...). Khi quay lại tab này, web sẽ tự động đồng bộ kênh mới nhất!'
+                  : 'Click "Add Channel in Postiz" to open Postiz (auto-logged into your Workspace) and connect any platform. Returning to this tab automatically syncs your latest channels!'}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">

@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.tracking.service;
 
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateTrackingClickEntity;
@@ -55,6 +56,7 @@ public class TrackingService {
     private final MetaCapiClient metaCapiClient;
     private final TikTokEapiClient tikTokEapiClient;
     private final Instance<SocialAttributionPort> socialAttribution;
+    private final TelegramNotificationService telegramService;
     private final String postbackSecret;
     private final String siteUrl;
 
@@ -66,6 +68,7 @@ public class TrackingService {
             MetaCapiClient metaCapiClient,
             TikTokEapiClient tikTokEapiClient,
             Instance<SocialAttributionPort> socialAttribution,
+            TelegramNotificationService telegramService,
             @ConfigProperty(name = "app.tracking.postback-secret") String postbackSecret,
             @ConfigProperty(name = "app.site.url") String siteUrl
     ) {
@@ -75,6 +78,7 @@ public class TrackingService {
         this.metaCapiClient = metaCapiClient;
         this.tikTokEapiClient = tikTokEapiClient;
         this.socialAttribution = socialAttribution;
+        this.telegramService = telegramService;
         this.postbackSecret = postbackSecret;
         this.siteUrl = siteUrl;
     }
@@ -199,6 +203,10 @@ public class TrackingService {
 
         if (existingOpt.isEmpty()) {
             conversionRepo.persist(conv);
+        }
+        if (existingOpt.isEmpty() || !normStatus.equals(previousStatus)) {
+            String brandHint = (click != null && click.storeId != null) ? ("Store #" + click.storeId) : null;
+            telegramService.notifyPostbackConversion(conv.network, conv.orderId, conv.orderStatus, conv.payout, brandHint, conv.capiStatus);
         }
         return conv;
     }

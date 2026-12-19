@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.tracking.resource;
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateTrackingClickEntity;
+import com.heygoodly.portal.modules.tracking.service.AdsRedirectLinkService;
 import com.heygoodly.portal.modules.tracking.service.TrackingService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
@@ -28,10 +29,12 @@ import java.util.Map;
 public class TrackingAdminResource {
 
     private final TrackingService trackingService;
+    private final AdsRedirectLinkService adsRedirectLinkService;
 
     @Inject
-    public TrackingAdminResource(TrackingService trackingService) {
+    public TrackingAdminResource(TrackingService trackingService, AdsRedirectLinkService adsRedirectLinkService) {
         this.trackingService = trackingService;
+        this.adsRedirectLinkService = adsRedirectLinkService;
     }
 
     @GET @Path("/overview")
@@ -89,5 +92,21 @@ public class TrackingAdminResource {
     @GET @Path("/postback-config")
     public ApiResponse<Map<String, Object>> postbackConfig() {
         return ApiResponse.ok(trackingService.getPostbackConfig());
+    }
+
+    @GET @Path("/redirect-links")
+    public ApiResponse<List<AdsRedirectLinkService.AdsRedirectLinkDto>> listRedirectLinks() {
+        return ApiResponse.ok(adsRedirectLinkService.listLinks());
+    }
+
+    @POST @Path("/redirect-links")
+    public ApiResponse<AdsRedirectLinkService.AdsRedirectLinkDto> createRedirectLink(AdsRedirectLinkService.CreateRedirectLinkRequest req) {
+        return ApiResponse.created(adsRedirectLinkService.createLink(req));
+    }
+
+    @DELETE @Path("/redirect-links/{id}")
+    public ApiResponse<Void> deleteRedirectLink(@PathParam("id") String id) {
+        adsRedirectLinkService.deleteLink(id);
+        return ApiResponse.ok("Redirect link deleted", null);
     }
 }

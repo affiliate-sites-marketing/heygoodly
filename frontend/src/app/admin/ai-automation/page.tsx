@@ -89,7 +89,7 @@ interface OrderRow { id: number; orderCode: string; planCode: string; amountVnd:
 export default function AdminAiAutomationHubPage() {
   const { t, locale } = useAdminI18n();
   const isVi = locale === 'vi';
-  const [tab, setTab] = useState<MainTab>('overview');
+  const [tab, setTab] = useState<MainTab>('create');
   const [billingSubTab, setBillingSubTab] = useState<'plans' | 'usage' | 'orders'>('plans');
   const [createMode, setCreateMode] = useState<CreateMode>('brand');
   const [existingStores, setExistingStores] = useState<ExistingStoreOption[]>([]);
@@ -745,53 +745,56 @@ export default function AdminAiAutomationHubPage() {
         </span>
       </AdminPageHeader>
 
-      {/* Activated Features Checklist Banner */}
-      <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2.5 shadow-2xs">
-        <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 mr-1">
-          Tính năng đã kích hoạt:
-        </span>
-        {[
-          'Tạo Store tự động',
-          'Bài Review SEO tự động',
-          'Tạo Mã Giảm Giá tự động',
-          'Chèn Ảnh & Link SEO',
-          'Chạy Hàng Loạt Excel',
-          'Tự đăng Mạng Xã Hội',
-        ].map((feat) => (
-          <span
-            key={feat}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold"
-          >
-            <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
-            {feat}
-          </span>
-        ))}
-      </div>
+      {/* Simplified 3-Tab Work-First Navigation Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['create', isVi ? '1. Tạo Bài AI' : '1. Create AI', Rocket],
+              ['jobs', `${isVi ? '2. Hàng Đợi & Kết Quả' : '2. Queue & Results'} (${jobs.length})`, ListChecks],
+              ['billing', isVi ? '3. Ví Credit & Cài Đặt' : '3. Credits & Settings', Wallet],
+            ] as const
+          ).map(([key, label, Icon]) => {
+            const isActive = tab === key || (key === 'billing' && tab === 'settings');
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-brand-primary text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon size={15} /> {label}
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Framed Main 5-Tab Navigation Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 shadow-xs flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            ['overview', isVi ? '0. Tổng quan' : '0. Overview', LayoutDashboard],
-            ['create', t('1. Quick Create AI'), Rocket],
-            ['jobs', `${t('2. Queue & Errors')} (${jobs.length})`, ListChecks],
-            ['billing', t('3. Credits & Billing'), Wallet],
-            ['settings', t('4. Voice & Rules'), Settings],
-          ] as const
-        ).map(([key, label, Icon]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setTab(key)}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-              tab === key
-                ? 'bg-brand-primary text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <Icon size={15} /> {label}
-          </button>
-        ))}
+        {(tab === 'billing' || tab === 'settings') && (
+          <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setTab('billing')}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition-colors ${
+                tab === 'billing' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {isVi ? 'Ví Credit & Gói' : 'Credits & Plans'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('settings')}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition-colors ${
+                tab === 'settings' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {isVi ? 'Giọng Văn & Quy Tắc' : 'Voice & Rules'}
+            </button>
+          </div>
+        )}
       </div>
 
       {toast && (

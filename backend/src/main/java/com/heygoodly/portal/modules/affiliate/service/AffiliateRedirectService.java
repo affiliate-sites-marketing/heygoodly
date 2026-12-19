@@ -7,6 +7,7 @@ import com.heygoodly.portal.modules.offer.entity.OfferEntity;
 import com.heygoodly.portal.modules.offer.repository.OfferRepository;
 import com.heygoodly.portal.modules.store.entity.StoreEntity;
 import com.heygoodly.portal.modules.store.repository.StoreRepository;
+import com.heygoodly.portal.modules.tracking.service.AdsRedirectLinkService;
 import com.heygoodly.portal.modules.tracking.service.TrackingService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -37,24 +38,45 @@ public class AffiliateRedirectService {
     private final OfferRepository offerRepo;
     private final AffiliateClickRepository clickRepo;
     private final TrackingService trackingService;
+    private final AdsRedirectLinkService adsRedirectLinkService;
 
     @Inject
     public AffiliateRedirectService(
             StoreRepository storeRepo,
             OfferRepository offerRepo,
             AffiliateClickRepository clickRepo,
-            TrackingService trackingService
+            TrackingService trackingService,
+            AdsRedirectLinkService adsRedirectLinkService
     ) {
         this.storeRepo = storeRepo;
         this.offerRepo = offerRepo;
         this.clickRepo = clickRepo;
         this.trackingService = trackingService;
+        this.adsRedirectLinkService = adsRedirectLinkService;
     }
 
     @Transactional
     public String resolveStoreRedirect(String slug, String xff, String ua, String ref,
                                        String src, String med, String camp, String term, String content,
                                        ClickAttribution attr) {
+        // 1. Check custom Ads Redirect Links first (no Store required)
+        AdsRedirectLinkService.AdsRedirectLinkDto customLink = adsRedirectLinkService
+                .findBySlugAndIncrementClick(slug)
+                .orElse(null);
+        if (customLink != null && customLink.targetUrl() != null && !customLink.targetUrl().isBlank()) {
+            String effectiveSrc = (src != null && !src.isBlank()) ? src : customLink.platform();
+            String effectiveMed = (med != null && !med.isBlank()) ? med : "cpc";
+            String effectiveCamp = (camp != null && !camp.isBlank()) ? camp : customLink.utmCampaign();
+            String effectiveContent = (content != null && !content.isBlank()) ? content : customLink.utmContent();
+            String target = UrlUtils.normalizeExternalUrl(customLink.targetUrl());
+            target = appendUtms(target, effectiveSrc, effectiveMed, effectiveCamp, term, effectiveContent);
+            String clickId = recordS2sClick(null, null, target, xff, ua, ref, effectiveSrc, effectiveMed, effectiveCamp, effectiveContent, attr);
+            target = appendAffiliateSubId(target, clickId);
+            logClick(null, null, target, xff, ua, ref, effectiveSrc, effectiveMed, effectiveCamp, term, effectiveContent, clickId);
+            return target;
+        }
+
+        // 2. Fallback to Store slug redirect
         StoreEntity store = storeRepo.find("slug = ?1 and isDeleted = false", slug).firstResult();
 
         String target = (store != null && store.afWebsite != null && !store.afWebsite.isBlank())

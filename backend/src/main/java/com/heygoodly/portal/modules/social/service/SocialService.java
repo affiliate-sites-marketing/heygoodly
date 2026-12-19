@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.social.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialConnectionEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
@@ -100,6 +101,24 @@ public class SocialService implements SocialAttributionPort {
             int syncedChannels
     ) {}
 
+    public record PostizProviderItem(
+            String identifier,
+            String name,
+            String toolTip,
+            String editor,
+            boolean isExternal,
+            List<Integer> analyticsDays
+    ) {}
+
+    public record PostizConnectUrlDto(
+            String identifier,
+            String oauthUrl,
+            String ssoAuthToken,
+            String organizationId,
+            String organizationName,
+            String dashboardUrl
+    ) {}
+
     private final SocialConnectionRepository connRepo;
     private final SocialChannelRepository channelRepo;
     private final SocialShareRuleRepository ruleRepo;
@@ -107,6 +126,7 @@ public class SocialService implements SocialAttributionPort {
     private final SocialPostTargetRepository targetRepo;
     private final PostizClient postizClient;
     private final SocialImageAdapterService imageAdapter;
+    private final TelegramNotificationService telegramService;
     private final ObjectMapper objectMapper;
     private final String coreHubUrl;
     private final String siteApiKey;
@@ -126,6 +146,7 @@ public class SocialService implements SocialAttributionPort {
             SocialPostTargetRepository targetRepo,
             PostizClient postizClient,
             SocialImageAdapterService imageAdapter,
+            TelegramNotificationService telegramService,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.corehub.base-url") String coreHubUrl,
             @ConfigProperty(name = "app.corehub.site-api-key") Optional<String> siteApiKey,
@@ -142,6 +163,7 @@ public class SocialService implements SocialAttributionPort {
         this.targetRepo = targetRepo;
         this.postizClient = postizClient;
         this.imageAdapter = imageAdapter;
+        this.telegramService = telegramService;
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl;
         this.siteApiKey = siteApiKey.orElse("");
@@ -200,6 +222,92 @@ public class SocialService implements SocialAttributionPort {
             throw e;
         } catch (Exception e) {
             throw new AppException(Response.Status.BAD_GATEWAY, "POSTIZ_AUTO_CONNECT_ERROR", "Không thể tự kết nối Postiz: " + e.getMessage());
+        }
+    }
+
+    public List<PostizProviderItem> listAvailablePostizProviders() {
+        if (siteApiKey == null || siteApiKey.isBlank()) {
+            return List.of();
+        }
+        try {
+            String base = coreHubUrl.replaceAll("/+$", "");
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(base + "/social/postiz/providers"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + siteApiKey)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                return List.of();
+            }
+            JsonNode arr = objectMapper.readTree(resp.body()).path("data");
+            List<PostizProviderItem> out = new ArrayList<>();
+            if (arr.isArray()) {
+                for (JsonNode n : arr) {
+                    String id = n.path("identifier").asText("").trim();
+                    if (id.isEmpty()) continue;
+                    List<Integer> days = new ArrayList<>();
+                    JsonNode dArr = n.path("analyticsDays");
+                    if (dArr.isArray()) {
+                        for (JsonNode d : dArr) {
+                            if (d.isInt()) days.add(d.asInt());
+                        }
+                    }
+                    out.add(new PostizProviderItem(
+                            id,
+                            n.path("name").asText(id),
+                            n.path("toolTip").asText(""),
+                            n.path("editor").asText("normal"),
+                            n.path("isExternal").asBoolean(false),
+                            days
+                    ));
+                }
+            }
+            return out;
+        } catch (Exception ignored) {
+            return List.of();
+        }
+    }
+
+    public PostizConnectUrlDto requestPostizConnectUrl(String identifier) {
+        if (siteApiKey == null || siteApiKey.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "SITE_KEY_MISSING",
+                    "SITE_API_KEY chưa được cấu hình để lấy link kết nối OAuth qua Core Hub.");
+        }
+        try {
+            String base = coreHubUrl.replaceAll("/+$", "");
+            String payload = objectMapper.writeValueAsString(Map.of("identifier", identifier != null ? identifier : ""));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(base + "/social/postiz/connect-url"))
+                    .timeout(Duration.ofSeconds(12))
+                    .header("Authorization", "Bearer " + siteApiKey)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                String errMsg = "Không thể khởi tạo OAuth cho nền tảng này (HTTP " + resp.statusCode() + ")";
+                try {
+                    JsonNode errNode = objectMapper.readTree(resp.body());
+                    if (errNode.hasNonNull("message")) errMsg = errNode.get("message").asText();
+                } catch (Exception ignored) {}
+                throw new AppException(Response.Status.BAD_REQUEST, "POSTIZ_CONNECT_URL_FAILED", errMsg);
+            }
+            JsonNode data = objectMapper.readTree(resp.body()).path("data");
+            return new PostizConnectUrlDto(
+                    data.path("identifier").asText(identifier),
+                    data.path("oauthUrl").asText(""),
+                    data.path("ssoAuthToken").asText(""),
+                    data.path("organizationId").asText(""),
+                    data.path("organizationName").asText(""),
+                    data.path("dashboardUrl").asText("")
+            );
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AppException(Response.Status.BAD_GATEWAY, "POSTIZ_CONNECT_URL_ERROR",
+                    "Lỗi lấy link OAuth Postiz: " + e.getMessage());
         }
     }
     @Override
@@ -589,6 +697,21 @@ public class SocialService implements SocialAttributionPort {
         }
         if (p.contains("linkedin")) {
             return "500-950 chars. Insightful professional breakdown: punchy 1-line hook, 3 short paragraphs on ROI/quality/productivity, thoughtful closing question. 3-4 industry hashtags. NO raw URL.";
+        }
+        if (p.contains("youtube")) {
+            return "300-700 chars. Line 1 <=90 chars searchable YouTube title hook. Follow with concise buyer breakdown, key pros/cons, and 3 targeted hashtags.";
+        }
+        if (p.contains("reddit")) {
+            return "250-650 chars. Authentic community tone — zero hype or salesy buzzwords. Share practical hands-on observations, 1 honest drawback, and invite real user feedback. NO hashtags.";
+        }
+        if (p.contains("telegram") || p.contains("discord")) {
+            return "160-380 chars. Crisp Deal Alert format: bold headline, discount/value highlight, 2 quick bullet points, and clear CTA.";
+        }
+        if (p.contains("mastodon")) {
+            return "180-420 chars (strictly <480). Conversational, transparent takeaway + 2-3 niche hashtags.";
+        }
+        if (p.contains("medium") || p.contains("devto") || p.contains("hashnode") || p.contains("wordpress")) {
+            return "400-850 chars. Editorial intro with a compelling headline on line 1, structured value summary, and CTA to read the full breakdown.";
         }
         return "250-550 chars. Scroll-stopping line 1 hook, 2-3 scannable buyer takeaways, clear engagement CTA, 2-4 relevant hashtags. NO raw URL.";
     }
@@ -1323,8 +1446,16 @@ public class SocialService implements SocialAttributionPort {
             if (ch.platformSettings != null && !ch.platformSettings.isEmpty()) {
                 mergedSettings.putAll(ch.platformSettings);
             }
-            if (ch.platform != null && ch.platform.toLowerCase().contains("pinterest") && t.utmUrl != null && !t.utmUrl.isBlank()) {
+            String platLower = ch.platform != null ? ch.platform.toLowerCase() : "";
+            if ((platLower.contains("pinterest") || platLower.contains("reddit")) && t.utmUrl != null && !t.utmUrl.isBlank()) {
                 mergedSettings.putIfAbsent("link", t.utmUrl);
+            }
+            if ((platLower.contains("youtube") || platLower.contains("pinterest") || platLower.contains("reddit") || platLower.contains("medium") || platLower.contains("devto"))
+                    && post.baseCaption != null && !post.baseCaption.isBlank()) {
+                String firstLine = post.baseCaption.replace("\r\n", "\n").split("\n")[0].trim();
+                if (!firstLine.isBlank()) {
+                    mergedSettings.putIfAbsent("title", firstLine.length() > 95 ? firstLine.substring(0, 92) + "..." : firstLine);
+                }
             }
             String scheduledIso = null;
             if (post.usePostizSlot && !"NOW".equalsIgnoreCase(post.publishMode)) {
@@ -1360,14 +1491,25 @@ public class SocialService implements SocialAttributionPort {
                 t.errorMessage = res.errorMessage();
                 if (res.authExpired()) {
                     ch.status = SocialChannelStatus.EXPIRED.name();
+                    telegramService.notifySocialChannelExpired(ch.id, ch.name, ch.platform);
                 }
                 failCount++;
             }
         }
 
-        if (okCount > 0 && failCount == 0) post.status = SocialPostStatus.PUBLISHED.name();
-        else if (okCount > 0) post.status = SocialPostStatus.PARTIAL.name();
-        else post.status = SocialPostStatus.FAILED.name();
+        if (okCount > 0 && failCount == 0) {
+            post.status = SocialPostStatus.PUBLISHED.name();
+            telegramService.notifySocialPostResult(post.id, "PUBLISHED", post.baseCaption,
+                    "Đã đăng thành công lên " + okCount + " kênh.", true);
+        } else if (okCount > 0) {
+            post.status = SocialPostStatus.PARTIAL.name();
+            telegramService.notifySocialPostResult(post.id, "PARTIAL", post.baseCaption,
+                    okCount + " kênh thành công, " + failCount + " kênh lỗi.", false);
+        } else {
+            post.status = SocialPostStatus.FAILED.name();
+            String firstErr = targets.stream().map(t -> t.errorMessage).filter(m -> m != null && !m.isBlank()).findFirst().orElse("Unknown error");
+            telegramService.notifySocialPostResult(post.id, "FAILED", post.baseCaption, firstErr, false);
+        }
 
         if (okCount > 0) {
             scheduleDelayedReleaseUrlSync();

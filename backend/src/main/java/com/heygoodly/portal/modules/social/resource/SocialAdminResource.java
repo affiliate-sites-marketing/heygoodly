@@ -85,6 +85,31 @@ public class SocialAdminResource {
         return builder.build();
     }
 
+    @GET @Path("/providers")
+    public ApiResponse<List<SocialService.PostizProviderItem>> listProviders() {
+        return ApiResponse.ok(socialService.listAvailablePostizProviders());
+    }
+
+    @POST @Path("/providers/{identifier}/connect-url")
+    public Response requestProviderConnectUrl(@PathParam("identifier") String identifier) {
+        SocialService.PostizConnectUrlDto res = socialService.requestPostizConnectUrl(identifier);
+        Response.ResponseBuilder builder = Response.ok(ApiResponse.ok(Map.of(
+                "identifier", res.identifier(),
+                "oauthUrl", res.oauthUrl(),
+                "organizationId", res.organizationId(),
+                "organizationName", res.organizationName(),
+                "dashboardUrl", res.dashboardUrl()
+        )));
+        String domainAttr = !postizCookieDomain.isBlank() ? "; Domain=" + postizCookieDomain + "; Secure" : "";
+        if (res.ssoAuthToken() != null && !res.ssoAuthToken().isBlank()) {
+            builder.header("Set-Cookie", "auth=" + res.ssoAuthToken() + "; Path=/; Max-Age=604800; SameSite=Lax" + domainAttr);
+        }
+        if (res.organizationId() != null && !res.organizationId().isBlank()) {
+            builder.header("Set-Cookie", "showorg=" + res.organizationId() + "; Path=/; Max-Age=604800; SameSite=Lax" + domainAttr);
+        }
+        return builder.build();
+    }
+
     @POST @Path("/channels/sync")
     public ApiResponse<List<SocialChannelEntity>> syncChannels() {
         return ApiResponse.ok(socialService.syncChannels());

@@ -4,6 +4,7 @@ import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.feedback.entity.FeedbackEntity;
 import com.heygoodly.portal.modules.feedback.repository.FeedbackRepository;
+import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
 import io.quarkus.hibernate.orm.panache.PanacheQuery;
 import io.quarkus.panache.common.Page;
 import io.quarkus.panache.common.Parameters;
@@ -24,10 +25,12 @@ public class FeedbackService {
     public record FeedbackResponse(Long id, String name, String email, String phone, String type, String message, boolean isRead, Instant createdAt) {}
 
     private final FeedbackRepository feedbackRepo;
+    private final TelegramNotificationService telegramService;
 
     @Inject
-    public FeedbackService(FeedbackRepository feedbackRepo) {
+    public FeedbackService(FeedbackRepository feedbackRepo, TelegramNotificationService telegramService) {
         this.feedbackRepo = feedbackRepo;
+        this.telegramService = telegramService;
     }
 
     @Transactional
@@ -39,6 +42,7 @@ public class FeedbackService {
         f.type = (req.type() != null && !req.type().isBlank()) ? req.type().trim().toUpperCase() : "GENERAL";
         f.message = req.message().trim();
         feedbackRepo.persist(f);
+        telegramService.notifyCustomerInquiry(f.name, f.email, f.type, f.message);
         return toDto(f);
     }
 

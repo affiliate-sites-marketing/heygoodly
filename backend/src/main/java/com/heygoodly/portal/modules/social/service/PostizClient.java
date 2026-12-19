@@ -177,7 +177,6 @@ public class PostizClient {
             String normPlat = platform != null ? platform.toLowerCase() : "facebook";
             Map<String, Object> settings = new LinkedHashMap<>();
             settings.put("__type", normPlat);
-            applyDefaultPlatformSettings(normPlat, settings);
             if (platformSettings != null && !platformSettings.isEmpty()) {
                 for (Map.Entry<String, Object> entry : platformSettings.entrySet()) {
                     if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
@@ -188,6 +187,7 @@ public class PostizClient {
                     }
                 }
             }
+            applyDefaultPlatformSettings(normPlat, caption, settings);
 
             Map<String, Object> postObj = new LinkedHashMap<>();
             postObj.put("integration", Map.of("id", integrationId));
@@ -510,8 +510,9 @@ public class PostizClient {
         return u;
     }
 
-    private void applyDefaultPlatformSettings(String platform, Map<String, Object> settings) {
-        if (platform.contains("instagram")) {
+    private void applyDefaultPlatformSettings(String platform, String caption, Map<String, Object> settings) {
+        String derivedTitle = extractFirstLineTitle(caption, 95);
+        if (platform.contains("facebook") || platform.contains("instagram")) {
             settings.putIfAbsent("post_type", "post");
         } else if (platform.contains("tiktok")) {
             settings.putIfAbsent("privacy_level", "PUBLIC_TO_EVERYONE");
@@ -523,11 +524,44 @@ public class PostizClient {
             settings.putIfAbsent("brand_organic_toggle", false);
             settings.putIfAbsent("content_posting_method", "DIRECT_POST");
         } else if (platform.contains("youtube")) {
+            settings.putIfAbsent("title", derivedTitle);
             settings.putIfAbsent("type", "public");
             settings.putIfAbsent("selfDeclaredMadeForKids", "no");
+        } else if (platform.contains("pinterest")) {
+            settings.putIfAbsent("title", derivedTitle);
+        } else if (platform.contains("reddit")) {
+            Object rawSub = settings.get("subreddit");
+            if (rawSub instanceof String subStr && !subStr.isBlank()) {
+                String cleanSub = subStr.trim().replaceFirst("^r/", "");
+                String titleVal = settings.get("title") instanceof String ts && !ts.isBlank() ? ts : derivedTitle;
+                String linkVal = settings.get("link") instanceof String ls ? ls.trim() : "";
+                Map<String, Object> subObj = new LinkedHashMap<>();
+                subObj.put("subreddit", cleanSub);
+                subObj.put("title", titleVal);
+                subObj.put("type", linkVal.startsWith("http") ? "link" : "self");
+                if (linkVal.startsWith("http")) {
+                    subObj.put("url", linkVal);
+                }
+                settings.put("subreddit", List.of(Map.of("value", subObj)));
+            }
+        } else if (platform.contains("linkedin")) {
+            settings.putIfAbsent("post_as_images_carousel", false);
         } else if (platform.equals("x") || platform.contains("twitter")) {
             settings.putIfAbsent("who_can_reply_post", "everyone");
+        } else if (platform.contains("medium") || platform.contains("devto") || platform.contains("hashnode") || platform.contains("wordpress")) {
+            settings.putIfAbsent("title", extractFirstLineTitle(caption, 120));
         }
+        // Clean internal helper keys not expected by non-link platforms
+        if (!platform.contains("pinterest") && !platform.contains("reddit")) {
+            settings.remove("_internal_title");
+        }
+    }
+
+    private String extractFirstLineTitle(String caption, int maxLen) {
+        if (caption == null || caption.isBlank()) return "Featured Deal & Review";
+        String firstLine = caption.replace("\r\n", "\n").split("\n")[0].trim();
+        if (firstLine.isBlank()) firstLine = caption.trim();
+        return firstLine.length() > maxLen ? firstLine.substring(0, maxLen - 3).trim() + "..." : firstLine;
     }
 
     private String normalize(String baseUrl) {
