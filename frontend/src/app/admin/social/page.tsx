@@ -199,6 +199,10 @@ export default function AdminSocialHubPage() {
   const [mediaType, setMediaType] = useState<SocialMediaType>(SocialMediaType.IMAGE);
   const [mediaUrlsText, setMediaUrlsText] = useState('');
   const [tonePreset, setTonePreset] = useState<string>(SocialTonePreset.STORY);
+  const [socialLang, setSocialLang] = useState<'EN' | 'VI'>('EN');
+  const [hookStyle, setHookStyle] = useState<string>('AUTO');
+  const [campaignBrief, setCampaignBrief] = useState<string>('');
+  const [regeneratingPlat, setRegeneratingPlat] = useState<string | null>(null);
   const [publishMode, setPublishMode] = useState<string>(SocialPublishMode.QUEUE);
   const [firstComment, setFirstComment] = useState('Read full review & verified deals here: {link}');
   const [firstCommentDelay, setFirstCommentDelay] = useState(DEFAULT_FIRST_COMMENT_DELAY_MIN);
@@ -639,26 +643,52 @@ export default function AdminSocialHubPage() {
     return Array.from(missing);
   }
 
+  function getActiveTargetPlatforms(): string[] {
+    const selectedPlats = Array.from(
+      new Set(
+        activeReadyChannels
+          .filter((c) => selectedIds.includes(c.id))
+          .map((c) => (c.platform || '').toLowerCase())
+          .filter((p) => p && !disabledPhones.includes(p))
+      )
+    );
+    return selectedPlats.length > 0 ? selectedPlats : ['facebook', 'instagram', 'threads', 'tiktok'];
+  }
+
   async function generate4Tones() {
     if (!title.trim()) {
       notify(isVi ? 'Nhập tiêu đề hoặc chọn 1 bài viết trước khi tạo caption AI.' : 'Enter a title or pick an article first.', 'err');
       return;
     }
+    const targetPlatforms = getActiveTargetPlatforms();
     setGenerating(true);
     try {
-      const res = await apiClient.post('/api/v1/admin/social/generate-captions', { title, summary, linkUrl, tonePreset });
+      const res = await apiClient.post('/api/v1/admin/social/generate-captions', {
+        title,
+        summary,
+        linkUrl,
+        tonePreset,
+        language: socialLang,
+        hookStyle,
+        brief: campaignBrief,
+        platforms: targetPlatforms,
+      });
       const d = res.data?.data ?? {};
-      setCaptions({
-        facebook: d.facebook || title,
-        threads: d.threads || title,
-        instagram: d.instagram || title,
-        tiktok: d.tiktok || title,
+      setCaptions((prev) => {
+        const next = { ...prev };
+        for (const plat of targetPlatforms) {
+          if (typeof d[plat] === 'string' && d[plat].trim()) {
+            next[plat] = d[plat];
+          }
+        }
+        return next;
       });
       if (d.first_comment) setFirstComment(d.first_comment);
+      const cr = d.creditsCharged ? ` (${d.creditsCharged} cr)` : '';
       notify(
         isVi
-          ? 'AI đã viết xong nháp cho các kênh — bạn hãy kiểm tra/chọn ảnh rồi bấm Đăng!'
-          : 'AI draft ready — attach/review your media below, then click Publish!'
+          ? `AI đã viết chuẩn hóa cho ${targetPlatforms.length} nền tảng${cr} — kiểm tra Hook & ảnh rồi bấm Đăng!`
+          : `AI drafted high-engagement copy for ${targetPlatforms.length} platforms${cr} — review Hook & media then Publish!`
       );
     } catch {
       const fallback = summary ? `${title}\n\n${summary}` : title;
@@ -666,6 +696,39 @@ export default function AdminSocialHubPage() {
       notify(isVi ? 'Đã điền nháp từ tiêu đề & tóm tắt — bạn có thể chỉnh sửa và chọn ảnh.' : 'Filled draft from title & summary.');
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function regenerateSinglePlatform(plat: string) {
+    if (!title.trim()) {
+      notify(isVi ? 'Nhập tiêu đề trước khi viết lại.' : 'Enter a title before rewriting.', 'err');
+      return;
+    }
+    setRegeneratingPlat(plat);
+    try {
+      const res = await apiClient.post('/api/v1/admin/social/generate-captions', {
+        title,
+        summary,
+        linkUrl,
+        tonePreset,
+        language: socialLang,
+        hookStyle,
+        brief: campaignBrief ? `${campaignBrief} (Create a fresh alternative hook)` : 'Create a fresh, sharper alternative hook.',
+        platforms: [plat],
+      });
+      const d = res.data?.data ?? {};
+      if (typeof d[plat] === 'string' && d[plat].trim()) {
+        setCaptions((prev) => ({ ...prev, [plat]: d[plat] }));
+        notify(
+          isVi
+            ? `Đã viết lại Hook mới cho ${plat.toUpperCase()}!`
+            : `Rewrote fresh hook for ${plat.toUpperCase()}!`
+        );
+      }
+    } catch {
+      notify(isVi ? `Không thể viết lại cho ${plat.toUpperCase()}.` : `Failed to rewrite ${plat.toUpperCase()}.`, 'err');
+    } finally {
+      setRegeneratingPlat(null);
     }
   }
 
@@ -1402,9 +1465,11 @@ export default function AdminSocialHubPage() {
                       onChange={setTonePreset}
                       searchable={false}
                       options={[
-                        { value: 'STORY', label: isVi ? 'Kể chuyện' : 'Storytelling' },
+                        { value: 'STORY', label: isVi ? 'Kể chuyện thật' : 'Storytelling' },
                         { value: 'DEAL_ALERT', label: isVi ? 'Săn Deal gấp' : 'Deal Alert' },
-                        { value: 'REVIEW_HONEST', label: isVi ? 'Review thật' : 'Honest Review' },
+                        { value: 'LISTICLE', label: isVi ? 'Gạch đầu dòng' : 'Listicle' },
+                        { value: 'QUESTION', label: isVi ? 'Kích tranh luận' : 'Discussion' },
+                        { value: 'TIPS', label: isVi ? 'Mẹo mua sắm' : 'Buyer Tips' },
                       ]}
                     />
                   </div>
@@ -1418,9 +1483,73 @@ export default function AdminSocialHubPage() {
                     >
                       <Sparkles size={14} />
                       {generating
-                        ? isVi ? 'AI đang viết 4 nền tảng...' : 'AI Writing 4 Platforms...'
-                        : isVi ? 'AI Viết Nháp 4 Nền Tảng' : 'AI Draft All 4 Platforms'}
+                        ? isVi ? 'AI đang viết chuẩn MXH...' : 'AI Drafting...'
+                        : isVi ? 'AI Viết Nháp Chuẩn MXH' : 'AI Draft Optimized Posts'}
                     </button>
+                  </div>
+                </div>
+
+                {/* 1A-2: Hook Style, Output Language & Promo/Brief */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="md:col-span-3">
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                      {isVi ? 'Kiểu Hook mở đầu (2 dòng đầu)' : 'Opening Hook Style'}
+                    </label>
+                    <AdminSearchableSelect
+                      value={hookStyle}
+                      onChange={setHookStyle}
+                      searchable={false}
+                      options={[
+                        { value: 'AUTO', label: isVi ? '✨ Tự động chọn Hook mạnh nhất' : '✨ Auto Best Hook' },
+                        { value: 'PAIN_POINT', label: isVi ? '🎯 Đánh trúng nỗi đau người mua' : '🎯 Buyer Pain Point' },
+                        { value: 'SURPRISE', label: isVi ? '⚡ Sự thật bất ngờ / Điểm trừ thật' : '⚡ Surprising Fact' },
+                        { value: 'VERDICT', label: isVi ? '✅ Chốt thẳng: Nên mua hay bỏ?' : '✅ Direct Verdict' },
+                        { value: 'DEAL_URGENCY', label: isVi ? '🔥 Nhấn mạnh tiết kiệm / Deal gấp' : '🔥 Deal Urgency' },
+                        { value: 'DEBATE', label: isVi ? '💬 Quan điểm thẳng kích bình luận' : '💬 Debate / Replies' },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                      {isVi ? 'Ngôn ngữ bài đăng' : 'Post Language'}
+                    </label>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-slate-100 border border-slate-200 h-9">
+                      <button
+                        type="button"
+                        onClick={() => setSocialLang('EN')}
+                        className={`rounded-lg text-[11px] font-black cursor-pointer transition-colors ${
+                          socialLang === 'EN' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        🇺🇸 EN
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSocialLang('VI')}
+                        className={`rounded-lg text-[11px] font-black cursor-pointer transition-colors ${
+                          socialLang === 'VI' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        🇻🇳 VI
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-7">
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                      {isVi ? 'Điểm nhấn bán hàng / Mã giảm giá (AI đưa thẳng vào bài)' : 'Key Selling Points / Promo Code (Optional Brief)'}
+                    </label>
+                    <input
+                      value={campaignBrief}
+                      onChange={(e) => setCampaignBrief(e.target.value)}
+                      placeholder={
+                        isVi
+                          ? 'vd: Mã SAVE20 giảm 20%, bảo hành 2 năm, sáng gấp 3 lần đèn zin...'
+                          : 'e.g. Code SAVE20 for 20% off, 2-year warranty, tested 30 days...'
+                      }
+                      className="w-full h-9 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3"
+                    />
                   </div>
                 </div>
 
@@ -1793,6 +1922,8 @@ export default function AdminSocialHubPage() {
                               return copy;
                             })
                           }
+                          onRegenerate={() => regenerateSinglePlatform(plat)}
+                          regenerating={regeneratingPlat === plat}
                         />
                       );
                     })}

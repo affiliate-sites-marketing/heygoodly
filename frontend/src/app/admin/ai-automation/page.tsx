@@ -71,6 +71,8 @@ interface JobRow {
     postId?: number;
     storeId?: number;
     offersCreated?: number;
+    seoScore?: number;
+    primaryKeyword?: string;
     title?: string;
     slug?: string;
   };
@@ -129,6 +131,13 @@ export default function AdminAiAutomationHubPage() {
   const [socialPostCount, setSocialPostCount] = useState(2);
   const [socialTonePreset, setSocialTonePreset] = useState<'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION'>('STORY');
   const [linkInlineImages, setLinkInlineImages] = useState(true);
+  const [secondaryKeywords, setSecondaryKeywords] = useState('');
+  const [searchIntent, setSearchIntent] = useState<'COMMERCIAL_REVIEW' | 'BUYING_GUIDE' | 'DEAL_COUPON'>('COMMERCIAL_REVIEW');
+  const [selectedSocialChannelIds, setSelectedSocialChannelIds] = useState<number[]>([]);
+  const [showAdvancedSeo, setShowAdvancedSeo] = useState(false);
+  const [suggestingKw, setSuggestingKw] = useState(false);
+  const [siteCategories, setSiteCategories] = useState<Array<{ id: number; name: string }>>([]);
+  const [activePreset, setActivePreset] = useState<'autopilot' | 'draft' | 'seo_only' | 'custom'>('autopilot');
 
   // Quick News Form (1 required field!)
   const [newsUrl, setNewsUrl] = useState('');
@@ -143,12 +152,14 @@ export default function AdminAiAutomationHubPage() {
       storeSlug: string;
       storeExists: boolean;
       existingStoreId?: number | null;
+      hasExistingReview?: boolean;
       duplicateOfferCodes: string[];
       newOfferCount: number;
       estimatedCredits: number;
     }>;
     totalBrands: number;
     existingStoresCount: number;
+    existingReviewsCount?: number;
     duplicateOffersCount: number;
     estimatedTotalCredits: number;
   } | null>(null);
@@ -185,7 +196,7 @@ export default function AdminAiAutomationHubPage() {
   }
 
   async function loadAll() {
-    const [hRes, rRes, jRes, aRes, qRes, pRes, oRes, sRes, chRes, stRes] = await Promise.all([
+    const [hRes, rRes, jRes, aRes, qRes, pRes, oRes, sRes, chRes, stRes, catRes] = await Promise.all([
       apiClient.get('/api/v1/admin/ai/automation/health').catch(() => ({ data: { data: { online: false } } })),
       apiClient.get('/api/v1/admin/ai/automation/writing-rules').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/ai/automation/jobs?size=50').catch(() => ({ data: { data: [] } })),
@@ -198,6 +209,7 @@ export default function AdminAiAutomationHubPage() {
       apiClient.get('/api/v1/admin/ai/automation/settings').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/social/channels').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/stores?size=200').catch(() => ({ data: { data: { content: [] } } })),
+      apiClient.get('/api/v1/admin/categories?size=100').catch(() => ({ data: { data: { content: [] } } })),
     ]);
     setHealth(hRes.data?.data ?? { online: false });
     setRules(rRes.data?.data ?? []);
@@ -210,9 +222,120 @@ export default function AdminAiAutomationHubPage() {
     setOrderTotalItems(Number(orderPageData.totalElements ?? (orderPageData.items ?? []).length ?? 0));
     setOrderTotalPages(Math.max(1, Number(orderPageData.totalPages ?? 1)));
     if (sRes.data?.data) setSettingsForm((prev) => ({ ...prev, ...sRes.data.data }));
-    setSocialChannels(Array.isArray(chRes.data?.data) ? chRes.data.data : []);
+    const loadedChannels = Array.isArray(chRes.data?.data) ? chRes.data.data : [];
+    setSocialChannels(loadedChannels);
+    setSelectedSocialChannelIds((prev) =>
+      prev.length > 0
+        ? prev
+        : loadedChannels.filter((c: { status?: string }) => c.status?.toUpperCase() === 'ACTIVE').map((c: { id: number }) => c.id)
+    );
     const rawStores = stRes.data?.data?.content ?? stRes.data?.data ?? [];
     setExistingStores(Array.isArray(rawStores) ? rawStores : []);
+    const rawCats = catRes.data?.data?.content ?? catRes.data?.data ?? [];
+    setSiteCategories(Array.isArray(rawCats) ? rawCats : []);
+  }
+
+  // Remember user's preferred Zero-Friction Defaults across reloads
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('ai_automation_defaults_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.jobPublishMode !== undefined) setJobPublishMode(parsed.jobPublishMode);
+        if (parsed.jobSocialMode) setJobSocialMode(parsed.jobSocialMode);
+        if (typeof parsed.autoCreateSocial === 'boolean') setAutoCreateSocial(parsed.autoCreateSocial);
+        if (typeof parsed.socialPostCount === 'number') setSocialPostCount(parsed.socialPostCount);
+        if (parsed.socialTonePreset) setSocialTonePreset(parsed.socialTonePreset);
+        if (typeof parsed.linkInlineImages === 'boolean') setLinkInlineImages(parsed.linkInlineImages);
+        if (parsed.searchIntent) setSearchIntent(parsed.searchIntent);
+        if (Array.isArray(parsed.selectedSocialChannelIds)) setSelectedSocialChannelIds(parsed.selectedSocialChannelIds);
+        if (parsed.activePreset) setActivePreset(parsed.activePreset);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'ai_automation_defaults_v1',
+        JSON.stringify({
+          jobPublishMode,
+          jobSocialMode,
+          autoCreateSocial,
+          socialPostCount,
+          socialTonePreset,
+          linkInlineImages,
+          searchIntent,
+          selectedSocialChannelIds,
+          activePreset,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [jobPublishMode, jobSocialMode, autoCreateSocial, socialPostCount, socialTonePreset, linkInlineImages, searchIntent, selectedSocialChannelIds, activePreset]);
+
+  function applyQuickPreset(preset: 'autopilot' | 'draft' | 'seo_only') {
+    setActivePreset(preset);
+    if (preset === 'autopilot') {
+      setJobPublishMode('AUTO_PUBLISH_AND_SOCIAL');
+      setAutoCreateSocial(true);
+      setSocialPostCount(2);
+      setJobSocialMode('QUEUE');
+      setLinkInlineImages(true);
+      setAutoRunOnImport(true);
+      notify(isVi ? 'Đã bật Chế độ Autopilot: Tự tìm từ khóa SEO + Xuất bản Web + Tự đăng 2 bài Social!' : 'Autopilot preset enabled!');
+    } else if (preset === 'draft') {
+      setJobPublishMode('DRAFT');
+      setAutoCreateSocial(true);
+      setJobSocialMode('DRAFT');
+      setLinkInlineImages(true);
+      setAutoRunOnImport(false);
+      notify(isVi ? 'Đã bật Chế độ Nháp kiểm duyệt: Lưu Nháp Web & Nháp Social để duyệt trước.' : 'Draft Review preset enabled!');
+    } else {
+      setJobPublishMode('AUTO_PUBLISH');
+      setAutoCreateSocial(false);
+      setLinkInlineImages(true);
+      notify(isVi ? 'Đã bật Chế độ Thuần SEO Web (không tạo bài Social).' : 'SEO-Only Web preset enabled!');
+    }
+  }
+
+  function toggleSocialChannelId(chId: number) {
+    setSelectedSocialChannelIds((prev) =>
+      prev.includes(chId) ? prev.filter((id) => id !== chId) : [...prev, chId]
+    );
+  }
+
+  async function handleSuggestKeywords() {
+    if (!storeName.trim()) {
+      notify(isVi ? 'Nhập Tên Brand trước khi bấm Gợi ý Từ khóa SEO.' : 'Enter Brand Name first.', 'err');
+      return;
+    }
+    setSuggestingKw(true);
+    try {
+      const res = await apiClient.post('/api/v1/admin/ai/automation/suggest-keywords', {
+        storeName: storeName.trim(),
+        affiliateUrl: affiliateUrl.trim(),
+        searchIntent,
+      });
+      const d = res.data?.data ?? {};
+      if (d.primaryKeyword) setTargetKeyword(String(d.primaryKeyword));
+      if (Array.isArray(d.secondaryKeywords) && d.secondaryKeywords.length > 0) {
+        setSecondaryKeywords(d.secondaryKeywords.join(', '));
+        setShowAdvancedSeo(true);
+      }
+      notify(
+        isVi
+          ? `AI đã gợi ý Từ khóa chính + ${Array.isArray(d.secondaryKeywords) ? d.secondaryKeywords.length : 0} từ khóa phụ LSI chuẩn SEO!`
+          : 'AI suggested Primary & LSI SEO keywords!'
+      );
+    } catch {
+      notify(isVi ? 'Không thể gợi ý từ khóa SEO lúc này.' : 'Failed to suggest keywords.', 'err');
+    } finally {
+      setSuggestingKw(false);
+    }
   }
 
   async function loadOrdersPage(targetPage = orderPage, targetSize = orderPageSize, includeCancelled = showCancelledOrders) {
@@ -317,10 +440,14 @@ export default function AdminAiAutomationHubPage() {
         socialPostCount: autoCreateSocial ? socialPostCount : 0,
         socialTonePreset: autoCreateSocial ? socialTonePreset : null,
         linkInlineImages,
+        secondaryKeywords: secondaryKeywords.trim() || null,
+        searchIntent,
+        socialChannelIds: autoCreateSocial && selectedSocialChannelIds.length > 0 ? selectedSocialChannelIds : null,
       });
       setStoreName('');
       setAffiliateUrl('');
       setTargetKeyword('');
+      setSecondaryKeywords('');
       notify(t('Queued for AI Research & Writing! Track live progress in the Queue tab.'));
       setTab('jobs');
       await loadAll();
@@ -344,6 +471,7 @@ export default function AdminAiAutomationHubPage() {
         socialPostCount: autoCreateSocial ? socialPostCount : 0,
         socialTonePreset: autoCreateSocial ? socialTonePreset : null,
         linkInlineImages,
+        socialChannelIds: autoCreateSocial && selectedSocialChannelIds.length > 0 ? selectedSocialChannelIds : null,
       });
       setNewsUrl('');
       setNewsTitle('');
@@ -372,6 +500,11 @@ export default function AdminAiAutomationHubPage() {
       socialPostCount: autoCreateSocial ? socialPostCount : 0,
       socialTonePreset: autoCreateSocial ? socialTonePreset : null,
       linkInlineImages,
+      secondaryKeywords: r.secondaryKeywords || null,
+      searchIntent: r.searchIntent || searchIntent,
+      categoryName: r.categoryName || null,
+      commission: r.commission || null,
+      socialChannelIds: autoCreateSocial && selectedSocialChannelIds.length > 0 ? selectedSocialChannelIds : null,
       manualOffers: r.manualOffers,
     }));
     if (!merged.length) {
@@ -824,6 +957,26 @@ export default function AdminAiAutomationHubPage() {
                               {j.storeName && j.resultSummary?.title && (
                                 <div className="text-[10px] text-slate-500 truncate">{j.storeName}</div>
                               )}
+                              {(j.resultSummary?.seoScore || j.resultSummary?.primaryKeyword) && (
+                                <div className="flex flex-wrap items-center gap-1 mt-1">
+                                  {typeof j.resultSummary?.seoScore === 'number' && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[9px] font-black ${
+                                        j.resultSummary.seoScore >= 85
+                                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                      }`}
+                                    >
+                                      SEO {j.resultSummary.seoScore}/100
+                                    </span>
+                                  )}
+                                  {j.resultSummary?.primaryKeyword && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-semibold truncate max-w-[160px]">
+                                      {j.resultSummary.primaryKeyword}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
@@ -1060,6 +1213,48 @@ export default function AdminAiAutomationHubPage() {
             </button>
           </div>
 
+          {/* 1-Click Zero-Friction Operation Presets (Setup once, auto-remembered) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-4 py-2.5 shadow-2xs">
+            <div className="text-[11px] font-bold text-slate-500">
+              {isVi ? 'Chế độ vận hành 1 chạm (tự ghi nhớ):' : '1-Click Preset (auto-saved):'}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyQuickPreset('autopilot')}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                  activePreset === 'autopilot'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300'
+                }`}
+              >
+                ⚡ {isVi ? 'Autopilot (SEO + Web + 2 Social)' : 'Autopilot (SEO + Web + 2 Social)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickPreset('draft')}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                  activePreset === 'draft'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300'
+                }`}
+              >
+                📝 {isVi ? 'Nháp kiểm duyệt' : 'Draft Review'}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickPreset('seo_only')}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                  activePreset === 'seo_only'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-400'
+                }`}
+              >
+                🎯 {isVi ? 'Thuần SEO Web' : 'SEO Web Only'}
+              </button>
+            </div>
+          </div>
+
           {createMode === 'brand' && (
             <form onSubmit={handleLaunchBrand} className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -1145,14 +1340,68 @@ export default function AdminAiAutomationHubPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Từ khóa SEO mục tiêu (tùy chọn)</label>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase">
+                        {isVi ? 'Từ khóa SEO mục tiêu (tùy chọn — để trống AI tự nghiên cứu)' : 'Primary SEO Keyword (optional — blank = AI auto-research)'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleSuggestKeywords}
+                        disabled={suggestingKw || !storeName.trim()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Sparkles size={11} />
+                        {suggestingKw
+                          ? isVi ? 'Đang gợi ý...' : 'Suggesting...'
+                          : isVi ? 'AI Gợi ý Từ khóa SEO' : 'AI Suggest Keywords'}
+                      </button>
+                    </div>
                     <input
                       value={targetKeyword}
                       onChange={(e) => setTargetKeyword(e.target.value)}
-                      placeholder={isVi ? 'Để trống AI sẽ tự phân tích & chọn từ khóa chính chuẩn SEO' : 'Leave blank for AI auto-keyword research'}
+                      placeholder={isVi ? 'Để trống AI sẽ tự phân tích & chọn từ khóa chính + 6-10 LSI chuẩn SEO 2026' : 'Leave blank for AI auto-keyword & LSI research'}
                       className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedSeo((v) => !v)}
+                      className="text-[11px] font-bold text-slate-500 hover:text-indigo-600 cursor-pointer"
+                    >
+                      {showAdvancedSeo
+                        ? isVi ? '▾ Ẩn tùy chỉnh Từ khóa phụ LSI & Search Intent' : '▾ Hide Advanced LSI & Search Intent'
+                        : isVi ? '▸ Tùy chỉnh SEO nâng cao (Từ khóa phụ LSI, Search Intent)' : '▸ Advanced SEO (LSI Keywords, Search Intent)'}
+                    </button>
+                    {showAdvancedSeo && (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                        <div className="sm:col-span-8">
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            {isVi ? 'Từ khóa phụ / LSI (cách nhau dấu phẩy)' : 'Secondary / LSI Keywords (comma-separated)'}
+                          </label>
+                          <input
+                            value={secondaryKeywords}
+                            onChange={(e) => setSecondaryKeywords(e.target.value)}
+                            placeholder="promo code, pros and cons, worth it, warranty, alternatives"
+                            className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-2"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Search Intent
+                          </label>
+                          <AdminSearchableSelect
+                            value={searchIntent}
+                            onChange={(val) => setSearchIntent(val as 'COMMERCIAL_REVIEW' | 'BUYING_GUIDE' | 'DEAL_COUPON')}
+                            searchable={false}
+                            options={[
+                              { value: 'COMMERCIAL_REVIEW', label: isVi ? 'Review đánh giá' : 'Commercial Review' },
+                              { value: 'BUYING_GUIDE', label: isVi ? 'Hướng dẫn mua hàng' : 'Buying Guide' },
+                              { value: 'DEAL_COUPON', label: isVi ? 'Săn Deal & Mã giảm giá' : 'Deal & Coupon' },
+                            ]}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1252,6 +1501,7 @@ export default function AdminAiAutomationHubPage() {
                       )}
                     </label>
                     {autoCreateSocial && (
+                      <>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                         <div>
                           <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
@@ -1278,32 +1528,63 @@ export default function AdminAiAutomationHubPage() {
                           <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
                             {isVi ? 'Lịch đăng Social' : 'Social Schedule'}
                           </div>
-                          <select
+                          <AdminSearchableSelect
                             value={jobSocialMode}
-                            onChange={(e) => setJobSocialMode(e.target.value as 'QUEUE' | 'NOW' | 'DRAFT')}
-                            className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
-                          >
-                            <option value="QUEUE">{isVi ? 'Hẹn lịch tự động' : 'Auto-Queue (No clash)'}</option>
-                            <option value="NOW">{isVi ? 'Đăng ngay bài 1' : 'Publish Now'}</option>
-                            <option value="DRAFT">{isVi ? 'Lưu nháp Social' : 'Save Social Draft'}</option>
-                          </select>
+                            onChange={(val) => setJobSocialMode(val as 'QUEUE' | 'NOW' | 'DRAFT')}
+                            searchable={false}
+                            options={[
+                              { value: 'QUEUE', label: isVi ? 'Hẹn lịch tự động' : 'Auto-Queue (No clash)' },
+                              { value: 'NOW', label: isVi ? 'Đăng ngay bài 1' : 'Publish Now' },
+                              { value: 'DRAFT', label: isVi ? 'Lưu nháp Social' : 'Save Social Draft' },
+                            ]}
+                          />
                         </div>
                         <div>
                           <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
                             {isVi ? 'Hướng viết Social' : 'Social Angle'}
                           </div>
-                          <select
+                          <AdminSearchableSelect
                             value={socialTonePreset}
-                            onChange={(e) => setSocialTonePreset(e.target.value as 'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION')}
-                            className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
-                          >
-                            <option value="STORY">{isVi ? 'Kể chuyện (Story)' : 'Storytelling'}</option>
-                            <option value="DEAL_ALERT">{isVi ? 'Săn Deal / Sale' : 'Deal Alert'}</option>
-                            <option value="LISTICLE">{isVi ? 'Tóm tắt Ưu/Nhược' : 'Pros/Cons List'}</option>
-                            <option value="QUESTION">{isVi ? 'Câu hỏi tương tác' : 'Engagement Hook'}</option>
-                          </select>
+                            onChange={(val) => setSocialTonePreset(val as 'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION')}
+                            searchable={false}
+                            options={[
+                              { value: 'STORY', label: isVi ? 'Kể chuyện (Story)' : 'Storytelling' },
+                              { value: 'DEAL_ALERT', label: isVi ? 'Săn Deal / Sale' : 'Deal Alert' },
+                              { value: 'LISTICLE', label: isVi ? 'Tóm tắt Ưu/Nhược' : 'Pros/Cons List' },
+                              { value: 'QUESTION', label: isVi ? 'Câu hỏi tương tác' : 'Engagement Hook' },
+                            ]}
+                          />
                         </div>
                       </div>
+                      {socialChannels.filter((c) => c.status?.toUpperCase() === 'ACTIVE').length > 0 && (
+                        <div className="pt-1.5 border-t border-emerald-200/70">
+                          <div className="text-[10px] font-bold text-slate-500 uppercase mb-1.5">
+                            {isVi ? 'Chọn kênh MXH sẽ đăng:' : 'Target Social Channels:'}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {socialChannels
+                              .filter((c) => c.status?.toUpperCase() === 'ACTIVE')
+                              .map((ch) => {
+                                const on = selectedSocialChannelIds.includes(ch.id);
+                                return (
+                                  <button
+                                    key={ch.id}
+                                    type="button"
+                                    onClick={() => toggleSocialChannelId(ch.id)}
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${
+                                      on
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+                                    }`}
+                                  >
+                                    {on ? '✓ ' : ''}{ch.platform?.toUpperCase()} · {ch.name}
+                                  </button>
+                                );
+                              })}
+                          </div>
+                        </div>
+                      )}
+                    </>
                     )}
                   </div>
 
@@ -1444,15 +1725,16 @@ export default function AdminAiAutomationHubPage() {
                             </button>
                           ))}
                         </div>
-                        <select
+                        <AdminSearchableSelect
                           value={jobSocialMode}
-                          onChange={(e) => setJobSocialMode(e.target.value as 'QUEUE' | 'NOW' | 'DRAFT')}
-                          className="h-7 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
-                        >
-                          <option value="QUEUE">{isVi ? 'Hẹn lịch tự động' : 'Auto-Queue'}</option>
-                          <option value="NOW">{isVi ? 'Đăng ngay' : 'Publish Now'}</option>
-                          <option value="DRAFT">{isVi ? 'Lưu nháp' : 'Draft'}</option>
-                        </select>
+                          onChange={(val) => setJobSocialMode(val as 'QUEUE' | 'NOW' | 'DRAFT')}
+                          searchable={false}
+                          options={[
+                            { value: 'QUEUE', label: isVi ? 'Hẹn lịch tự động' : 'Auto-Queue' },
+                            { value: 'NOW', label: isVi ? 'Đăng ngay' : 'Publish Now' },
+                            { value: 'DRAFT', label: isVi ? 'Lưu nháp' : 'Draft' },
+                          ]}
+                        />
                       </div>
                     )}
                   </div>
@@ -1468,14 +1750,14 @@ export default function AdminAiAutomationHubPage() {
             <form onSubmit={handleLaunchBatch} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 max-w-4xl">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-slate-600">
-                  Excel (<code>.xlsx</code>) / CSV: <code>Brand | Affiliate URL | Keyword | Offer Title | Discount | Code</code>
+                  Excel (<code>.xlsx</code> 3 Sheet có Hướng dẫn &amp; Dropdown) / CSV: <code>Store Name * | Affiliate URL * | Coupon Codes (tự tách nhiều mã) | Discount/Offer | Expire Date | Category</code>
                   <span className="block text-[11px] text-emerald-700 font-semibold mt-0.5">
                     Multiple rows with the same Brand are auto-grouped into 1 AI job + multiple separate Offers (saves Credits!).
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={downloadBatchTemplateXlsx}
+                  onClick={() => downloadBatchTemplateXlsx(siteCategories.map((c) => c.name))}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer shadow-xs"
                 >
                   <Download size={13} /> Download Styled Excel (.xlsx)
@@ -1594,6 +1876,7 @@ export default function AdminAiAutomationHubPage() {
                     </span>
                   </label>
                   {autoCreateSocial && (
+                    <>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                       <div>
                         <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
@@ -1620,32 +1903,63 @@ export default function AdminAiAutomationHubPage() {
                         <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
                           {isVi ? 'Cơ chế lịch đăng' : 'Schedule Mode'}
                         </div>
-                        <select
+                        <AdminSearchableSelect
                           value={jobSocialMode}
-                          onChange={(e) => setJobSocialMode(e.target.value as 'QUEUE' | 'NOW' | 'DRAFT')}
-                          className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
-                        >
-                          <option value="QUEUE">{isVi ? 'Hẹn lịch tự động (Chống trùng giờ)' : 'Auto-Queue (Anti-collision)'}</option>
-                          <option value="NOW">{isVi ? 'Đăng ngay bài 1 + Hẹn lịch bài sau' : 'Publish 1st Now + Queue Rest'}</option>
-                          <option value="DRAFT">{isVi ? 'Lưu nháp bên Social Hub' : 'Save as Social Draft'}</option>
-                        </select>
+                          onChange={(val) => setJobSocialMode(val as 'QUEUE' | 'NOW' | 'DRAFT')}
+                          searchable={false}
+                          options={[
+                            { value: 'QUEUE', label: isVi ? 'Hẹn lịch tự động (Chống trùng giờ)' : 'Auto-Queue (Anti-collision)' },
+                            { value: 'NOW', label: isVi ? 'Đăng ngay bài 1 + Hẹn lịch bài sau' : 'Publish 1st Now + Queue Rest' },
+                            { value: 'DRAFT', label: isVi ? 'Lưu nháp bên Social Hub' : 'Save as Social Draft' },
+                          ]}
+                        />
                       </div>
                       <div>
                         <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">
                           {isVi ? 'Văn phong Social chính' : 'Primary Social Angle'}
                         </div>
-                        <select
+                        <AdminSearchableSelect
                           value={socialTonePreset}
-                          onChange={(e) => setSocialTonePreset(e.target.value as 'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION')}
-                          className="w-full h-8 text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 text-slate-800"
-                        >
-                          <option value="STORY">{isVi ? 'Kể chuyện (Story)' : 'Storytelling'}</option>
-                          <option value="DEAL_ALERT">{isVi ? 'Săn Deal / Sale' : 'Deal Alert'}</option>
-                          <option value="LISTICLE">{isVi ? 'Tóm tắt Ưu/Nhược' : 'Pros/Cons List'}</option>
-                          <option value="QUESTION">{isVi ? 'Câu hỏi tương tác' : 'Engagement Hook'}</option>
-                        </select>
+                          onChange={(val) => setSocialTonePreset(val as 'STORY' | 'DEAL_ALERT' | 'LISTICLE' | 'QUESTION')}
+                          searchable={false}
+                          options={[
+                            { value: 'STORY', label: isVi ? 'Kể chuyện (Story)' : 'Storytelling' },
+                            { value: 'DEAL_ALERT', label: isVi ? 'Săn Deal / Sale' : 'Deal Alert' },
+                            { value: 'LISTICLE', label: isVi ? 'Tóm tắt Ưu/Nhược' : 'Pros/Cons List' },
+                            { value: 'QUESTION', label: isVi ? 'Câu hỏi tương tác' : 'Engagement Hook' },
+                          ]}
+                        />
                       </div>
                     </div>
+                    {socialChannels.filter((c) => c.status?.toUpperCase() === 'ACTIVE').length > 0 && (
+                      <div className="pt-1.5 border-t border-emerald-200/70">
+                        <div className="text-[10px] font-bold text-slate-500 uppercase mb-1.5">
+                          {isVi ? 'Chọn kênh MXH sẽ đăng cho cả lô Excel:' : 'Target Social Channels for Batch:'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {socialChannels
+                            .filter((c) => c.status?.toUpperCase() === 'ACTIVE')
+                            .map((ch) => {
+                              const on = selectedSocialChannelIds.includes(ch.id);
+                              return (
+                                <button
+                                  key={ch.id}
+                                  type="button"
+                                  onClick={() => toggleSocialChannelId(ch.id)}
+                                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${
+                                    on
+                                      ? 'bg-emerald-600 text-white border-emerald-600'
+                                      : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'
+                                  }`}
+                                >
+                                  {on ? '✓ ' : ''}{ch.platform?.toUpperCase()} · {ch.name}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1715,13 +2029,32 @@ export default function AdminAiAutomationHubPage() {
                         </>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => { setBatchRows([]); setBatchCheck(null); setBatchFileName(''); }}
-                      className="text-rose-600 font-bold hover:underline cursor-pointer"
-                    >
-                      {isVi ? 'Xóa file' : 'Clear'}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {batchCheck && (batchCheck.existingReviewsCount ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const kept = batchRows.filter((_, i) => !batchCheck.items?.[i]?.hasExistingReview);
+                            setBatchRows(kept);
+                            notify(
+                              isVi
+                                ? `Đã lọc bỏ ${batchRows.length - kept.length} Brand đã có bài Review để tránh trùng từ khóa SEO!`
+                                : `Filtered out ${batchRows.length - kept.length} Brand(s) that already have a Review!`
+                            );
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black hover:bg-emerald-700 cursor-pointer"
+                        >
+                          {isVi ? 'Chỉ chạy Brand chưa có bài Review' : 'Only Brands Without Review'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => { setBatchRows([]); setBatchCheck(null); setBatchFileName(''); }}
+                        className="text-rose-600 font-bold hover:underline cursor-pointer"
+                      >
+                        {isVi ? 'Xóa file' : 'Clear'}
+                      </button>
+                    </div>
                   </div>
                   <div className="max-h-56 overflow-y-auto">
                     <table className="w-full text-xs">
@@ -1756,7 +2089,31 @@ export default function AdminAiAutomationHubPage() {
                                         : isVi ? 'Store mới' : 'New'}
                                     </span>
                                   )}
+                                  {rowCheck?.hasExistingReview && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                      {isVi ? 'Đã có Review' : 'Has Review'}
+                                    </span>
+                                  )}
+                                  {row.categoryName && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600">
+                                      {row.categoryName}
+                                    </span>
+                                  )}
+                                  {(row.splitCodeCount ?? 0) > 1 && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      {isVi ? `Tách ${row.splitCodeCount} mã → ${row.splitCodeCount} Offers` : `Split ${row.splitCodeCount} codes`}
+                                    </span>
+                                  )}
                                 </div>
+                                {row.warnings && row.warnings.length > 0 && (
+                                  <div className="mt-1 space-y-0.5">
+                                    {row.warnings.map((w, wi) => (
+                                      <div key={wi} className="text-[10px] font-semibold text-amber-700">
+                                        ⚠️ {w}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                                 {row.manualOffers.length > 0 && (
                                   <div className="flex flex-wrap gap-1 mt-1">
                                     {row.manualOffers.map((mo, oi) => {

@@ -10,14 +10,21 @@ export interface ManualOfferInput {
   code: string;
   urlRef: string;
   description: string;
+  expireAt?: string;
 }
 
 export interface BatchBrandRow {
   storeName: string;
   affiliateUrl: string;
   targetKeyword: string;
+  secondaryKeywords?: string;
+  searchIntent?: string;
+  categoryName?: string;
+  commission?: string;
   couponCount: number;
   manualOffers: ManualOfferInput[];
+  warnings?: string[];
+  splitCodeCount?: number;
 }
 
 function readUint16LE(buf: Uint8Array, offset: number): number {
@@ -206,69 +213,288 @@ function isHeaderRow(cells: string[]): boolean {
   );
 }
 
+interface ColumnIndexMap {
+  store: number;
+  url: number;
+  codes: number;
+  discount: number;
+  offerTitle: number;
+  expire: number;
+  category: number;
+  primaryKw: number;
+  secondaryKw: number;
+  intent: number;
+  commission: number;
+}
+
+function detectColumnMap(headerRow: string[] | null): ColumnIndexMap {
+  // Default to ultra-lean 6-col format: A=Store, B=URL, C=Coupon Codes, D=Discount/Offer, E=Expire Date, F=Category
+  const map: ColumnIndexMap = {
+    store: 0,
+    url: 1,
+    codes: 2,
+    discount: 3,
+    offerTitle: -1,
+    expire: 4,
+    category: 5,
+    primaryKw: -1,
+    secondaryKw: -1,
+    intent: -1,
+    commission: -1,
+  };
+  if (!headerRow || headerRow.length === 0) return map;
+
+  const norm = headerRow.map((h) => (h || '').toLowerCase().trim());
+  // Detect legacy 6-col format: A=Store, B=URL, C=Target Keyword, D=Offer Title, E=Discount, F=Coupon Code
+  const isLegacy =
+    (norm[2]?.includes('keyword') || norm[2]?.includes('từ khóa')) &&
+    (norm[5]?.includes('code') || norm[5]?.includes('mã'));
+  if (isLegacy) {
+    map.primaryKw = 2;
+    map.offerTitle = 3;
+    map.discount = 4;
+    map.codes = 5;
+    map.expire = -1;
+    map.category = -1;
+  }
+
+  // Header-aware overrides (works for any column order!)
+  norm.forEach((h, idx) => {
+    if (!h) return;
+    if (h.includes('store') || h.includes('brand') || h.includes('tên')) map.store = idx;
+    else if (h.includes('url') || h.includes('link') || h.includes('website')) map.url = idx;
+    else if (h.includes('secondary') || h.includes('lsi') || h.includes('từ khóa phụ')) map.secondaryKw = idx;
+    else if (h.includes('keyword') || h.includes('từ khóa')) map.primaryKw = idx;
+    else if (h.includes('coupon') || h.includes('code') || h.includes('mã')) map.codes = idx;
+    else if (h.includes('offer title') || h.includes('tiêu đề offer')) map.offerTitle = idx;
+    else if (h.includes('discount') || h.includes('offer') || h.includes('giảm') || h.includes('ưu đãi')) map.discount = idx;
+    else if (h.includes('expire') || h.includes('hết hạn') || h.includes('date') || h.includes('ngày')) map.expire = idx;
+    else if (h.includes('category') || h.includes('danh mục') || h.includes('chuyên mục')) map.category = idx;
+    else if (h.includes('intent') || h.includes('mục đích')) map.intent = idx;
+    else if (h.includes('commission') || h.includes('hoa hồng')) map.commission = idx;
+  });
+
+  return map;
+}
+
+function splitCouponCodes(raw: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  const parts = raw
+    .split(/[,;|\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const p of parts) {
+    const key = p.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(p);
+    }
+  }
+  return unique;
+}
+
+function normalizeExpireDate(raw: string): { iso?: string; expired?: boolean; invalid?: boolean } {
+  const s = (raw || '').trim();
+  if (!s) return {};
+
+  let yyyy = 0;
+  let mm = 0;
+  let dd = 0;
+
+  // Excel serial date (e.g. 46387 -> 2026-12-31)
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    const serial = Math.floor(Number(s));
+    if (serial > 25569 && serial < 73050) {
+      const utcMs = (serial - 25569) * 86400 * 1000;
+      const d = new Date(utcMs);
+      yyyy = d.getUTCFullYear();
+      mm = d.getUTCMonth() + 1;
+      dd = d.getUTCDate();
+    }
+  } else if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(s)) {
+    const p = s.split(/[-/]/).map(Number);
+    yyyy = p[0];
+    mm = p[1];
+    dd = p[2];
+  } else if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(s)) {
+    const p = s.split(/[-/]/).map(Number);
+    // Support DD/MM/YYYY or MM/DD/YYYY gracefully
+    if (p[0] > 12) {
+      dd = p[0];
+      mm = p[1];
+    } else {
+      mm = p[0];
+      dd = p[1];
+    }
+    yyyy = p[2];
+  }
+
+  if (yyyy >= 2020 && yyyy <= 2040 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+    const iso = `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return { iso, expired: iso < todayIso };
+  }
+  return { invalid: true };
+}
+
+function extractDiscountBadge(text: string): string {
+  const m = text.match(/(\d+%\s*OFF|\$\d+(?:\.\d+)?\s*OFF|FREE\s*SHIP(?:PING)?|BOGO|BUY\s*1\s*GET\s*1)/i);
+  return m ? m[0].toUpperCase().replace(/\s+/g, ' ') : 'DEAL';
+}
+
 /**
- * Converts spreadsheet grid into grouped Brand rows.
- * Columns:
- *   A: Brand / Store Name (required)
- *   B: Affiliate URL (shared or per-offer)
- *   C: Target Keyword (optional)
- *   D: Offer Title (optional — or legacy numeric Coupon Count if cols E & F are empty)
- *   E: Discount Value (optional, e.g. "20% OFF", "$15 OFF")
- *   F: Coupon Code (optional, e.g. "XXX", "YYY")
+ * Header-aware spreadsheet converter supporting:
+ * - Ultra-lean 6-column format (Store Name, Affiliate URL, Coupon Codes, Discount/Offer, Expire Date, Category)
+ * - Legacy 6-column format & extended 11-column SEO format
+ * - Blank Store Name inheritance (multi-offer rows under same brand without repeating Store Name)
+ * - Multi-code splitting (e.g. "SAVE20, VIP20, NEW20, PRO20" -> 4 separate offers!)
+ * - In-sheet deduplication + row validation warnings
  */
 export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
   if (!grid.length) return [];
-  const startIdx = isHeaderRow(grid[0]) ? 1 : 0;
+  const hasHeader = isHeaderRow(grid[0]);
+  const colMap = detectColumnMap(hasHeader ? grid[0] : null);
+  const startIdx = hasHeader ? 1 : 0;
+
   const byBrand = new Map<string, BatchBrandRow>();
+  const seenOfferKeysByBrand = new Map<string, Set<string>>();
+  let lastBrandKey = '';
+
+  const cell = (cols: string[], idx: number): string => (idx >= 0 && idx < cols.length ? (cols[idx] ?? '').trim() : '');
 
   for (let i = startIdx; i < grid.length; i++) {
     const cols = grid[i];
-    const storeName = (cols[0] ?? '').trim();
+    if (!cols || cols.every((c) => !c || !c.trim())) continue;
+
+    let storeName = cell(cols, colMap.store);
+    const affiliateUrl = cell(cols, colMap.url);
+    const rawCodes = cell(cols, colMap.codes);
+    const rawDiscountOrOffer = cell(cols, colMap.discount);
+    const rawOfferTitle = cell(cols, colMap.offerTitle);
+    const rawExpire = cell(cols, colMap.expire);
+    const rawCategory = cell(cols, colMap.category);
+    const rawPrimaryKw = cell(cols, colMap.primaryKw);
+    const rawSecondaryKw = cell(cols, colMap.secondaryKw);
+    const rawIntent = cell(cols, colMap.intent);
+    const rawCommission = cell(cols, colMap.commission);
+
+    // Blank Store Name inheritance: if row has offer/code data, attach to previous Store!
+    if (!storeName) {
+      if (lastBrandKey && (rawCodes || rawDiscountOrOffer || rawOfferTitle || affiliateUrl)) {
+        storeName = byBrand.get(lastBrandKey)?.storeName || '';
+      } else {
+        continue;
+      }
+    }
     if (!storeName) continue;
-    const affiliateUrl = (cols[1] ?? '').trim();
-    const targetKeyword = (cols[2] ?? '').trim();
-    const colD = (cols[3] ?? '').trim();
-    const colE = (cols[4] ?? '').trim();
-    const colF = (cols[5] ?? '').trim();
 
     const key = storeName.toLowerCase();
+    lastBrandKey = key;
+
     let group = byBrand.get(key);
     if (!group) {
       group = {
         storeName,
         affiliateUrl,
-        targetKeyword,
+        targetKeyword: rawPrimaryKw,
+        secondaryKeywords: rawSecondaryKw,
+        searchIntent: rawIntent,
+        categoryName: rawCategory,
+        commission: rawCommission,
         couponCount: 4,
         manualOffers: [],
+        warnings: [],
+        splitCodeCount: 0,
       };
       byBrand.set(key, group);
+      seenOfferKeysByBrand.set(key, new Set<string>());
     } else {
       if (!group.affiliateUrl && affiliateUrl) group.affiliateUrl = affiliateUrl;
-      if (!group.targetKeyword && targetKeyword) group.targetKeyword = targetKeyword;
+      if (!group.targetKeyword && rawPrimaryKw) group.targetKeyword = rawPrimaryKw;
+      if (!group.secondaryKeywords && rawSecondaryKw) group.secondaryKeywords = rawSecondaryKw;
+      if (!group.searchIntent && rawIntent) group.searchIntent = rawIntent;
+      if (!group.categoryName && rawCategory) group.categoryName = rawCategory;
+      if (!group.commission && rawCommission) group.commission = rawCommission;
     }
 
-    // Legacy 4-column format: col D is just a number (0..10) and E/F are empty
-    const isLegacyCount = colD !== '' && /^\d+$/.test(colD) && !colE && !colF;
+    // Validate URL format
+    if (affiliateUrl && !/^https?:\/\/.+\..+/i.test(affiliateUrl)) {
+      const w = `URL không hợp lệ: "${affiliateUrl}"`;
+      if (!group.warnings!.includes(w)) group.warnings!.push(w);
+    }
+
+    // Legacy 4-column count support (only when no codes/expire/category)
+    const isLegacyCount =
+      colMap.offerTitle >= 0 &&
+      rawOfferTitle !== '' &&
+      /^\d+$/.test(rawOfferTitle) &&
+      !rawDiscountOrOffer &&
+      !rawCodes;
     if (isLegacyCount) {
-      const n = Number(colD);
+      const n = Number(rawOfferTitle);
       if (n >= 0 && n <= 10) group.couponCount = n;
       continue;
     }
 
-    // Real offer row (has Offer Title, Discount, or Coupon Code)
-    if (colD || colE || colF) {
-      const discountValue = colE || (colD.match(/(\d+%\s*OFF|\$\d+\s*OFF|FREE\s*SHIP)/i)?.[0] ?? 'DEAL');
-      const offerName =
-        colD ||
-        (colF ? `${discountValue} ${storeName} (Code: ${colF})` : `${discountValue} ${storeName} Deal`);
+    // Parse & validate Expire Date
+    const expParsed = normalizeExpireDate(rawExpire);
+    if (expParsed.invalid) {
+      group.warnings!.push(`Ngày hết hạn sai định dạng: "${rawExpire}" (cần YYYY-MM-DD)`);
+    } else if (expParsed.expired) {
+      group.warnings!.push(`Mã có ngày hết hạn trong quá khứ (${expParsed.iso})`);
+    }
+
+    // Split multiple coupon codes (e.g. "SAVE20, VIP20, NEW20, PRO20" -> 4 separate offers!)
+    const codes = splitCouponCodes(rawCodes);
+    const hasOfferData = codes.length > 0 || Boolean(rawOfferTitle) || Boolean(rawDiscountOrOffer);
+    if (!hasOfferData) continue;
+
+    if (codes.length > 1) {
+      group.splitCodeCount = (group.splitCodeCount || 0) + codes.length;
+    }
+
+    const baseDiscount = rawDiscountOrOffer
+      ? extractDiscountBadge(rawDiscountOrOffer)
+      : rawOfferTitle
+      ? extractDiscountBadge(rawOfferTitle)
+      : 'DEAL';
+    const baseTitle =
+      rawOfferTitle ||
+      (rawDiscountOrOffer && rawDiscountOrOffer.length > baseDiscount.length + 2
+        ? rawDiscountOrOffer
+        : '');
+
+    const seenSet = seenOfferKeysByBrand.get(key)!;
+    const codeEntries = codes.length > 0 ? codes : [''];
+
+    for (const singleCode of codeEntries) {
+      const offerName = baseTitle
+        ? codes.length > 1
+          ? `${baseTitle} (${singleCode})`
+          : baseTitle
+        : singleCode
+        ? `${baseDiscount} at ${storeName} (Code: ${singleCode})`
+        : `${baseDiscount} at ${storeName}`;
+
+      const dedupKey = singleCode ? `code:${singleCode.toLowerCase()}` : `name:${offerName.toLowerCase()}`;
+      if (seenSet.has(dedupKey)) {
+        const w = `Đã tự gộp mã/offer trùng: ${singleCode || offerName}`;
+        if (!group.warnings!.includes(w)) group.warnings!.push(w);
+        continue;
+      }
+      seenSet.add(dedupKey);
+
       group.manualOffers.push({
         name: offerName,
-        discountValue: discountValue.toUpperCase(),
-        code: colF,
+        discountValue: baseDiscount,
+        code: singleCode,
         urlRef: affiliateUrl || group.affiliateUrl,
-        description: colF
-          ? `Use promo code ${colF} to save ${discountValue} at ${storeName}.`
-          : `Save ${discountValue} at ${storeName}.`,
+        description: singleCode
+          ? `Apply verified ${storeName} promo code ${singleCode} at checkout to save ${baseDiscount}.`
+          : `Activate this verified ${storeName} deal to save ${baseDiscount}.`,
+        expireAt: expParsed.iso,
       });
     }
   }
@@ -300,12 +526,15 @@ export async function parseSpreadsheetFile(file: File): Promise<BatchBrandRow[]>
   throw new Error('Only .xlsx and .csv files are supported.');
 }
 
-export function downloadBatchTemplateCsv(): void {
+export function downloadBatchTemplateCsv(categories?: string[]): void {
+  const firstCat = categories?.[0] || 'Automotive';
+  const secondCat = categories?.[1] || categories?.[0] || 'Tech & Gadgets';
   const csv = [
-    'Brand / Store Name,Affiliate URL,Target Keyword (Optional),Offer Title (Optional),Discount (Optional),Coupon Code (Optional)',
-    'Nilight,https://www.nilight.com,nilight led light bar review,20% Off Sitewide LED Light Bars,20% OFF,XXX',
-    'Nilight,https://www.nilight.com,,30% Off Off-Road Rock Light Kits,30% OFF,YYY',
-    'Anker,https://www.anker.com,anker 140w gan charger review,$20 Off Prime 140W Charger,$20 OFF,ANKER20',
+    'Store Name *,Affiliate URL *,Coupon Codes (1 or many),Discount / Offer (Optional),Expire Date (YYYY-MM-DD),Category (Optional)',
+    `Nilight,https://www.nilight.com/?ref=aff,"SAVE20, VIP20, NEW20, PRO20",20% Off Sitewide LED Light Bars,2026-12-31,${firstCat}`,
+    ',,ROCK30,30% Off Off-Road Rock Light Kits,2026-10-15,',
+    `Anker,https://www.anker.com/?ref=aff,"ANKER20; PRIME20",$20 Off Prime 140W GaN Charger,2026-11-30,${secondCat}`,
+    `Ugreen,https://www.ugreen.com/?ref=aff,,,,${secondCat}`,
   ].join('\n');
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -396,55 +625,135 @@ function buildStoredZip(files: Array<{ name: string; content: string }>): Uint8A
   return out;
 }
 
-export function downloadBatchTemplateXlsx(): void {
+export function downloadBatchTemplateXlsx(categories?: string[]): void {
+  const cleanCats = Array.from(
+    new Set((categories || []).map((c) => c.trim()).filter(Boolean))
+  );
+  const categoryList =
+    cleanCats.length > 0
+      ? cleanCats
+      : ['Automotive', 'Tech & Gadgets', 'Home & Garden', 'Health & Wellness', 'Fashion & Beauty', 'Software & SaaS'];
+
   const headers = [
-    'Brand / Store Name *',
-    'Affiliate URL',
-    'Target Keyword (Optional)',
-    'Offer Title (Optional)',
-    'Discount',
-    'Coupon Code',
+    'Store Name *',
+    'Affiliate URL *',
+    'Coupon Codes (1 or many)',
+    'Discount / Offer (Optional)',
+    'Expire Date (YYYY-MM-DD)',
+    'Category (Dropdown)',
   ];
   const sampleRows = [
-    ['Nilight', 'https://www.nilight.com', 'nilight led light bar review', '20% Off Sitewide LED Light Bars', '20% OFF', 'XXX'],
-    ['Nilight', 'https://www.nilight.com', '', '30% Off Off-Road Rock Light Kits', '30% OFF', 'YYY'],
-    ['Anker', 'https://www.anker.com', 'anker 140w gan charger review', '$20 Off Prime 140W GaN Charger', '$20 OFF', 'ANKER20'],
-    ['Ugreen', 'https://www.ugreen.com', '', '15% Off Nexode Charging Series', '15% OFF', 'UGREEN15'],
+    ['Nilight', 'https://www.nilight.com/?ref=aff', 'SAVE20, VIP20, NEW20, PRO20', '20% Off Sitewide LED Light Bars', '2026-12-31', categoryList[0]],
+    ['', '', 'ROCK30', '30% Off Off-Road Rock Light Kits', '2026-10-15', ''],
+    ['Anker', 'https://www.anker.com/?ref=aff', 'ANKER20; PRIME20', '$20 Off Prime 140W GaN Charger', '2026-11-30', categoryList[1] || categoryList[0]],
+    ['Ugreen', 'https://www.ugreen.com/?ref=aff', '', '', '', categoryList[1] || categoryList[0]],
   ];
 
   const colLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
-  const buildRowXml = (cells: string[], rowNum: number, isHeader: boolean): string => {
+  const buildRowXml = (cells: string[], rowNum: number, isHeader: boolean, highlightCols: number[] = []): string => {
     const ht = isHeader ? '28' : '22';
     const cellXml = cells
       .map((val, cIdx) => {
         const ref = `${colLetters[cIdx]}${rowNum}`;
-        // Style: 1=Indigo Header, 2=White Row, 3=Zebra Row, 4=Emerald Badge (Discount/Code)
         let styleIdx = isHeader ? 1 : rowNum % 2 === 0 ? 2 : 3;
-        if (!isHeader && (cIdx === 4 || cIdx === 5) && val) styleIdx = 4;
+        if (!isHeader && highlightCols.includes(cIdx) && val) styleIdx = 4;
         return `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t>${xmlEscape(val)}</t></is></c>`;
       })
       .join('');
     return `<row r="${rowNum}" ht="${ht}" customHeight="1">${cellXml}</row>`;
   };
 
-  const rowsXml = [
+  // Sheet 1: Brands & Offers + Native Excel Data Validations (URL, Date, Live DB Category Dropdown)
+  const sheet1RowsXml = [
     buildRowXml(headers, 1, true),
-    ...sampleRows.map((r, i) => buildRowXml(r, i + 2, false)),
+    ...sampleRows.map((r, i) => buildRowXml(r, i + 2, false, [2, 3])),
   ].join('');
 
-  const sheetXml =
+  const catEndRow = categoryList.length + 1;
+  const dataValidationsXml =
+    `<dataValidations count="3">` +
+    `<dataValidation type="custom" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" ` +
+    `promptTitle="Affiliate URL" prompt="Link bắt đầu bằng https:// hoặc http:// (để trống ở dòng Offer con để dùng chung link Store)" ` +
+    `errorTitle="Link chưa đúng định dạng" error="Affiliate URL nên bắt đầu bằng https:// hoặc http://" sqref="B2:B500">` +
+    `<formula1>OR(B2=&quot;&quot;,LEFT(B2,7)=&quot;http://&quot;,LEFT(B2,8)=&quot;https://&quot;)</formula1>` +
+    `</dataValidation>` +
+    `<dataValidation type="date" operator="between" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" ` +
+    `promptTitle="Expire Date (YYYY-MM-DD)" prompt="Nhập ngày hết hạn dạng YYYY-MM-DD (vd: 2026-12-31). Trên Google Sheets nhấp đúp để mở lịch chọn ngày!" ` +
+    `errorTitle="Sai định dạng ngày" error="Vui lòng nhập ngày hợp lệ trong khoảng 2025-01-01 đến 2035-12-31" sqref="E2:E500">` +
+    `<formula1>45658</formula1><formula2>49674</formula2>` +
+    `</dataValidation>` +
+    `<dataValidation type="list" errorStyle="information" allowBlank="1" showInputMessage="1" showErrorMessage="1" ` +
+    `promptTitle="Category (Danh mục)" prompt="Bấm mũi tên để chọn đúng Category đang có trên website (hoặc để trống để AI tự phân loại)" ` +
+    `sqref="F2:F500">` +
+    `<formula1>'Categories_List'!$A$2:$A$${catEndRow}</formula1>` +
+    `</dataValidation>` +
+    `</dataValidations>`;
+
+  const sheet1Xml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
     `<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
     `<cols>` +
-    `<col min="1" max="1" width="22" customWidth="1"/>` +
+    `<col min="1" max="1" width="20" customWidth="1"/>` +
     `<col min="2" max="2" width="32" customWidth="1"/>` +
     `<col min="3" max="3" width="30" customWidth="1"/>` +
-    `<col min="4" max="4" width="36" customWidth="1"/>` +
-    `<col min="5" max="5" width="15" customWidth="1"/>` +
-    `<col min="6" max="6" width="18" customWidth="1"/>` +
+    `<col min="4" max="4" width="34" customWidth="1"/>` +
+    `<col min="5" max="5" width="22" customWidth="1"/>` +
+    `<col min="6" max="6" width="24" customWidth="1"/>` +
     `</cols>` +
-    `<sheetData>${rowsXml}</sheetData>` +
+    `<sheetData>${sheet1RowsXml}</sheetData>` +
+    dataValidationsXml +
+    `</worksheet>`;
+
+  // Sheet 2: Huong_Dan (Step-by-step usage guide right inside Excel!)
+  const guideRows = [
+    ['Cột / Mục', 'Bắt buộc?', 'Cách nhập chuẩn & Mẹo dùng siêu nhanh (Điền ít nhất — AI lo 90% còn lại)'],
+    ['A: Store Name *', 'Bắt buộc (dòng đầu)', 'Nhập tên Brand/Store (vd: Nilight). Nếu 1 Store có nhiều Offer ở dòng dưới, ĐỂ TRỐNG cột A ở các dòng sau để hệ thống tự gom chung vào 1 Store (không chạy trùng!).'],
+    ['B: Affiliate URL *', 'Bắt buộc (dòng đầu)', 'Nhập link tiếp thị Affiliate của bạn (bắt đầu bằng https://). Dòng Offer con để trống sẽ tự kế thừa link Store, hoặc nhập link trang sản phẩm riêng nếu muốn.'],
+    ['C: Coupon Codes', 'Tùy chọn', 'Nhập 1 mã hoặc NHIỀU MÃ cách nhau bằng dấu phẩy (,), chấm phẩy (;), gạch đứng (|) hoặc xuống dòng. Ví dụ: "SAVE20, VIP20, NEW20, PRO20" -> hệ thống TỰ TÁCH THÀNH 4 OFFER RIÊNG (đều bật Verified). Để trống nếu là Deal không mã hoặc muốn AI tự săn Offer.'],
+    ['D: Discount / Offer', 'Tùy chọn', 'Ghi ngắn gọn mức giảm hoặc tên ưu đãi (vd: "20% Off Sitewide", "$20 Off Prime 140W", "FREE SHIP"). Để trống AI sẽ tự viết tiêu đề & mô tả chuẩn SEO.'],
+    ['E: Expire Date', 'Tùy chọn', 'Nhập ngày hết hạn dạng YYYY-MM-DD (vd: 2026-12-31). Trên Google Sheets nhấp đúp vào ô sẽ bật lịch chọn ngày. Để trống = không hết hạn.'],
+    ['F: Category', 'Tùy chọn (Dropdown)', 'Bấm mũi tên sổ xuống để chọn đúng Danh mục thật đang có trên website (lấy từ Sheet 3 Categories_List). Để trống -> AI tự phân loại vào danh mục phù hợp nhất!'],
+    ['Chống trùng 2 lớp', 'Tự động 100%', 'Hệ thống tự gộp Store trùng tên/domain, tự bỏ qua mã giảm giá hoặc Deal đã tồn tại trong DB, và có nút 1-click "Chỉ chạy Brand chưa có bài Review" để tránh trùng từ khóa SEO.'],
+    ['AI Tự động làm gì?', 'Tự động 100%', 'Từ 2 cột A + B, AI tự nghiên cứu 1 Từ khóa chính + 6-10 Từ khóa phụ LSI, tạo Store chuẩn SEO (Meta, About, FAQ, Logo), tạo Offer chuẩn SEO, viết Bài Review chuẩn Google SEO 2026 + CRO (Quick Verdict, Bảng thông số, FAQ Schema, Ảnh SEO), và tự tạo Bài Social cho các kênh bạn chọn!'],
+  ];
+  const sheet2RowsXml = guideRows
+    .map((r, i) => {
+      const cells = r.map((val, cIdx) => {
+        const ref = `${colLetters[cIdx]}${i + 1}`;
+        const styleIdx = i === 0 ? 1 : cIdx === 0 ? 4 : i % 2 === 0 ? 2 : 3;
+        return `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t>${xmlEscape(val)}</t></is></c>`;
+      }).join('');
+      return `<row r="${i + 1}" ht="${i === 0 ? 28 : 34}" customHeight="1">${cells}</row>`;
+    })
+    .join('');
+
+  const sheet2Xml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+    `<cols>` +
+    `<col min="1" max="1" width="22" customWidth="1"/>` +
+    `<col min="2" max="2" width="20" customWidth="1"/>` +
+    `<col min="3" max="3" width="95" customWidth="1"/>` +
+    `</cols>` +
+    `<sheetData>${sheet2RowsXml}</sheetData>` +
+    `</worksheet>`;
+
+  // Sheet 3: Categories_List (Live DB Categories powering Sheet 1 Dropdown)
+  const sheet3RowsXml = [
+    `<row r="1" ht="26" customHeight="1"><c r="A1" t="inlineStr" s="1"><is><t>Available Website Categories</t></is></c></row>`,
+    ...categoryList.map(
+      (cat, idx) =>
+        `<row r="${idx + 2}" ht="20" customHeight="1"><c r="A${idx + 2}" t="inlineStr" s="${idx % 2 === 0 ? 2 : 3}"><is><t>${xmlEscape(cat)}</t></is></c></row>`
+    ),
+  ].join('');
+
+  const sheet3Xml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<cols><col min="1" max="1" width="32" customWidth="1"/></cols>` +
+    `<sheetData>${sheet3RowsXml}</sheetData>` +
     `</worksheet>`;
 
   const stylesXml =
@@ -470,9 +779,9 @@ export function downloadBatchTemplateXlsx(): void {
     `<cellXfs count="5">` +
     `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
     `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>` +
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
-    `<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
-    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center"/></xf>` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left" wrapText="1"/></xf>` +
     `</cellXfs>` +
     `</styleSheet>`;
 
@@ -486,6 +795,8 @@ export function downloadBatchTemplateXlsx(): void {
         `<Default Extension="xml" ContentType="application/xml"/>` +
         `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
         `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        `<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
         `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
         `</Types>`,
     },
@@ -502,7 +813,11 @@ export function downloadBatchTemplateXlsx(): void {
       content:
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-        `<sheets><sheet name="Brands &amp; Offers" sheetId="1" r:id="rId1"/></sheets>` +
+        `<sheets>` +
+        `<sheet name="Brands &amp; Offers" sheetId="1" r:id="rId1"/>` +
+        `<sheet name="Huong_Dan" sheetId="2" r:id="rId2"/>` +
+        `<sheet name="Categories_List" sheetId="3" r:id="rId3"/>` +
+        `</sheets>` +
         `</workbook>`,
     },
     {
@@ -511,11 +826,15 @@ export function downloadBatchTemplateXlsx(): void {
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
         `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>` +
+        `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>` +
+        `<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
         `</Relationships>`,
     },
     { name: 'xl/styles.xml', content: stylesXml },
-    { name: 'xl/worksheets/sheet1.xml', content: sheetXml },
+    { name: 'xl/worksheets/sheet1.xml', content: sheet1Xml },
+    { name: 'xl/worksheets/sheet2.xml', content: sheet2Xml },
+    { name: 'xl/worksheets/sheet3.xml', content: sheet3Xml },
   ]);
 
   const copy = new Uint8Array(zipBytes.byteLength);

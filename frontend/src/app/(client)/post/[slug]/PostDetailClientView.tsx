@@ -141,8 +141,28 @@ export default function PostDetailClientView({
         },
         headline: article.title,
         description: resolvedLeadExcerpt,
+        ...(((article as { metaKeywords?: string }).metaKeywords || (article.tags?.length ? article.tags.join(', ') : ''))
+          ? { keywords: (article as { metaKeywords?: string }).metaKeywords || article.tags?.join(', ') }
+          : {}),
         ...(resolvedImageUrl ? { image: [resolvedImageUrl] } : {}),
         ...(publishedDate ? { datePublished: publishedDate, dateModified: modifiedDate } : {}),
+        ...(isReviewPost && article.rating
+          ? {
+              review: {
+                '@type': 'Review',
+                author: {
+                  '@type': 'Person',
+                  name: article.author?.name || `${publisherName} Editorial Team`,
+                },
+                reviewRating: {
+                  '@type': 'Rating',
+                  ratingValue: Number(article.rating),
+                  bestRating: 5,
+                  worstRating: 1,
+                },
+              },
+            }
+          : {}),
         author: {
           '@type': 'Person',
           name: article.author?.name || `${publisherName} Editorial Team`,

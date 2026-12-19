@@ -14,6 +14,9 @@ import {
   Image as ImageIcon,
   Video,
   Plus,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface SocialMobilePhonePreviewProps {
@@ -36,6 +39,8 @@ interface SocialMobilePhonePreviewProps {
   onOpenMinio: () => void;
   onOpenStock: () => void;
   onResetMedia: () => void;
+  onRegenerate?: () => void;
+  regenerating?: boolean;
 }
 
 function getDomainLabel(url: string): string {
@@ -67,6 +72,8 @@ export default function SocialMobilePhonePreview({
   onOpenMinio,
   onOpenStock,
   onResetMedia,
+  onRegenerate,
+  regenerating = false,
 }: SocialMobilePhonePreviewProps) {
   const plat = (platform || '').toLowerCase();
   const isFacebook = plat.includes('facebook');
@@ -75,6 +82,22 @@ export default function SocialMobilePhonePreview({
   const isTikTok = plat.includes('tiktok');
 
   const overLimit = caption.length > charLimit;
+  const firstLine = (caption || '').split('\n').find((l) => l.trim().length > 0)?.trim() || '';
+  const hookLimit = isInstagram || isTikTok ? 105 : 115;
+  const hookOk = firstLine.length > 0 && firstLine.length <= hookLimit;
+  const hasRawUrl = /https?:\/\/\S+/i.test(caption || '');
+  const noUrlPlatform = isFacebook || isInstagram || isThreads || isTikTok;
+  const linkClean = !noUrlPlatform || !hasRawUrl;
+  const hashtagCount = ((caption || '').match(/#[a-zA-Z0-9_\u00C0-\u024F]+/g) || []).length;
+  const hashtagOk = isFacebook
+    ? hashtagCount <= 2
+    : isThreads
+    ? hashtagCount <= 1
+    : isInstagram
+    ? hashtagCount >= 3 && hashtagCount <= 10
+    : isTikTok
+    ? hashtagCount >= 3 && hashtagCount <= 8
+    : true;
   const initial = (handleName || plat || 'A').trim().charAt(0).toUpperCase();
   const resolvedComment = firstComment
     ? firstComment.replace('{link}', linkUrl || 'https://...')
@@ -587,8 +610,63 @@ export default function SocialMobilePhonePreview({
         </div>
       )}
 
+      {/* Engagement Readiness Bar + Single-Platform AI Regenerate */}
+      <div className="pt-2 px-1 flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1 flex-wrap min-w-0">
+          {caption.trim() ? (
+            <>
+              <span
+                title={
+                  hookOk
+                    ? isVi ? `Hook dòng 1 gọn (${firstLine.length} ký tự — hiển thị trọn trước "Xem thêm")` : `Line-1 hook fits before "See more" (${firstLine.length} chars)`
+                    : isVi ? `Hook dòng 1 hơi dài (${firstLine.length} > ${hookLimit} ký tự)` : `Line-1 hook may truncate (${firstLine.length} > ${hookLimit} chars)`
+                }
+                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold ${
+                  hookOk ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {hookOk ? <CheckCircle2 size={9} /> : <AlertTriangle size={9} />}
+                Hook
+              </span>
+              {!linkClean && (
+                <span
+                  title={isVi ? 'Thuật toán bóp reach khi có link thô trong caption — nên để ở First Comment' : 'Raw URL in caption reduces reach — keep in First Comment'}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-rose-500/20 text-rose-300"
+                >
+                  <AlertTriangle size={9} /> URL
+                </span>
+              )}
+              <span
+                title={isVi ? `${hashtagCount} hashtag` : `${hashtagCount} hashtags`}
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold ${
+                  hashtagOk ? 'bg-slate-800 text-slate-300' : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                #{hashtagCount}
+              </span>
+            </>
+          ) : (
+            <span className="text-[9px] text-slate-500 font-medium">
+              {isVi ? 'Chưa có caption' : 'No caption yet'}
+            </span>
+          )}
+        </div>
+        {onRegenerate && (
+          <button
+            type="button"
+            disabled={regenerating}
+            onClick={onRegenerate}
+            title={isVi ? `AI viết lại riêng cho ${plat.toUpperCase()}` : `Regenerate ${plat.toUpperCase()} only`}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/35 disabled:opacity-50 cursor-pointer shrink-0"
+          >
+            <RefreshCw size={9} className={regenerating ? 'animate-spin' : ''} />
+            {regenerating ? '...' : isVi ? 'Viết lại' : 'Rewrite'}
+          </button>
+        )}
+      </div>
+
       {/* iPhone Bottom Home Bar */}
-      <div className="pt-2 flex justify-center">
+      <div className="pt-1.5 flex justify-center">
         <div className="w-20 h-1 rounded-full bg-slate-700" />
       </div>
     </div>

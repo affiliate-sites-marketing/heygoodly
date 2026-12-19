@@ -1251,23 +1251,25 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
                     </label>
                     {socialShareEnabled && (
                       <div className="grid grid-cols-2 gap-2 pt-1">
-                        <select
+                        <AdminSearchableSelect
                           value={socialPublishMode}
-                          onChange={(e) => setSocialPublishMode(e.target.value as 'QUEUE' | 'NOW')}
-                          className="text-[11px] font-semibold bg-white border border-emerald-200 rounded-lg px-2 py-1.5"
-                        >
-                          <option value="QUEUE">Auto-Queue Peak Slot</option>
-                          <option value="NOW">Publish Immediately</option>
-                        </select>
-                        <select
+                          onChange={(val) => setSocialPublishMode(val as 'QUEUE' | 'NOW')}
+                          searchable={false}
+                          options={[
+                            { value: 'QUEUE', label: 'Auto-Queue Peak Slot' },
+                            { value: 'NOW', label: 'Publish Immediately' },
+                          ]}
+                        />
+                        <AdminSearchableSelect
                           value={socialTonePreset}
-                          onChange={(e) => setSocialTonePreset(e.target.value as 'STORY' | 'DEAL_ALERT' | 'REVIEW_HONEST')}
-                          className="text-[11px] font-semibold bg-white border border-emerald-200 rounded-lg px-2 py-1.5"
-                        >
-                          <option value="STORY">Storytelling Tone</option>
-                          <option value="DEAL_ALERT">Urgent Deal Alert</option>
-                          <option value="REVIEW_HONEST">Honest Review</option>
-                        </select>
+                          onChange={(val) => setSocialTonePreset(val as 'STORY' | 'DEAL_ALERT' | 'REVIEW_HONEST')}
+                          searchable={false}
+                          options={[
+                            { value: 'STORY', label: 'Storytelling Tone' },
+                            { value: 'DEAL_ALERT', label: 'Urgent Deal Alert' },
+                            { value: 'REVIEW_HONEST', label: 'Honest Review' },
+                          ]}
+                        />
                       </div>
                     )}
                   </div>

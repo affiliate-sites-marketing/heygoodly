@@ -11,6 +11,8 @@ import com.heygoodly.portal.modules.ai.automation.repository.AiAutomationJobRepo
 import com.heygoodly.portal.modules.ai.automation.repository.AiNewsSourceRepository;
 import com.heygoodly.portal.modules.ai.automation.repository.AiPromptSettingsRepository;
 import com.heygoodly.portal.modules.ai.automation.repository.AiWritingRuleRepository;
+import com.heygoodly.portal.modules.category.entity.CategoryEntity;
+import com.heygoodly.portal.modules.category.repository.CategoryRepository;
 import com.heygoodly.portal.modules.offer.entity.OfferEntity;
 import com.heygoodly.portal.modules.offer.repository.OfferRepository;
 import com.heygoodly.portal.modules.post.entity.PostEntity;
@@ -51,7 +53,8 @@ public class AiAutomationService {
             String discountValue,
             String code,
             String urlRef,
-            String description
+            String description,
+            String expireAt
     ) {}
 
     public record BrandLaunchRequest(
@@ -68,7 +71,12 @@ public class AiAutomationService {
             Boolean autoCreateSocial,
             Integer socialPostCount,
             String socialTonePreset,
-            Boolean linkInlineImages
+            Boolean linkInlineImages,
+            String secondaryKeywords,
+            String searchIntent,
+            String categoryName,
+            String commission,
+            List<Long> socialChannelIds
     ) {}
 
     public record NewsRewriteRequest(
@@ -80,7 +88,16 @@ public class AiAutomationService {
             Boolean autoCreateSocial,
             Integer socialPostCount,
             String socialTonePreset,
-            Boolean linkInlineImages
+            Boolean linkInlineImages,
+            String targetKeyword,
+            String secondaryKeywords,
+            List<Long> socialChannelIds
+    ) {}
+
+    public record SuggestKeywordsRequest(
+            String storeName,
+            String affiliateUrl,
+            String searchIntent
     ) {}
 
     public record BatchCheckRowResult(
@@ -88,6 +105,7 @@ public class AiAutomationService {
             String storeSlug,
             boolean storeExists,
             Long existingStoreId,
+            boolean hasExistingReview,
             List<String> duplicateOfferCodes,
             int newOfferCount,
             int estimatedCredits
@@ -97,6 +115,7 @@ public class AiAutomationService {
             List<BatchCheckRowResult> items,
             int totalBrands,
             int existingStoresCount,
+            int existingReviewsCount,
             int duplicateOffersCount,
             int estimatedTotalCredits
     ) {}
@@ -105,6 +124,7 @@ public class AiAutomationService {
     private final AiWritingRuleRepository ruleRepo;
     private final AiAutomationJobRepository jobRepo;
     private final AiNewsSourceRepository newsSourceRepo;
+    private final CategoryRepository categoryRepo;
     private final StoreRepository storeRepo;
     private final OfferRepository offerRepo;
     private final PostRepository postRepo;
@@ -125,6 +145,7 @@ public class AiAutomationService {
             AiWritingRuleRepository ruleRepo,
             AiAutomationJobRepository jobRepo,
             AiNewsSourceRepository newsSourceRepo,
+            CategoryRepository categoryRepo,
             StoreRepository storeRepo,
             OfferRepository offerRepo,
             PostRepository postRepo,
@@ -142,6 +163,7 @@ public class AiAutomationService {
         this.ruleRepo = ruleRepo;
         this.jobRepo = jobRepo;
         this.newsSourceRepo = newsSourceRepo;
+        this.categoryRepo = categoryRepo;
         this.storeRepo = storeRepo;
         this.offerRepo = offerRepo;
         this.postRepo = postRepo;
@@ -299,6 +321,13 @@ public class AiAutomationService {
         if (req.socialPostCount() != null && req.socialPostCount() > 0) input.put("socialPostCount", Math.min(5, req.socialPostCount()));
         if (req.socialTonePreset() != null && !req.socialTonePreset().isBlank()) input.put("socialTonePreset", req.socialTonePreset().trim().toUpperCase());
         if (req.linkInlineImages() != null) input.put("linkInlineImages", req.linkInlineImages());
+        if (req.secondaryKeywords() != null && !req.secondaryKeywords().isBlank()) input.put("secondaryKeywords", req.secondaryKeywords().trim());
+        if (req.searchIntent() != null && !req.searchIntent().isBlank()) input.put("searchIntent", req.searchIntent().trim().toUpperCase());
+        if (req.categoryName() != null && !req.categoryName().isBlank()) input.put("categoryName", req.categoryName().trim());
+        if (req.commission() != null && !req.commission().isBlank()) input.put("commission", req.commission().trim());
+        if (req.socialChannelIds() != null && !req.socialChannelIds().isEmpty()) {
+            input.put("socialChannelIds", req.socialChannelIds().stream().filter(java.util.Objects::nonNull).distinct().toList());
+        }
         if (req.manualOffers() != null && !req.manualOffers().isEmpty()) {
             List<Map<String, String>> moList = new ArrayList<>();
             for (ManualOfferInput mo : req.manualOffers()) {
@@ -309,6 +338,9 @@ public class AiAutomationService {
                 m.put("code", mo.code() != null ? mo.code().trim() : "");
                 m.put("urlRef", normalizeUrl(mo.urlRef()));
                 m.put("description", mo.description() != null ? mo.description().trim() : "");
+                if (mo.expireAt() != null && !mo.expireAt().isBlank()) {
+                    m.put("expireAt", mo.expireAt().trim());
+                }
                 moList.add(m);
             }
             if (!moList.isEmpty()) input.put("manualOffers", moList);
@@ -356,6 +388,11 @@ public class AiAutomationService {
         if (req.socialPostCount() != null && req.socialPostCount() > 0) input.put("socialPostCount", Math.min(5, req.socialPostCount()));
         if (req.socialTonePreset() != null && !req.socialTonePreset().isBlank()) input.put("socialTonePreset", req.socialTonePreset().trim().toUpperCase());
         if (req.linkInlineImages() != null) input.put("linkInlineImages", req.linkInlineImages());
+        if (req.targetKeyword() != null && !req.targetKeyword().isBlank()) input.put("targetKeyword", req.targetKeyword().trim());
+        if (req.secondaryKeywords() != null && !req.secondaryKeywords().isBlank()) input.put("secondaryKeywords", req.secondaryKeywords().trim());
+        if (req.socialChannelIds() != null && !req.socialChannelIds().isEmpty()) {
+            input.put("socialChannelIds", req.socialChannelIds().stream().filter(java.util.Objects::nonNull).distinct().toList());
+        }
         job.inputPayload = input;
         jobRepo.persist(job);
 
@@ -460,19 +497,23 @@ public class AiAutomationService {
 
     public BatchCheckSummary checkBrandBatch(List<BrandLaunchRequest> rows) {
         if (rows == null || rows.isEmpty()) {
-            return new BatchCheckSummary(List.of(), 0, 0, 0, 0);
+            return new BatchCheckSummary(List.of(), 0, 0, 0, 0, 0);
         }
         List<BatchCheckRowResult> results = new ArrayList<>();
         int existingStores = 0;
+        int existingReviews = 0;
         int duplicateOffers = 0;
         int estimatedTotal = 0;
 
         for (BrandLaunchRequest row : rows) {
             if (row == null || row.storeName() == null || row.storeName().isBlank()) continue;
             String slug = toSlug(row.storeName());
-            StoreEntity existingStore = storeRepo.find("slug", slug).firstResult();
+            StoreEntity existingStore = findExistingStoreBySlugOrDomain(row.storeName(), row.affiliateUrl());
             boolean exists = existingStore != null;
             if (exists) existingStores++;
+
+            boolean hasReview = exists && postRepo.count("storeId = ?1 and isDeleted = false", existingStore.id) > 0;
+            if (hasReview) existingReviews++;
 
             List<String> dupCodes = new ArrayList<>();
             int newOffers = 0;
@@ -480,30 +521,164 @@ public class AiAutomationService {
                 for (ManualOfferInput mo : row.manualOffers()) {
                     if (mo == null) continue;
                     String code = mo.code() != null ? mo.code().trim() : "";
-                    if (exists && !code.isEmpty()) {
-                        long cnt = offerRepo.count("storeId = ?1 and lower(code) = ?2", existingStore.id, code.toLowerCase());
-                        if (cnt > 0) {
-                            dupCodes.add(code);
-                            duplicateOffers++;
-                            continue;
-                        }
+                    String name = mo.name() != null ? mo.name().trim() : "";
+                    if (exists && isDuplicateOffer(existingStore.id, code, name)) {
+                        dupCodes.add(!code.isEmpty() ? code : truncate(name, 28));
+                        duplicateOffers++;
+                        continue;
                     }
                     newOffers++;
                 }
             }
-            int estCredits = 8; // Average 7-9 credits per full 1-shot Store + Offers + Review + 4 Social Captions
+            int estCredits = 8; // Average 7-9 credits per full 1-shot Store + Offers + Review + Social Captions
             estimatedTotal += estCredits;
             results.add(new BatchCheckRowResult(
                     row.storeName().trim(),
-                    slug,
+                    exists && existingStore.slug != null ? existingStore.slug : slug,
                     exists,
                     exists ? existingStore.id : null,
+                    hasReview,
                     dupCodes,
                     newOffers,
                     estCredits
             ));
         }
-        return new BatchCheckSummary(results, results.size(), existingStores, duplicateOffers, estimatedTotal);
+        return new BatchCheckSummary(results, results.size(), existingStores, existingReviews, duplicateOffers, estimatedTotal);
+    }
+
+    public Map<String, Object> suggestSeoKeywords(SuggestKeywordsRequest req) {
+        if (req == null || req.storeName() == null || req.storeName().isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "STORE_NAME_REQUIRED", "Vui lòng nhập Tên Brand trước khi gợi ý từ khóa SEO.");
+        }
+        String brand = req.storeName().trim();
+        String intent = (req.searchIntent() != null && !req.searchIntent().isBlank())
+                ? req.searchIntent().trim().toUpperCase() : "COMMERCIAL_REVIEW";
+        if (coreHubBaseUrl.isBlank() || siteApiKey.isBlank()) {
+            String baseKw = brand.toLowerCase() + " review";
+            return Map.of(
+                    "primaryKeyword", baseKw,
+                    "secondaryKeywords", List.of(brand + " promo code", brand + " pros and cons", "is " + brand + " worth it", brand + " coupon", brand + " warranty", brand + " alternatives"),
+                    "suggestedSlug", toSlug(baseKw),
+                    "suggestedTitle", brand + " Review (2026): Honest Test, Pros & Verified Deals",
+                    "source", "fallback"
+            );
+        }
+        try {
+            String systemPrompt = """
+                    You are a senior Google SEO Keyword Strategist for US Affiliate Review websites (2026).
+                    Return ONLY a valid JSON object with exact keys:
+                    - "primaryKeyword": 1 high-buyer-intent focus keyword (3-6 words, lowercase)
+                    - "secondaryKeywords": array of 6-8 natural semantic/LSI long-tail buyer keywords
+                    - "suggestedSlug": clean 3-6 word lowercase hyphenated URL slug containing primaryKeyword
+                    - "suggestedTitle": 50-60 char high-CTR SEO meta title with primaryKeyword front-loaded
+                    """;
+            String userPrompt = "Brand / Product: " + brand
+                    + (req.affiliateUrl() != null && !req.affiliateUrl().isBlank() ? "\nURL: " + req.affiliateUrl().trim() : "")
+                    + "\nSearch Intent: " + intent;
+            Map<String, Object> payload = Map.of(
+                    "model", "gpt-6-luna",
+                    "reasoning_effort", "none",
+                    "response_format", Map.of("type", "json_object"),
+                    "messages", List.of(
+                            Map.of("role", "system", "content", systemPrompt),
+                            Map.of("role", "user", "content", userPrompt)
+                    )
+            );
+            HttpRequest httpReq = HttpRequest.newBuilder()
+                    .uri(URI.create(coreHubBaseUrl + "/chat/completions"))
+                    .timeout(Duration.ofSeconds(25))
+                    .header("Authorization", "Bearer " + siteApiKey)
+                    .header("X-Action-Tag", "seo_keyword_suggest")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 402) {
+                throw new AppException(Response.Status.PAYMENT_REQUIRED, "OUT_OF_CREDITS", "Hết Credit AI trên Core Hub.");
+            }
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new AppException(Response.Status.BAD_GATEWAY, "SEO_SUGGEST_FAILED", "Core Hub HTTP " + resp.statusCode());
+            }
+            String content = objectMapper.readTree(resp.body()).path("choices").path(0).path("message").path("content").asText("{}");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> parsed = objectMapper.readValue(content, Map.class);
+            parsed.put("creditsCharged", resp.headers().firstValue("X-Credits-Charged").orElse("0"));
+            return parsed;
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AppException(Response.Status.BAD_GATEWAY, "SEO_SUGGEST_FAILED", e.getMessage());
+        }
+    }
+
+    private String normalizeDomainHost(String url) {
+        if (url == null || url.isBlank()) return "";
+        try {
+            String host = URI.create(normalizeUrl(url)).getHost();
+            if (host == null) return "";
+            return host.trim().toLowerCase().replaceFirst("^www\\.", "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private StoreEntity findExistingStoreBySlugOrDomain(String storeName, String url) {
+        String baseSlug = toSlug(storeName != null ? storeName : "");
+        if (!baseSlug.isBlank()) {
+            StoreEntity bySlug = storeRepo.find("slug", baseSlug).firstResult();
+            if (bySlug != null) return bySlug;
+        }
+        String bareHost = normalizeDomainHost(url);
+        if (!bareHost.isBlank() && bareHost.contains(".")) {
+            StoreEntity byDomain = storeRepo.find(
+                    "lower(displayDomain) = ?1 or lower(displayDomain) = ?2",
+                    bareHost, "www." + bareHost
+            ).firstResult();
+            if (byDomain != null) return byDomain;
+        }
+        return null;
+    }
+
+    private boolean isDuplicateOffer(Long storeId, String code, String name) {
+        if (storeId == null) return false;
+        if (code != null && !code.isBlank()) {
+            if (offerRepo.count("storeId = ?1 and lower(code) = ?2", storeId, code.trim().toLowerCase()) > 0) {
+                return true;
+            }
+        }
+        if (name != null && !name.isBlank()) {
+            return offerRepo.count("storeId = ?1 and lower(name) = ?2", storeId, name.trim().toLowerCase()) > 0;
+        }
+        return false;
+    }
+
+    private Long resolveCategoryIdByName(String rawName) {
+        if (rawName == null || rawName.isBlank()) return null;
+        String clean = rawName.trim().toLowerCase();
+        String slug = toSlug(clean);
+        CategoryEntity cat = categoryRepo.find("lower(name) = ?1 or slug = ?2", clean, slug).firstResult();
+        if (cat != null) return cat.id;
+        // Partial match fallback
+        List<CategoryEntity> all = categoryRepo.list("isActive = true");
+        for (CategoryEntity c : all) {
+            if (c.name != null && (c.name.toLowerCase().contains(clean) || clean.contains(c.name.toLowerCase()))) {
+                return c.id;
+            }
+        }
+        return null;
+    }
+
+    private Instant parseOptionalExpireDate(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.trim();
+        try {
+            if (s.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+                return java.time.LocalDate.parse(s).atTime(23, 59, 59).toInstant(java.time.ZoneOffset.UTC);
+            }
+            return Instant.parse(s);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     public Map<String, Object> getResearchHealth() {
@@ -586,11 +761,11 @@ public class AiAutomationService {
         if (!article.isObject()) return;
 
         Long storeId = null;
+        Long resolvedCategoryId = null;
         String storeSlugForLink = null;
         if ("BRAND_LAUNCH".equalsIgnoreCase(job.jobType) && job.storeName != null && !job.storeName.isBlank()) {
             String baseSlug = toSlug(job.storeName);
-            storeSlugForLink = baseSlug;
-            StoreEntity store = storeRepo.find("slug", baseSlug).firstResult();
+            StoreEntity store = findExistingStoreBySlugOrDomain(job.storeName, job.sourceUrl);
             JsonNode storeNode = article.path("store");
             String heroCandidate = (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty())
                     ? result.get("images").get(0).asText("").trim() : "";
@@ -601,12 +776,28 @@ public class AiAutomationService {
                 store.name = job.storeName.trim();
                 store.slug = baseSlug;
                 store.afWebsite = job.sourceUrl;
-                try {
-                    if (job.sourceUrl != null && !job.sourceUrl.isBlank()) {
-                        store.displayDomain = URI.create(job.sourceUrl).getHost();
-                    }
-                } catch (Exception ignored) {}
+                String bareHost = normalizeDomainHost(job.sourceUrl);
+                if (!bareHost.isBlank()) store.displayDomain = bareHost;
+                if (job.sourceUrl != null && !job.sourceUrl.isBlank()) {
+                    store.afStatus = "active";
+                }
                 store.isActive = true;
+            }
+            storeSlugForLink = store.slug != null && !store.slug.isBlank() ? store.slug : baseSlug;
+
+            // Category auto-matching (Excel explicit categoryName -> AI suggested_category)
+            String excelCat = job.inputPayload != null && job.inputPayload.get("categoryName") instanceof String s ? s.trim() : "";
+            String aiCat = article.path("suggested_category").asText("").trim();
+            Long matchedCat = !excelCat.isEmpty() ? resolveCategoryIdByName(excelCat) : null;
+            if (matchedCat == null && !aiCat.isEmpty()) matchedCat = resolveCategoryIdByName(aiCat);
+            if (matchedCat != null && store.categoryId == null) {
+                store.categoryId = matchedCat;
+            }
+            resolvedCategoryId = store.categoryId;
+
+            String excelCommission = job.inputPayload != null && job.inputPayload.get("commission") instanceof String s ? s.trim() : "";
+            if (!excelCommission.isEmpty() && (store.afCommission == null || store.afCommission.isBlank())) {
+                store.afCommission = truncate(excelCommission, 95);
             }
 
             // Populate / enrich rich Store SEO fields (never clobber existing rich hand-edited content)
@@ -616,15 +807,18 @@ public class AiAutomationService {
                 store.aboutStore = markdownToRichHtml(rawAbout);
             }
             String seoTitle = storeNode.path("meta_title").asText("").trim();
-            if (seoTitle.isEmpty()) seoTitle = job.storeName.trim() + " Promo Codes, Coupons & Reviews";
-            if (store.metaTitle == null || store.metaTitle.isBlank()) store.metaTitle = truncate(seoTitle, 250);
+            if (seoTitle.isEmpty()) seoTitle = job.storeName.trim() + " Promo Codes & Coupons (2026)";
+            if (store.metaTitle == null || store.metaTitle.isBlank()) store.metaTitle = truncate(seoTitle, 65);
 
             String seoDesc = storeNode.path("meta_description").asText(article.path("meta_description").asText("")).trim();
             if (!seoDesc.isEmpty() && (store.metaDescription == null || store.metaDescription.isBlank())) {
-                store.metaDescription = seoDesc;
+                store.metaDescription = truncate(seoDesc, 160);
             }
             String seoKeywords = storeNode.path("meta_keywords").asText("").trim();
-            if (!seoKeywords.isEmpty() && (store.metaKeywords == null || store.metaKeywords.isBlank())) {
+            if (seoKeywords.isEmpty()) {
+                seoKeywords = job.storeName.trim() + " promo code, " + job.storeName.trim() + " coupon, " + job.storeName.trim() + " discount, " + job.storeName.trim() + " review";
+            }
+            if (store.metaKeywords == null || store.metaKeywords.isBlank()) {
                 store.metaKeywords = truncate(seoKeywords, 250);
             }
             String socialTitle = storeNode.path("social_title").asText(seoTitle).trim();
@@ -656,12 +850,12 @@ public class AiAutomationService {
                 String logoMinio = ingestImageToMinio(
                         "https://www.google.com/s2/favicons?domain=" + store.displayDomain + "&sz=256",
                         "stores",
-                        baseSlug + "-logo"
+                        storeSlugForLink + "-logo"
                 );
                 if (logoMinio != null) store.logo = logoMinio;
             }
             if ((store.socialCardImage == null || store.socialCardImage.isBlank()) && !heroCandidate.isEmpty()) {
-                String cardMinio = ingestImageToMinio(heroCandidate, "stores", baseSlug + "-card");
+                String cardMinio = ingestImageToMinio(heroCandidate, "stores", storeSlugForLink + "-card");
                 if (cardMinio != null) store.socialCardImage = cardMinio;
             }
             if (isNewStore) {
@@ -670,7 +864,7 @@ public class AiAutomationService {
             storeId = store.id;
             summary.put("createdStoreId", storeId);
 
-            // Create Offers / Coupons: prioritize exact manualOffers from Excel (skip duplicate storeId+code!)
+            // Create Offers / Coupons with 2-layer dedup (storeId+code OR storeId+name) & full SEO metadata
             List<Long> offerIds = new ArrayList<>();
             Object manualObj = job.inputPayload != null ? job.inputPayload.get("manualOffers") : null;
             if (manualObj instanceof List<?> manualList && !manualList.isEmpty()) {
@@ -681,24 +875,41 @@ public class AiAutomationService {
                     String oDiscount = m.get("discountValue") != null && !String.valueOf(m.get("discountValue")).isBlank()
                             ? String.valueOf(m.get("discountValue")).trim() : "DEAL";
                     String oCode = m.get("code") != null ? String.valueOf(m.get("code")).trim() : "";
-                    if (!oCode.isEmpty() && offerRepo.count("storeId = ?1 and lower(code) = ?2", storeId, oCode.toLowerCase()) > 0) {
-                        continue; // Skip duplicate coupon code for same store
+                    if (oName.isEmpty()) {
+                        oName = oCode.isEmpty() ? (oDiscount + " at " + job.storeName) : (oDiscount + " at " + job.storeName + " (" + oCode + ")");
+                    }
+                    if (isDuplicateOffer(storeId, oCode, oName)) {
+                        continue; // 2-layer dedup: skip duplicate code or duplicate deal title for same store
                     }
                     String oUrl = m.get("urlRef") != null && !String.valueOf(m.get("urlRef")).isBlank()
                             ? String.valueOf(m.get("urlRef")).trim()
                             : ((job.sourceUrl != null && !job.sourceUrl.isBlank()) ? job.sourceUrl : siteUrl);
                     String oDesc = m.get("description") != null ? String.valueOf(m.get("description")).trim() : "";
-                    if (oName.isEmpty()) {
-                        oName = oCode.isEmpty() ? (oDiscount + " " + job.storeName) : (oDiscount + " " + job.storeName + " (" + oCode + ")");
+                    if (oDesc.isEmpty()) {
+                        oDesc = oCode.isEmpty()
+                                ? "Activate this verified " + job.storeName + " deal to save " + oDiscount + " on eligible orders."
+                                : "Apply verified " + job.storeName + " promo code " + oCode + " at checkout to save " + oDiscount + ".";
                     }
                     OfferEntity offer = new OfferEntity();
                     offer.storeId = storeId;
-                    offer.name = oName;
-                    offer.discountValue = oDiscount;
-                    offer.code = oCode.isEmpty() ? null : oCode;
+                    offer.name = truncate(oName, 240);
+                    offer.discountValue = truncate(oDiscount.toUpperCase(), 95);
+                    offer.code = oCode.isEmpty() ? null : truncate(oCode, 95);
                     offer.urlRef = oUrl;
                     offer.description = oDesc;
+                    offer.isVerified = true; // Real verified offers imported from Excel/manual sheet
                     offer.isActive = true;
+                    Instant exp = m.get("expireAt") != null ? parseOptionalExpireDate(String.valueOf(m.get("expireAt"))) : null;
+                    if (exp != null) {
+                        offer.hasExpiration = true;
+                        offer.expireAt = exp;
+                    }
+                    try {
+                        List<String> oTags = oCode.isEmpty()
+                                ? List.of("Verified Deal", oDiscount.toUpperCase(), job.storeName.trim() + " Deal")
+                                : List.of("Verified Code", "Promo Code", job.storeName.trim() + " Coupon");
+                        offer.tags = objectMapper.writeValueAsString(oTags);
+                    } catch (Exception ignored) {}
                     offer.sortOrder = idx++;
                     offerRepo.persist(offer);
                     offerIds.add(offer.id);
@@ -710,15 +921,25 @@ public class AiAutomationService {
                     for (JsonNode o : offers) {
                         String oName = o.path("name").asText("").trim();
                         if (oName.isEmpty()) continue;
+                        String code = o.path("code").asText("").trim();
+                        if (isDuplicateOffer(storeId, code, oName)) {
+                            continue; // 2-layer dedup for AI-generated offers too
+                        }
                         OfferEntity offer = new OfferEntity();
                         offer.storeId = storeId;
-                        offer.name = oName;
-                        offer.discountValue = o.path("discount_value").asText("DEAL");
-                        String code = o.path("code").asText("").trim();
-                        offer.code = code.isEmpty() ? null : code;
+                        offer.name = truncate(oName, 240);
+                        String oDiscount = o.path("discount_value").asText("DEAL").trim();
+                        offer.discountValue = truncate(oDiscount.isEmpty() ? "DEAL" : oDiscount.toUpperCase(), 95);
+                        offer.code = code.isEmpty() ? null : truncate(code, 95);
                         offer.urlRef = (job.sourceUrl != null && !job.sourceUrl.isBlank()) ? job.sourceUrl : siteUrl;
-                        offer.description = o.path("description").asText("");
+                        offer.description = o.path("description").asText("").trim();
                         offer.isActive = true;
+                        try {
+                            List<String> oTags = code.isEmpty()
+                                    ? List.of("Hot Deal", job.storeName.trim() + " Savings")
+                                    : List.of("Promo Code", job.storeName.trim() + " Coupon");
+                            offer.tags = objectMapper.writeValueAsString(oTags);
+                        } catch (Exception ignored) {}
                         offer.sortOrder = idx++;
                         offerRepo.persist(offer);
                         offerIds.add(offer.id);
@@ -748,7 +969,27 @@ public class AiAutomationService {
         String title = article.path("title").asText("").trim();
         String md = article.path("markdown_content").asText("").trim();
         if (!title.isEmpty() && !md.isEmpty()) {
-            String postSlug = toSlug(title);
+            String primaryKw = article.path("primary_keyword").asText("").trim();
+            if (primaryKw.isEmpty() && job.inputPayload != null && job.inputPayload.get("targetKeyword") instanceof String s) {
+                primaryKw = s.trim();
+            }
+            if (primaryKw.isEmpty() && job.storeName != null && !job.storeName.isBlank()) {
+                primaryKw = job.storeName.trim().toLowerCase() + " review";
+            }
+            List<String> secondaryKws = new ArrayList<>();
+            if (article.has("secondary_keywords") && article.get("secondary_keywords").isArray()) {
+                article.get("secondary_keywords").forEach(k -> {
+                    String s = k.asText("").trim();
+                    if (!s.isEmpty() && !secondaryKws.contains(s)) secondaryKws.add(s);
+                });
+            }
+            String rawSeoSlug = article.path("seo_slug").asText("").trim();
+            String slugSeed = !rawSeoSlug.isEmpty() ? rawSeoSlug : (!primaryKw.isEmpty() ? primaryKw : title);
+            String postSlug = toSlug(slugSeed);
+            if (postSlug.length() > 68) {
+                postSlug = postSlug.substring(0, 68).replaceAll("-+$", "");
+            }
+            if (postSlug.isEmpty()) postSlug = toSlug(title);
             if (postRepo.find("slug", postSlug).firstResult() != null) {
                 postSlug = postSlug + "-" + job.id;
             }
@@ -756,7 +997,55 @@ public class AiAutomationService {
             post.title = title;
             post.slug = postSlug;
             post.storeId = storeId;
-            post.excerpt = article.path("meta_description").asText("");
+            if (resolvedCategoryId != null) post.categoryId = resolvedCategoryId;
+
+            String metaTitle = article.path("meta_title").asText("").trim();
+            post.metaTitle = truncate(!metaTitle.isEmpty() ? metaTitle : title, 65);
+
+            String metaDesc = article.path("meta_description").asText("").trim();
+            post.metaDescription = truncate(metaDesc, 160);
+            post.excerpt = metaDesc;
+
+            List<String> allKws = new ArrayList<>();
+            if (!primaryKw.isEmpty()) allKws.add(primaryKw);
+            for (String sk : secondaryKws) {
+                if (allKws.size() >= 10) break;
+                if (allKws.stream().noneMatch(x -> x.equalsIgnoreCase(sk))) allKws.add(sk);
+            }
+            if (!allKws.isEmpty()) {
+                post.metaKeywords = truncate(String.join(", ", allKws), 250);
+            }
+
+            List<String> postTags = new ArrayList<>();
+            if (article.has("article_tags") && article.get("article_tags").isArray()) {
+                article.get("article_tags").forEach(t -> {
+                    String s = t.asText("").trim();
+                    if (!s.isEmpty() && postTags.size() < 6) postTags.add(s);
+                });
+            }
+            if (postTags.isEmpty() && article.path("store").has("tags") && article.path("store").get("tags").isArray()) {
+                article.path("store").get("tags").forEach(t -> {
+                    String s = t.asText("").trim();
+                    if (!s.isEmpty() && postTags.size() < 6) postTags.add(s);
+                });
+            }
+            if (!postTags.isEmpty()) {
+                try {
+                    post.tags = objectMapper.writeValueAsString(postTags);
+                } catch (Exception ignored) {}
+            }
+
+            if ("BRAND_LAUNCH".equalsIgnoreCase(job.jobType)) {
+                double rawRating = article.path("rating").asDouble(4.6);
+                if (rawRating < 3.5 || rawRating > 4.95) rawRating = 4.6;
+                post.rating = java.math.BigDecimal.valueOf(Math.round(rawRating * 10.0) / 10.0);
+                post.authorName = "Editorial Review Team";
+                post.authorRole = "Senior Product Analyst";
+            } else {
+                post.authorName = "Editorial Newsroom";
+                post.authorRole = "Consumer & Tech Editor";
+            }
+
             String richHtml = markdownToRichHtml(md);
 
             // Ingest Hero image + up to (imagesPerPost - 1) inline product images into MinIO and embed them cleanly in the body
@@ -788,13 +1077,34 @@ public class AiAutomationService {
             if (!inlineMinioImages.isEmpty()) {
                 boolean shouldLinkImages = job.inputPayload == null
                         || !Boolean.FALSE.equals(job.inputPayload.get("linkInlineImages"));
+                String seoImageSubject = !primaryKw.isEmpty() ? primaryKw : (job.storeName != null ? job.storeName : title);
                 richHtml = injectInlineImagesToHtml(
                         richHtml,
                         inlineMinioImages,
                         captions,
-                        job.storeName != null ? job.storeName : title,
+                        seoImageSubject,
                         shouldLinkImages ? storeSlugForLink : null
                 );
+            }
+
+            // Append Schema.org FAQPage block for Google Featured Snippets & AI Overview if article_faqs returned
+            if (article.has("article_faqs") && article.get("article_faqs").isArray() && !article.get("article_faqs").isEmpty()
+                    && !richHtml.contains("itemtype=\"https://schema.org/FAQPage\"")) {
+                StringBuilder faqHtml = new StringBuilder();
+                faqHtml.append("\n<section class=\"seo-faq-block\" itemscope itemtype=\"https://schema.org/FAQPage\">\n");
+                faqHtml.append("<h2>Frequently Asked Questions</h2>\n");
+                for (JsonNode fq : article.get("article_faqs")) {
+                    String q = fq.path("question").asText("").trim();
+                    String a = fq.path("answer").asText("").trim();
+                    if (q.isEmpty() || a.isEmpty()) continue;
+                    faqHtml.append("<div itemscope itemprop=\"mainEntity\" itemtype=\"https://schema.org/Question\">\n");
+                    faqHtml.append("<h3 itemprop=\"name\">").append(escapeHtml(q)).append("</h3>\n");
+                    faqHtml.append("<div itemscope itemprop=\"acceptedAnswer\" itemtype=\"https://schema.org/Answer\">\n");
+                    faqHtml.append("<p itemprop=\"text\">").append(escapeHtml(a)).append("</p>\n");
+                    faqHtml.append("</div>\n</div>\n");
+                }
+                faqHtml.append("</section>\n");
+                richHtml = richHtml + faqHtml;
             }
 
             // Guarantee SEO internal link to Brand Store + Affiliate CTA if LLM omitted it
@@ -803,7 +1113,7 @@ public class AiAutomationService {
                 String ctaBlock = "<p><strong>Looking for verified savings?</strong> Check our latest "
                         + "<a href=\"/store/" + storeSlugForLink + "\">" + brandLabel + " promo codes &amp; verified coupons</a>";
                 if (job.sourceUrl != null && !job.sourceUrl.isBlank()) {
-                    ctaBlock += " or visit the <a href=\"" + escapeHtml(job.sourceUrl)
+                    ctaBlock += " or visit the <a href=\"/go/" + storeSlugForLink
                             + "\" rel=\"nofollow sponsored noopener\" target=\"_blank\">official " + brandLabel + " store</a>.";
                 } else {
                     ctaBlock += ".";
@@ -818,9 +1128,13 @@ public class AiAutomationService {
             post.publishedAt = Instant.now();
             post.readTime = Math.max(3, md.split("\\s+").length / 200) + " min read";
             postRepo.persist(post);
+
+            int seoScore = computeOnPageSeoScore(post, md, primaryKw, secondaryKws);
             summary.put("createdPostId", post.id);
             summary.put("createdPostSlug", post.slug);
             summary.put("postStatus", post.status);
+            summary.put("primaryKeyword", primaryKw);
+            summary.put("seoScore", seoScore);
 
             boolean explicitAutoSocial = job.inputPayload != null && Boolean.TRUE.equals(job.inputPayload.get("autoCreateSocial"));
             if ("AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode) || explicitAutoSocial) {
@@ -839,10 +1153,11 @@ public class AiAutomationService {
                 }
                 String socialTone = (job.inputPayload != null && job.inputPayload.get("socialTonePreset") instanceof String s && !s.isBlank())
                         ? s.trim().toUpperCase() : "STORY";
-                java.util.Set<Long> configuredChannelIds = resolveConfiguredSocialChannelIds(ps);
-                java.util.Set<String> allowedPlatforms = resolveConfiguredSocialPlatforms(ps);
-                // Strictly opt-in: if user explicitly configured channel IDs as empty and did not explicitly enable per-job autoCreateSocial, skip
+                java.util.Set<Long> jobChannelIds = resolveJobSocialChannelIds(job);
+                java.util.Set<Long> configuredChannelIds = !jobChannelIds.isEmpty() ? jobChannelIds : resolveConfiguredSocialChannelIds(ps);
+                java.util.Set<String> allowedPlatforms = !jobChannelIds.isEmpty() ? null : resolveConfiguredSocialPlatforms(ps);
                 boolean skipBecauseNoneSelected = !explicitAutoSocial
+                        && jobChannelIds.isEmpty()
                         && ps.socialVoiceOverrides != null
                         && ps.socialVoiceOverrides.containsKey("default_social_channel_ids")
                         && configuredChannelIds.isEmpty();
@@ -851,13 +1166,47 @@ public class AiAutomationService {
                             post.id, post.title, post.excerpt, post.slug, post.image,
                             socialCount, effectiveSocialMode, socialTone, snippets,
                             allowedPlatforms,
-                            configuredChannelIds.isEmpty() ? null : configuredChannelIds
+                            configuredChannelIds.isEmpty() ? null : configuredChannelIds,
+                            post.metaKeywords
                     );
                     summary.put("socialAutoShared", createdSocialCount > 0);
                     summary.put("socialPostsCreated", createdSocialCount);
                 }
             }
         }
+    }
+
+    private java.util.Set<Long> resolveJobSocialChannelIds(AiAutomationJobEntity job) {
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        if (job != null && job.inputPayload != null && job.inputPayload.get("socialChannelIds") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Number n) ids.add(n.longValue());
+                else if (o != null) {
+                    try { ids.add(Long.parseLong(String.valueOf(o).trim())); } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return ids;
+    }
+
+    private int computeOnPageSeoScore(PostEntity post, String md, String primaryKw, List<String> secondaryKws) {
+        int score = 0;
+        String kw = primaryKw != null ? primaryKw.trim().toLowerCase() : "";
+        String html = post.content != null ? post.content.toLowerCase() : "";
+        String mdLower = md != null ? md.toLowerCase() : "";
+        if (post.metaTitle != null && post.metaTitle.length() >= 30 && post.metaTitle.length() <= 68) score += 12;
+        if (post.metaDescription != null && post.metaDescription.length() >= 100 && post.metaDescription.length() <= 165) score += 12;
+        if (post.slug != null && post.slug.length() <= 72) score += 8;
+        if (!kw.isEmpty() && post.title != null && post.title.toLowerCase().contains(kw)) score += 10;
+        if (!kw.isEmpty() && mdLower.substring(0, Math.min(600, mdLower.length())).contains(kw)) score += 10;
+        int h2Count = html.split("<h2").length - 1;
+        if (h2Count >= 3) score += 10;
+        if (md != null && md.split("\\s+").length >= 700) score += 10;
+        if (post.image != null && !post.image.isBlank()) score += 8;
+        if (html.contains("/store/") || html.contains("/go/")) score += 10;
+        if (html.contains("faqpage") || html.contains("frequently asked")) score += 5;
+        if (secondaryKws != null && secondaryKws.size() >= 3) score += 5;
+        return Math.min(100, score);
     }
 
     private String ingestImageToMinio(String remoteUrl, String folder, String slugBase) {
@@ -867,7 +1216,7 @@ public class AiAutomationService {
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(remoteUrl.trim()))
-                    .timeout(Duration.ofSeconds(6))
+                    .timeout(Duration.ofSeconds(5))
                     .header("User-Agent", "Mozilla/5.0 (compatible; HeyGoodlyMediaBot/1.0)")
                     .GET()
                     .build();
@@ -1096,6 +1445,21 @@ public class AiAutomationService {
         body.put("affiliate_url", job.sourceUrl != null ? job.sourceUrl : "");
         body.put("source_url", job.sourceUrl != null ? job.sourceUrl : "");
         body.put("target_keyword", String.valueOf(job.inputPayload.getOrDefault("targetKeyword", "")));
+        if (job.inputPayload.get("secondaryKeywords") != null) {
+            body.put("secondary_keywords", String.valueOf(job.inputPayload.get("secondaryKeywords")));
+        }
+        if (job.inputPayload.get("searchIntent") != null) {
+            body.put("search_intent", String.valueOf(job.inputPayload.get("searchIntent")));
+        }
+        List<String> availableCatNames = categoryRepo.list("isActive = true").stream()
+                .map(c -> c.name)
+                .filter(n -> n != null && !n.isBlank())
+                .distinct()
+                .limit(30)
+                .toList();
+        if (!availableCatNames.isEmpty()) {
+            body.put("available_categories", availableCatNames);
+        }
         body.put("action_tag", actionTag);
         body.put("site_api_key", siteApiKey);
         body.put("callback_url", siteUrl + "/api/v1/webhooks/research-callback");
@@ -1107,13 +1471,15 @@ public class AiAutomationService {
         String effectivePublishMode = job.inputPayload != null && job.inputPayload.get("publishMode") != null
                 ? String.valueOf(job.inputPayload.get("publishMode")).toUpperCase()
                 : defaultMode.toUpperCase();
-        boolean includeSocial = "AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode);
+        boolean explicitAutoSocial = job.inputPayload != null && Boolean.TRUE.equals(job.inputPayload.get("autoCreateSocial"));
+        boolean includeSocial = "AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode) || explicitAutoSocial;
         List<String> selectedPlatforms = new ArrayList<>();
         if (includeSocial) {
-            java.util.Set<Long> configuredChannelIds = resolveConfiguredSocialChannelIds(ps);
-            boolean hasExplicitChannelConfig = ps.socialVoiceOverrides != null
-                    && ps.socialVoiceOverrides.containsKey("default_social_channel_ids");
-            java.util.Set<String> configuredPlatforms = resolveConfiguredSocialPlatforms(ps);
+            java.util.Set<Long> jobChannelIds = resolveJobSocialChannelIds(job);
+            java.util.Set<Long> configuredChannelIds = !jobChannelIds.isEmpty() ? jobChannelIds : resolveConfiguredSocialChannelIds(ps);
+            boolean hasExplicitChannelConfig = !jobChannelIds.isEmpty()
+                    || (ps.socialVoiceOverrides != null && ps.socialVoiceOverrides.containsKey("default_social_channel_ids"));
+            java.util.Set<String> configuredPlatforms = !jobChannelIds.isEmpty() ? java.util.Set.of() : resolveConfiguredSocialPlatforms(ps);
 
             selectedPlatforms = socialService.listChannels().stream()
                     .filter(ch -> "ACTIVE".equalsIgnoreCase(ch.status) && ch.platform != null && !ch.platform.isBlank())

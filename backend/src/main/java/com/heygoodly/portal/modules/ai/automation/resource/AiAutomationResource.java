@@ -56,6 +56,11 @@ public class AiAutomationResource {
         return ApiResponse.ok(service.checkBrandBatch(rows));
     }
 
+    @POST @Path("/suggest-keywords")
+    public ApiResponse<Map<String, Object>> suggestKeywords(AiAutomationService.SuggestKeywordsRequest req) {
+        return ApiResponse.ok(service.suggestSeoKeywords(req));
+    }
+
     @POST @Path("/import-sheet")
     public ApiResponse<Map<String, String>> importGoogleSheet(Map<String, String> req) {
         String url = req != null ? req.get("sheetUrl") : null;
