@@ -44,6 +44,7 @@ public class SocialAdminResource {
     public record DirectOAuthUrlRequest(String origin) {}
     @RegisterForReflection
     public record ConfirmConnectRequest(String sessionId, List<String> externalIds) {}
+    public record ConnectIgTokenRequest(String directAppId, String accessToken, String igAccountId) {}
     @RegisterForReflection
     public record ReplyCommentRequest(String message) {}
     @RegisterForReflection
@@ -192,6 +193,16 @@ public class SocialAdminResource {
         List<SocialChannelEntity> saved = directOAuthService.confirmConnectAccounts(
                 req != null ? req.sessionId() : null,
                 req != null ? req.externalIds() : List.of()
+        );
+        return ApiResponse.ok(saved.stream().map(socialService::sanitizeChannelForView).toList());
+    }
+
+    @POST @Path("/direct/connect-ig-token")
+    public ApiResponse<List<SocialChannelEntity>> connectInstagramByToken(ConnectIgTokenRequest req) {
+        List<SocialChannelEntity> saved = directOAuthService.connectInstagramByToken(
+                req != null ? req.directAppId() : null,
+                req != null ? req.accessToken() : null,
+                req != null ? req.igAccountId() : null
         );
         return ApiResponse.ok(saved.stream().map(socialService::sanitizeChannelForView).toList());
     }

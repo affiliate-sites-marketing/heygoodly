@@ -18,6 +18,7 @@ export interface DirectAppItem {
   name: string;
   platform: 'facebook' | 'instagram-standalone' | 'threads' | 'tiktok' | string;
   appId: string;
+  configId?: string;
   hasSecret: boolean;
   active: boolean;
   createdAt?: string;
@@ -61,8 +62,15 @@ export default function DirectSocialAppsPanel({ isVi, channels, onNotify, onChan
   const [platform, setPlatform] = useState<'facebook' | 'instagram-standalone' | 'threads' | 'tiktok'>('facebook');
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
+  const [configId, setConfigId] = useState('');
   const [saving, setSaving] = useState(false);
   const [connectingAppId, setConnectingAppId] = useState<string | null>(null);
+
+  // Direct IG Token Modal (Meta 2026 Unified Login -> 2. Tạo mã truy cập)
+  const [igTokenApp, setIgTokenApp] = useState<DirectAppItem | null>(null);
+  const [igTokenValue, setIgTokenValue] = useState('');
+  const [igAccountIdHint, setIgAccountIdHint] = useState('');
+  const [connectingIgToken, setConnectingIgToken] = useState(false);
 
   // Page/IG Picker Modal state
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
@@ -130,18 +138,51 @@ export default function DirectSocialAppsPanel({ isVi, channels, onNotify, onChan
         platform,
         appId: appId.trim(),
         appSecret: appSecret.trim(),
+        configId: configId.trim() || undefined,
       });
       setName('');
       setAppId('');
       setAppSecret('');
+      setConfigId('');
       setShowForm(false);
       await loadApps();
-      onNotify(isVi ? 'Đã lưu App (mã hóa AES-256) — bấm "Kết nối Page/IG" ngay!' : 'Direct App saved securely!');
+      onNotify(isVi ? 'Đã lưu App (mã hóa AES-256) — bấm "Kết nối Kênh" ngay!' : 'Direct App saved securely!');
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       onNotify(msg || (isVi ? 'Lưu App thất bại.' : 'Failed to save app.'), 'err');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleConnectIgByToken(e: FormEvent) {
+    e.preventDefault();
+    if (!igTokenApp || !igTokenValue.trim()) {
+      onNotify(isVi ? 'Vui lòng dán Mã truy cập (Access Token) Instagram.' : 'Please paste the Instagram Access Token.', 'err');
+      return;
+    }
+    setConnectingIgToken(true);
+    try {
+      const res = await apiClient.post('/api/v1/admin/social/direct/connect-ig-token', {
+        directAppId: igTokenApp.id,
+        accessToken: igTokenValue.trim(),
+        igAccountId: igAccountIdHint.trim() || undefined,
+      });
+      const list = Array.isArray(res.data?.data) ? res.data.data : [];
+      setIgTokenApp(null);
+      setIgTokenValue('');
+      setIgAccountIdHint('');
+      await onChannelsConnected();
+      onNotify(
+        isVi
+          ? `Đã kết nối thành công ${list.length} kênh Instagram trực tiếp qua Token!`
+          : `Connected ${list.length} Instagram channel(s) via Token!`
+      );
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify(msg || (isVi ? 'Không kết nối được Instagram bằng Token này.' : 'Failed to connect Instagram token.'), 'err');
+    } finally {
+      setConnectingIgToken(false);
     }
   }
 
@@ -315,6 +356,22 @@ export default function DirectSocialAppsPanel({ isVi, channels, onNotify, onChan
             </div>
           </div>
 
+          {(platform === 'instagram-standalone' || platform === 'facebook') && (
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                {isVi
+                  ? 'ID cấu hình Unified Login (Config ID — BẮT BUỘC cho Meta App mới tạo cho IG)'
+                  : 'Unified Login Configuration ID (required for new Meta IG apps)'}
+              </label>
+              <input
+                value={configId}
+                onChange={(e) => setConfigId(e.target.value)}
+                placeholder="VD: 1489922525867630 (lấy trong API setup with Unified login -> Mục 1)"
+                className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-mono text-slate-900"
+              />
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="text-[11px] text-slate-600 flex items-center gap-1.5 flex-wrap">
               <span className="font-bold">{isVi ? 'Redirect URI:' : 'Redirect URI:'}</span>
@@ -442,10 +499,85 @@ export default function DirectSocialAppsPanel({ isVi, channels, onNotify, onChan
                 >
                   <Copy size={11} /> URI
                 </button>
+                {app.platform === 'instagram-standalone' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIgTokenApp(app);
+                      setIgTokenValue('');
+                      setIgAccountIdHint('');
+                    }}
+                    title={isVi ? 'Dán trực tiếp Mã truy cập IG (từ mục 2. Tạo mã truy cập trên Meta)' : 'Paste IG Access Token directly'}
+                    className="h-8 px-2.5 rounded-lg border border-pink-200 bg-pink-50 hover:bg-pink-100 text-[11px] font-bold text-pink-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <KeyRound size={11} /> Token
+                  </button>
+                )}
               </div>
             </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Direct IG Token Modal */}
+      {igTokenApp && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleConnectIgByToken} className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <h4 className="text-sm font-black text-slate-900">
+                  {isVi ? `Kết nối Instagram trực tiếp bằng Token (${igTokenApp.name})` : `Connect Instagram via Token (${igTokenApp.name})`}
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isVi
+                    ? 'Lấy Token trong Meta Developers → API Instagram → API setup with Unified login → Mục 2 (Tạo mã truy cập). Không cần OAuth, không cần gắn IG vào Facebook Page.'
+                    : 'Paste the Access Token from Meta Developers → API setup with Unified login → Step 2.'}
+                </p>
+              </div>
+              <button type="button" onClick={() => setIgTokenApp(null)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                  {isVi ? 'Mã truy cập Instagram (Access Token) *' : 'Instagram Access Token *'}
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={igTokenValue}
+                  onChange={(e) => setIgTokenValue(e.target.value)}
+                  placeholder="EAA... hoặc IGAA..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                  {isVi ? 'ID Tài khoản Instagram (tùy chọn — vd: 17841439668655648)' : 'Instagram Account ID (optional)'}
+                </label>
+                <input
+                  value={igAccountIdHint}
+                  onChange={(e) => setIgAccountIdHint(e.target.value)}
+                  placeholder="Để trống để hệ thống tự nhận diện, hoặc dán ID 1784..."
+                  className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setIgTokenApp(null)} className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer">
+                {isVi ? 'Hủy' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={connectingIgToken}
+                className="px-4 py-2 rounded-xl text-xs font-black bg-pink-600 hover:bg-pink-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {connectingIgToken ? (isVi ? 'Đang xác thực...' : 'Connecting...') : (isVi ? 'Kết nối Instagram ngay' : 'Connect Instagram')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

@@ -33,9 +33,10 @@ public class DirectSocialAppService {
     public record StoredDirectApp(
             String id,
             String name,
-            String platform, // facebook | instagram-standalone
+            String platform, // facebook | instagram-standalone | threads | tiktok
             String appId,
             String encryptedAppSecret,
+            String configId, // Optional Meta Unified Login configuration ID (2026+)
             boolean active,
             String createdAt
     ) {}
@@ -46,6 +47,7 @@ public class DirectSocialAppService {
             String name,
             String platform,
             String appId,
+            String configId,
             boolean hasSecret,
             boolean active,
             String createdAt
@@ -57,7 +59,8 @@ public class DirectSocialAppService {
             String name,
             String platform,
             String appId,
-            String appSecret
+            String appSecret,
+            String configId
     ) {}
 
     private final SystemSettingRepository settingRepo;
@@ -96,6 +99,7 @@ public class DirectSocialAppService {
         }
         String platform = normalizePlatform(req.platform());
         String appId = req.appId().trim();
+        String configId = req.configId() != null ? req.configId().trim() : "";
         String name = (req.name() != null && !req.name().isBlank())
                 ? req.name().trim()
                 : platformPrefix(platform) + appId.substring(0, Math.min(6, appId.length()));
@@ -119,7 +123,9 @@ public class DirectSocialAppService {
                         throw new AppException(Response.Status.BAD_REQUEST, "APP_SECRET_REQUIRED", "Vui lòng nhập App Secret.");
                     }
                     StoredDirectApp updated = new StoredDirectApp(
-                            cur.id(), name, platform, appId, encSecret, true, cur.createdAt()
+                            cur.id(), name, platform, appId, encSecret,
+                            !configId.isBlank() ? configId : cur.configId(),
+                            true, cur.createdAt()
                     );
                     list.set(i, updated);
                     writeStored(list);
@@ -137,6 +143,7 @@ public class DirectSocialAppService {
                 platform,
                 appId,
                 crypto.encrypt(req.appSecret().trim()),
+                configId.isBlank() ? null : configId,
                 true,
                 Instant.now().toString()
         );
@@ -160,6 +167,7 @@ public class DirectSocialAppService {
                 a.name(),
                 a.platform(),
                 a.appId(),
+                a.configId(),
                 a.encryptedAppSecret() != null && !a.encryptedAppSecret().isBlank(),
                 a.active(),
                 a.createdAt()

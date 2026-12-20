@@ -105,7 +105,17 @@ public class DirectSocialOAuthService {
         stateStore.put(state, new OAuthStateEntry(app.id(), platform, redirectUri, Instant.now().plusSeconds(600)));
 
         String oauthUrl;
-        if ("instagram-standalone".equals(platform)) {
+        String cfgId = app.configId() != null ? app.configId().trim() : "";
+        if (!cfgId.isBlank() && ("instagram-standalone".equals(platform) || "facebook".equals(platform))) {
+            // Meta 2026 Unified Login (Facebook Login for Business with config_id -> SUAT never-expiring token)
+            oauthUrl = "https://www.facebook.com/" + GRAPH_VERSION + "/dialog/oauth"
+                    + "?client_id=" + enc(app.appId())
+                    + "&redirect_uri=" + enc(redirectUri)
+                    + "&config_id=" + enc(cfgId)
+                    + "&response_type=code"
+                    + "&override_default_response_type=true"
+                    + "&state=" + enc(state);
+        } else if ("instagram-standalone".equals(platform)) {
             String scopes = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments";
             oauthUrl = "https://www.instagram.com/oauth/authorize"
                     + "?client_id=" + enc(app.appId())
@@ -170,12 +180,15 @@ public class DirectSocialOAuthService {
         }
 
         try {
-            List<PendingAccountInternal> accounts = switch (entry.platform()) {
-                case "instagram-standalone" -> exchangeInstagramStandalone(app.appId(), appSecret, entry.redirectUri(), code);
-                case "threads" -> exchangeThreads(app.appId(), appSecret, entry.redirectUri(), code);
-                case "tiktok" -> exchangeTikTok(app.appId(), appSecret, entry.redirectUri(), code);
-                default -> exchangeFacebookPagesAndIg(app.appId(), appSecret, entry.redirectUri(), code);
-            };
+            String cfgId = app.configId() != null ? app.configId().trim() : "";
+            List<PendingAccountInternal> accounts = (!cfgId.isBlank() && ("instagram-standalone".equals(entry.platform()) || "facebook".equals(entry.platform())))
+                    ? exchangeMetaUnifiedLogin(app.appId(), appSecret, entry.redirectUri(), code)
+                    : switch (entry.platform()) {
+                        case "instagram-standalone" -> exchangeInstagramStandalone(app.appId(), appSecret, entry.redirectUri(), code);
+                        case "threads" -> exchangeThreads(app.appId(), appSecret, entry.redirectUri(), code);
+                        case "tiktok" -> exchangeTikTok(app.appId(), appSecret, entry.redirectUri(), code);
+                        default -> exchangeFacebookPagesAndIg(app.appId(), appSecret, entry.redirectUri(), code);
+                    };
 
             if (accounts.isEmpty()) {
                 return buildPopupResultHtml(false, null,
@@ -249,6 +262,213 @@ public class DirectSocialOAuthService {
         }
         pendingSessions.remove(sessionId);
         return saved;
+    }
+
+    /**
+     * Direct 1-click Instagram connection using a System User / IG Access Token generated from Meta Developers
+     * ("2. Tạo mã truy cập" in API setup with Unified login) — zero OAuth friction, works without linking IG to a FB Page.
+     */
+    @Transactional
+    public List<SocialChannelEntity> connectInstagramByToken(String directAppId, String rawToken, String igAccountIdHint) {
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "TOKEN_REQUIRED", "Vui lòng dán Mã truy cập (Access Token) Instagram.");
+        }
+        String token = rawToken.trim();
+        List<PendingAccountInternal> discovered = new ArrayList<>();
+
+        try {
+            // 1. Try direct IG Account ID if user pasted it
+            if (igAccountIdHint != null && !igAccountIdHint.isBlank()) {
+                String id = igAccountIdHint.trim();
+                JsonNode ig = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/" + enc(id)
+                        + "?fields=" + enc("id,username,name,profile_picture_url") + "&access_token=" + enc(token));
+                String resolvedId = ig.path("id").asText("");
+                if (!resolvedId.isBlank()) {
+                    String uname = ig.path("username").asText("");
+                    String name = ig.path("name").asText(uname.isBlank() ? "Instagram " + resolvedId : uname);
+                    discovered.add(new PendingAccountInternal(
+                            resolvedId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                            ig.path("profile_picture_url").asText(null), token, null, false
+                    ));
+                }
+            }
+
+            // 2. Try graph.instagram.com/me (IGAA... tokens)
+            if (discovered.isEmpty()) {
+                try {
+                    JsonNode me = getJson("https://graph.instagram.com/" + GRAPH_VERSION + "/me?fields="
+                            + enc("id,user_id,username,name,profile_picture_url") + "&access_token=" + enc(token));
+                    String igId = me.path("user_id").asText(me.path("id").asText(""));
+                    if (!igId.isBlank()) {
+                        String uname = me.path("username").asText("");
+                        String name = me.path("name").asText(uname.isBlank() ? "Instagram" : uname);
+                        discovered.add(new PendingAccountInternal(
+                                igId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                                me.path("profile_picture_url").asText(null), token, null, true
+                        ));
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            // 3. Try graph.facebook.com debug_token granular_scopes (SUAT Unified Login tokens EAA...)
+            if (discovered.isEmpty() && directAppId != null && !directAppId.isBlank()) {
+                DirectSocialAppService.StoredDirectApp app = appService.findById(directAppId).orElse(null);
+                if (app != null) {
+                    String secret = appService.decryptSecret(app);
+                    if (!secret.isBlank()) {
+                        discovered.addAll(discoverUnifiedIgAccounts(app.appId(), secret, token));
+                    }
+                }
+            }
+
+            // 4. Fallback: graph.facebook.com/me/accounts -> linked instagram_business_account
+            if (discovered.isEmpty()) {
+                try {
+                    JsonNode pages = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/me/accounts?fields="
+                            + enc("id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}")
+                            + "&limit=100&access_token=" + enc(token));
+                    JsonNode data = pages.path("data");
+                    if (data.isArray()) {
+                        for (JsonNode p : data) {
+                            JsonNode ig = p.path("instagram_business_account");
+                            String igId = ig.path("id").asText("");
+                            if (!igId.isBlank()) {
+                                String uname = ig.path("username").asText("");
+                                String name = ig.path("name").asText(uname.isBlank() ? p.path("name").asText("Instagram") : uname);
+                                String pageToken = p.path("access_token").asText(token);
+                                discovered.add(new PendingAccountInternal(
+                                        igId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                                        ig.path("profile_picture_url").asText(null), pageToken, null, false
+                                ));
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception e) {
+            throw new AppException(Response.Status.BAD_REQUEST, "IG_TOKEN_INVALID",
+                    "Không xác thực được Mã truy cập Instagram: " + e.getMessage());
+        }
+
+        if (discovered.isEmpty()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "NO_IG_FOUND",
+                    "Không tìm thấy tài khoản Instagram nào từ Token này. Hãy thử điền thêm ID tài khoản Instagram (vd: 1784...) hoặc kiểm tra lại quyền token.");
+        }
+
+        SocialConnectionEntity conn = ensureConnectionExists();
+        List<SocialChannelEntity> saved = new ArrayList<>();
+        for (PendingAccountInternal acc : discovered) {
+            SocialChannelEntity ch = channelRepo.findByExternalId(conn.id, acc.externalId()).orElseGet(SocialChannelEntity::new);
+            ch.connectionId = conn.id;
+            ch.externalId = acc.externalId();
+            ch.platform = "instagram";
+            ch.name = acc.name();
+            ch.handle = acc.handle();
+            ch.avatarUrl = acc.avatarUrl();
+            ch.status = "ACTIVE";
+            ch.active = true;
+
+            Map<String, Object> settings = ch.platformSettings != null
+                    ? new LinkedHashMap<>(ch.platformSettings)
+                    : new LinkedHashMap<>();
+            settings.put("_provider", PROVIDER_DIRECT_META);
+            if (directAppId != null && !directAppId.isBlank()) {
+                settings.put("_directAppId", directAppId);
+            }
+            settings.put("_encToken", crypto.encrypt(acc.accessToken()));
+            settings.put("_igStandalone", acc.igStandalone());
+            settings.put("_tokenUpdatedAt", Instant.now().toString());
+            ch.platformSettings = settings;
+            if (ch.id == null) channelRepo.persist(ch);
+            saved.add(ch);
+        }
+        return saved;
+    }
+
+    private List<PendingAccountInternal> exchangeMetaUnifiedLogin(String appId, String appSecret, String redirectUri, String code) throws Exception {
+        String tokenUrl = "https://graph.facebook.com/" + GRAPH_VERSION + "/oauth/access_token"
+                + "?client_id=" + enc(appId)
+                + "&redirect_uri=" + enc(redirectUri)
+                + "&client_secret=" + enc(appSecret)
+                + "&code=" + enc(code);
+        JsonNode tokenJson = getJson(tokenUrl);
+        String accessToken = tokenJson.path("access_token").asText("");
+        if (accessToken.isBlank()) {
+            throw new IllegalStateException("Meta Unified Login did not return access_token");
+        }
+
+        List<PendingAccountInternal> out = new ArrayList<>(discoverUnifiedIgAccounts(appId, appSecret, accessToken));
+
+        // Also check me/accounts in case pages + linked IGs were granted
+        try {
+            JsonNode pagesJson = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/me/accounts?fields="
+                    + enc("id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}")
+                    + "&limit=100&access_token=" + enc(accessToken));
+            JsonNode data = pagesJson.path("data");
+            if (data.isArray()) {
+                java.util.Set<String> seen = new java.util.HashSet<>();
+                for (PendingAccountInternal existing : out) seen.add(existing.externalId());
+                for (JsonNode p : data) {
+                    JsonNode ig = p.path("instagram_business_account");
+                    String igId = ig.path("id").asText("");
+                    if (!igId.isBlank() && seen.add(igId)) {
+                        String uname = ig.path("username").asText("");
+                        String name = ig.path("name").asText(uname.isBlank() ? p.path("name").asText("Instagram") : uname);
+                        out.add(new PendingAccountInternal(
+                                igId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                                ig.path("profile_picture_url").asText(null),
+                                p.path("access_token").asText(accessToken), null, false
+                        ));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private List<PendingAccountInternal> discoverUnifiedIgAccounts(String appId, String appSecret, String userOrSuatToken) {
+        List<PendingAccountInternal> out = new ArrayList<>();
+        try {
+            String appToken = appId + "|" + appSecret;
+            JsonNode dbg = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/debug_token?input_token="
+                    + enc(userOrSuatToken) + "&access_token=" + enc(appToken));
+            JsonNode gran = dbg.path("data").path("granular_scopes");
+            java.util.Set<String> igIds = new java.util.LinkedHashSet<>();
+            if (gran.isArray()) {
+                for (JsonNode g : gran) {
+                    String scope = g.path("scope").asText("");
+                    if (scope.startsWith("instagram_")) {
+                        JsonNode tids = g.path("target_ids");
+                        if (tids.isArray()) {
+                            for (JsonNode tid : tids) {
+                                String id = tid.asText("").trim();
+                                if (!id.isBlank()) igIds.add(id);
+                            }
+                        }
+                    }
+                }
+            }
+            for (String igId : igIds) {
+                try {
+                    JsonNode ig = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/" + enc(igId)
+                            + "?fields=" + enc("id,username,name,profile_picture_url")
+                            + "&access_token=" + enc(userOrSuatToken));
+                    String resolvedId = ig.path("id").asText(igId);
+                    String uname = ig.path("username").asText("");
+                    String name = ig.path("name").asText(uname.isBlank() ? "Instagram " + resolvedId : uname);
+                    out.add(new PendingAccountInternal(
+                            resolvedId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                            ig.path("profile_picture_url").asText(null), userOrSuatToken, null, false
+                    ));
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
     }
 
     private SocialConnectionEntity ensureConnectionExists() {
