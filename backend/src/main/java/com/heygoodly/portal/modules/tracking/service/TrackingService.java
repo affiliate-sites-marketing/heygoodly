@@ -1,7 +1,15 @@
 package com.heygoodly.portal.modules.tracking.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.offer.entity.OfferEntity;
+import com.heygoodly.portal.modules.offer.repository.OfferRepository;
+import com.heygoodly.portal.modules.setting.entity.SystemSettingEntity;
+import com.heygoodly.portal.modules.setting.repository.SystemSettingRepository;
 import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
+import com.heygoodly.portal.modules.store.entity.StoreEntity;
+import com.heygoodly.portal.modules.store.repository.StoreRepository;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateTrackingClickEntity;
@@ -18,23 +26,29 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @ApplicationScoped
 public class TrackingService {
 
+    public static final String PIXEL_CATEGORY_MAP_KEY = "ad_pixel_category_map";
+    private static final Pattern LANDING_CAT_PATTERN = Pattern.compile("[?&]_hg_cat=(\\d+)");
+
     public record PixelDto(
             Long id, String platform, String name, String pixelId, String testEventCode,
-            String scope, Long storeId, String filterMode, String clickEventName,
+            String scope, Long storeId, List<Long> categoryIds, String filterMode, String clickEventName,
             String conversionEventName, boolean active, Instant createdAt
     ) {}
 
     public record PixelRequest(
             String platform, String name, String pixelId, String accessToken, String testEventCode,
-            String scope, Long storeId, String filterMode, String clickEventName,
+            String scope, Long storeId, List<Long> categoryIds, String filterMode, String clickEventName,
             String conversionEventName, boolean active
     ) {}
 
@@ -53,6 +67,10 @@ public class TrackingService {
     private final AdPixelRepository pixelRepo;
     private final AffiliateTrackingClickRepository clickRepo;
     private final AffiliateConversionRepository conversionRepo;
+    private final StoreRepository storeRepo;
+    private final OfferRepository offerRepo;
+    private final SystemSettingRepository settingRepo;
+    private final ObjectMapper objectMapper;
     private final MetaCapiClient metaCapiClient;
     private final TikTokEapiClient tikTokEapiClient;
     private final Instance<SocialAttributionPort> socialAttribution;
@@ -65,6 +83,10 @@ public class TrackingService {
             AdPixelRepository pixelRepo,
             AffiliateTrackingClickRepository clickRepo,
             AffiliateConversionRepository conversionRepo,
+            StoreRepository storeRepo,
+            OfferRepository offerRepo,
+            SystemSettingRepository settingRepo,
+            ObjectMapper objectMapper,
             MetaCapiClient metaCapiClient,
             TikTokEapiClient tikTokEapiClient,
             Instance<SocialAttributionPort> socialAttribution,
@@ -75,6 +97,10 @@ public class TrackingService {
         this.pixelRepo = pixelRepo;
         this.clickRepo = clickRepo;
         this.conversionRepo = conversionRepo;
+        this.storeRepo = storeRepo;
+        this.offerRepo = offerRepo;
+        this.settingRepo = settingRepo;
+        this.objectMapper = objectMapper;
         this.metaCapiClient = metaCapiClient;
         this.tikTokEapiClient = tikTokEapiClient;
         this.socialAttribution = socialAttribution;
@@ -90,6 +116,28 @@ public class TrackingService {
             String utmContent, String fbclid, String fbc, String fbp, String ttclid,
             String clientIp, String userAgent, String landingUrl
     ) {
+        return recordViewOrClick(
+                socialPostId, storeId, offerId, null, sourceDomain,
+                isLandingPage, utmSource, utmMedium, utmCampaign,
+                utmContent, fbclid, fbc, fbp, ttclid,
+                clientIp, userAgent, landingUrl
+        );
+    }
+
+    @Transactional
+    public String recordViewOrClick(
+            Long socialPostId, Long storeId, Long offerId, Long explicitCategoryId, String sourceDomain,
+            boolean isLandingPage, String utmSource, String utmMedium, String utmCampaign,
+            String utmContent, String fbclid, String fbc, String fbp, String ttclid,
+            String clientIp, String userAgent, String landingUrl
+    ) {
+        Long resolvedCategoryId = resolveCategoryId(storeId, offerId, explicitCategoryId, landingUrl);
+        String persistedLandingUrl = landingUrl;
+        if (storeId == null && resolvedCategoryId != null && persistedLandingUrl != null && !persistedLandingUrl.isBlank()
+                && !persistedLandingUrl.contains("_hg_cat=")) {
+            persistedLandingUrl = persistedLandingUrl + (persistedLandingUrl.contains("?") ? "&" : "?") + "_hg_cat=" + resolvedCategoryId;
+        }
+
         String clickId = "clk_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
         AffiliateTrackingClickEntity click = new AffiliateTrackingClickEntity();
         click.clickId = clickId;
@@ -109,21 +157,20 @@ public class TrackingService {
         click.ttclid = ttclid;
         click.clientIp = clientIp;
         click.userAgent = userAgent;
-        click.landingUrl = landingUrl;
+        click.landingUrl = persistedLandingUrl;
         clickRepo.persist(click);
 
         if (socialPostId != null && socialAttribution.isResolvable()) {
             socialAttribution.get().incrementClick(socialPostId);
         }
 
-        // Async fire click/view CAPI event (e.g. ViewContent / PageView) when ad attribution signals exist
+        // Async fire click/view CAPI event routed to matching STORE -> CATEGORY -> GLOBAL pixel
         boolean hasMetaSignal = (fbclid != null && !fbclid.isBlank()) || (fbc != null && !fbc.isBlank()) || (fbp != null && !fbp.isBlank());
         boolean hasTikTokSignal = ttclid != null && !ttclid.isBlank();
         if (hasMetaSignal || hasTikTokSignal) {
             String targetPlatform = hasTikTokSignal ? "TIKTOK" : "META";
-            List<AdPixelEntity> activePixels = pixelRepo.listActiveByPlatform(targetPlatform);
-            if (!activePixels.isEmpty()) {
-                AdPixelEntity pixel = activePixels.getFirst();
+            AdPixelEntity pixel = resolveBestPixel(targetPlatform, storeId, resolvedCategoryId);
+            if (pixel != null) {
                 String eventName = (pixel.clickEventName != null && !pixel.clickEventName.isBlank())
                         ? pixel.clickEventName
                         : "ViewContent";
@@ -267,18 +314,23 @@ public class TrackingService {
         }
         p.testEventCode = req.testEventCode();
         p.scope = req.scope() != null ? req.scope().toUpperCase() : "GLOBAL";
-        p.storeId = req.storeId();
+        p.storeId = "STORE".equals(p.scope) ? req.storeId() : null;
         p.filterMode = req.filterMode() != null ? req.filterMode().toUpperCase() : "ALL_CLICK_ID";
         p.clickEventName = req.clickEventName() != null && !req.clickEventName().isBlank() ? req.clickEventName() : "ViewContent";
         p.conversionEventName = req.conversionEventName() != null && !req.conversionEventName().isBlank() ? req.conversionEventName() : "Purchase";
         p.active = req.active();
-        if (id == null) pixelRepo.persist(p);
+        if (id == null) {
+            pixelRepo.persist(p);
+            pixelRepo.flush();
+        }
+        savePixelCategoryIds(p.id, "CATEGORY".equals(p.scope) ? req.categoryIds() : List.of());
         return toPixelDto(p);
     }
 
     @Transactional
     public void deletePixel(Long id) {
         pixelRepo.deleteById(id);
+        savePixelCategoryIds(id, List.of());
     }
 
     public List<AffiliateTrackingClickEntity> listClicks(int page, int size) {
@@ -302,15 +354,74 @@ public class TrackingService {
         );
     }
 
+    public List<AdPixelEntity> resolvePixelsForContext(String platform, Long storeId, Long categoryId) {
+        List<AdPixelEntity> active = pixelRepo.listActiveByPlatform(platform);
+        if (active.isEmpty()) return List.of();
+
+        if (storeId != null) {
+            List<AdPixelEntity> storeMatches = active.stream()
+                    .filter(p -> "STORE".equalsIgnoreCase(p.scope) && storeId.equals(p.storeId))
+                    .toList();
+            if (!storeMatches.isEmpty()) return storeMatches;
+        }
+
+        if (categoryId != null) {
+            Map<Long, List<Long>> catMap = readPixelCategoryMap();
+            List<AdPixelEntity> catMatches = active.stream()
+                    .filter(p -> "CATEGORY".equalsIgnoreCase(p.scope)
+                            && catMap.getOrDefault(p.id, List.of()).contains(categoryId))
+                    .toList();
+            if (!catMatches.isEmpty()) return catMatches;
+        }
+
+        return active.stream()
+                .filter(p -> p.scope == null || "GLOBAL".equalsIgnoreCase(p.scope))
+                .toList();
+    }
+
+    public AdPixelEntity resolveBestPixel(String platform, Long storeId, Long categoryId) {
+        List<AdPixelEntity> matched = resolvePixelsForContext(platform, storeId, categoryId);
+        return matched.isEmpty() ? null : matched.getFirst();
+    }
+
+    private Long resolveCategoryId(Long storeId, Long offerId, Long explicitCategoryId, String landingUrl) {
+        if (explicitCategoryId != null && explicitCategoryId > 0) {
+            return explicitCategoryId;
+        }
+        Long resolvedStoreId = storeId;
+        if (resolvedStoreId == null && offerId != null) {
+            OfferEntity offer = offerRepo.findById(offerId);
+            if (offer != null) resolvedStoreId = offer.storeId;
+        }
+        if (resolvedStoreId != null) {
+            StoreEntity store = storeRepo.findById(resolvedStoreId);
+            if (store != null && store.categoryId != null) {
+                return store.categoryId;
+            }
+        }
+        if (landingUrl != null && !landingUrl.isBlank()) {
+            Matcher m = LANDING_CAT_PATTERN.matcher(landingUrl);
+            if (m.find()) {
+                try {
+                    return Long.parseLong(m.group(1));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
     private void dispatchConversionCapi(AffiliateConversionEntity conv, AffiliateTrackingClickEntity click) {
         String platform = click != null && click.platform != null ? click.platform : "META";
-        List<AdPixelEntity> pixels = pixelRepo.listActiveByPlatform(platform);
-        if (pixels.isEmpty()) {
+        Long storeId = click != null ? click.storeId : null;
+        Long offerId = click != null ? click.offerId : null;
+        Long categoryId = resolveCategoryId(storeId, offerId, null, click != null ? click.landingUrl : null);
+        AdPixelEntity pixel = resolveBestPixel(platform, storeId, categoryId);
+        if (pixel == null) {
             conv.capiStatus = "SKIPPED";
-            conv.capiResponse = "No active " + platform + " pixel configured";
+            conv.capiResponse = "No matching " + platform + " pixel for store=" + storeId + ", category=" + categoryId;
             return;
         }
-        AdPixelEntity pixel = pixels.getFirst();
         String eventId = conv.network + "_" + conv.orderId;
         String url = click != null && click.landingUrl != null ? click.landingUrl : siteUrl;
         String ip = click != null ? click.clientIp : null;
@@ -321,8 +432,68 @@ public class TrackingService {
                 : metaCapiClient.sendEvent(pixel, pixel.conversionEventName, eventId, url, ip, ua, click != null ? click.fbc : null, click != null ? click.fbp : null, conv.payout, conv.currency);
 
         conv.capiStatus = res.ok() ? "SENT" : "FAILED";
-        conv.capiResponse = res.body() != null ? res.body().substring(0, Math.min(500, res.body().length())) : "HTTP " + res.httpStatus();
+        String bodyText = res.body() != null ? res.body() : "HTTP " + res.httpStatus();
+        String tagged = "[Pixel: " + pixel.name + " (" + pixel.scope + ")] " + bodyText;
+        conv.capiResponse = tagged.substring(0, Math.min(500, tagged.length()));
         conv.sentAt = Instant.now();
+    }
+
+    private Map<Long, List<Long>> readPixelCategoryMap() {
+        try {
+            Optional<SystemSettingEntity> opt = settingRepo.findByKey(PIXEL_CATEGORY_MAP_KEY);
+            if (opt.isEmpty() || opt.get().settingValue == null || opt.get().settingValue.isBlank()) {
+                return Map.of();
+            }
+            Map<String, List<Long>> raw = objectMapper.readValue(
+                    opt.get().settingValue, new TypeReference<Map<String, List<Long>>>() {});
+            Map<Long, List<Long>> out = new LinkedHashMap<>();
+            if (raw != null) {
+                for (Map.Entry<String, List<Long>> e : raw.entrySet()) {
+                    try {
+                        out.put(Long.parseLong(e.getKey()), e.getValue() != null ? e.getValue() : List.of());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    private void savePixelCategoryIds(Long pixelId, List<Long> categoryIds) {
+        if (pixelId == null) return;
+        try {
+            Map<Long, List<Long>> current = new LinkedHashMap<>(readPixelCategoryMap());
+            List<Long> clean = categoryIds == null ? List.of() : categoryIds.stream()
+                    .filter(id -> id != null && id > 0)
+                    .distinct()
+                    .toList();
+            if (clean.isEmpty()) {
+                current.remove(pixelId);
+            } else {
+                current.put(pixelId, clean);
+            }
+            Map<String, List<Long>> serialized = new LinkedHashMap<>();
+            for (Map.Entry<Long, List<Long>> e : current.entrySet()) {
+                serialized.put(String.valueOf(e.getKey()), e.getValue());
+            }
+            String json = objectMapper.writeValueAsString(serialized);
+            Optional<SystemSettingEntity> opt = settingRepo.findByKey(PIXEL_CATEGORY_MAP_KEY);
+            Instant now = Instant.now();
+            if (opt.isPresent()) {
+                opt.get().settingValue = json;
+                opt.get().updatedAt = now;
+            } else if (!serialized.isEmpty()) {
+                SystemSettingEntity s = new SystemSettingEntity();
+                s.settingKey = PIXEL_CATEGORY_MAP_KEY;
+                s.settingValue = json;
+                s.createdAt = now;
+                s.updatedAt = now;
+                settingRepo.persist(s);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private String detectPlatform(String fbclid, String ttclid, String utmSource) {
@@ -341,7 +512,10 @@ public class TrackingService {
     }
 
     private PixelDto toPixelDto(AdPixelEntity p) {
+        List<Long> catIds = "CATEGORY".equalsIgnoreCase(p.scope)
+                ? readPixelCategoryMap().getOrDefault(p.id, List.of())
+                : List.of();
         return new PixelDto(p.id, p.platform, p.name, p.pixelId, p.testEventCode,
-                p.scope, p.storeId, p.filterMode, p.clickEventName, p.conversionEventName, p.active, p.createdAt);
+                p.scope, p.storeId, catIds, p.filterMode, p.clickEventName, p.conversionEventName, p.active, p.createdAt);
     }
 }

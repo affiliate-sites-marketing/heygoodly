@@ -38,6 +38,8 @@ public class AdsRedirectLinkService {
             String platform,
             String utmCampaign,
             String utmContent,
+            Long categoryId,
+            String categoryName,
             long clicks,
             String createdAt
     ) {}
@@ -50,7 +52,9 @@ public class AdsRedirectLinkService {
             String mode,
             String platform,
             String utmCampaign,
-            String utmContent
+            String utmContent,
+            Long categoryId,
+            String categoryName
     ) {}
 
     private final SystemSettingRepository settingRepo;
@@ -103,6 +107,8 @@ public class AdsRedirectLinkService {
                 platform,
                 utmCampaign,
                 utmContent,
+                req.categoryId(),
+                req.categoryName() != null ? req.categoryName().trim() : "",
                 0L,
                 Instant.now().toString()
         );
@@ -139,6 +145,8 @@ public class AdsRedirectLinkService {
                         item.platform(),
                         item.utmCampaign(),
                         item.utmContent(),
+                        item.categoryId(),
+                        item.categoryName(),
                         item.clicks() + 1L,
                         item.createdAt()
                 );

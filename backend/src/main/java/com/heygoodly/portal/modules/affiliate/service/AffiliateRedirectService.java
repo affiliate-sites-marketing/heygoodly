@@ -31,6 +31,12 @@ public class AffiliateRedirectService {
             String sourceDomain
     ) {}
 
+    public record RedirectResolution(
+            String targetUrl,
+            Long storeId,
+            Long categoryId
+    ) {}
+
     @ConfigProperty(name = "app.affiliate.default-fallback-url", defaultValue = "https://heygoodly.com")
     String defaultFallbackUrl;
 
@@ -59,6 +65,13 @@ public class AffiliateRedirectService {
     public String resolveStoreRedirect(String slug, String xff, String ua, String ref,
                                        String src, String med, String camp, String term, String content,
                                        ClickAttribution attr) {
+        return resolveStoreRedirectDetailed(slug, xff, ua, ref, src, med, camp, term, content, attr).targetUrl();
+    }
+
+    @Transactional
+    public RedirectResolution resolveStoreRedirectDetailed(String slug, String xff, String ua, String ref,
+                                                           String src, String med, String camp, String term, String content,
+                                                           ClickAttribution attr) {
         // 1. Check custom Ads Redirect Links first (no Store required)
         AdsRedirectLinkService.AdsRedirectLinkDto customLink = adsRedirectLinkService
                 .findBySlugAndIncrementClick(slug)
@@ -70,10 +83,10 @@ public class AffiliateRedirectService {
             String effectiveContent = (content != null && !content.isBlank()) ? content : customLink.utmContent();
             String target = UrlUtils.normalizeExternalUrl(customLink.targetUrl());
             target = appendUtms(target, effectiveSrc, effectiveMed, effectiveCamp, term, effectiveContent);
-            String clickId = recordS2sClick(null, null, target, xff, ua, ref, effectiveSrc, effectiveMed, effectiveCamp, effectiveContent, attr);
+            String clickId = recordS2sClick(null, null, customLink.categoryId(), target, xff, ua, ref, effectiveSrc, effectiveMed, effectiveCamp, effectiveContent, attr);
             target = appendAffiliateSubId(target, clickId);
             logClick(null, null, target, xff, ua, ref, effectiveSrc, effectiveMed, effectiveCamp, term, effectiveContent, clickId);
-            return target;
+            return new RedirectResolution(target, null, customLink.categoryId());
         }
 
         // 2. Fallback to Store slug redirect
@@ -85,11 +98,12 @@ public class AffiliateRedirectService {
         target = appendUtms(target, src, med, camp, term, content);
         if (store != null) {
             store.afVisitCount = (store.afVisitCount == null ? 0L : store.afVisitCount) + 1L;
-            String clickId = recordS2sClick(store.id, null, target, xff, ua, ref, src, med, camp, content, attr);
+            String clickId = recordS2sClick(store.id, null, store.categoryId, target, xff, ua, ref, src, med, camp, content, attr);
             target = appendAffiliateSubId(target, clickId);
             logClick(store.id, null, target, xff, ua, ref, src, med, camp, term, content, clickId);
+            return new RedirectResolution(target, store.id, store.categoryId);
         }
-        return target;
+        return new RedirectResolution(target, null, null);
     }
 
     @Transactional
@@ -109,7 +123,7 @@ public class AffiliateRedirectService {
                 }
             }
             target = appendUtms(target, src, med, camp, term, content);
-            String clickId = recordS2sClick(offer.storeId, offer.id, target, xff, ua, ref, src, med, camp, content, attr);
+            String clickId = recordS2sClick(offer.storeId, offer.id, null, target, xff, ua, ref, src, med, camp, content, attr);
             target = appendAffiliateSubId(target, clickId);
             logClick(offer.storeId, offer.id, target, xff, ua, ref, src, med, camp, term, content, clickId);
         }
@@ -117,7 +131,7 @@ public class AffiliateRedirectService {
     }
 
     private String recordS2sClick(
-            Long storeId, Long offerId, String target, String xff, String ua, String ref,
+            Long storeId, Long offerId, Long categoryId, String target, String xff, String ua, String ref,
             String src, String med, String camp, String content, ClickAttribution attr
     ) {
         String ip = (xff != null && !xff.isBlank()) ? xff.split(",")[0].trim() : null;
@@ -125,6 +139,7 @@ public class AffiliateRedirectService {
                 attr != null ? attr.socialPostId() : null,
                 storeId,
                 offerId,
+                categoryId,
                 attr != null ? attr.sourceDomain() : null,
                 false,
                 src, med, camp, content,

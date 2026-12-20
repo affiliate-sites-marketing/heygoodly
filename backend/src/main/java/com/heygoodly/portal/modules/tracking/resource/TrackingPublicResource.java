@@ -26,7 +26,7 @@ import java.util.Map;
 public class TrackingPublicResource {
 
     public record ViewEventRequest(
-            Long socialPostId, Long storeId, Long offerId, String sourceDomain,
+            Long socialPostId, Long storeId, Long offerId, Long categoryId, String sourceDomain,
             boolean landingPage, String utmSource, String utmMedium, String utmCampaign,
             String utmContent, String fbclid, String fbc, String fbp, String ttclid, String landingUrl
     ) {}
@@ -48,7 +48,7 @@ public class TrackingPublicResource {
     ) {
         String ip = xff != null && !xff.isBlank() ? xff.split(",")[0].trim() : null;
         String clickId = trackingService.recordViewOrClick(
-                req.socialPostId(), req.storeId(), req.offerId(), req.sourceDomain(),
+                req.socialPostId(), req.storeId(), req.offerId(), req.categoryId(), req.sourceDomain(),
                 req.landingPage(), req.utmSource(), req.utmMedium(), req.utmCampaign(),
                 req.utmContent(), req.fbclid(), req.fbc(), req.fbp(), req.ttclid(),
                 ip, userAgent, req.landingUrl()

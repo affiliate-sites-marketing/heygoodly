@@ -101,6 +101,13 @@ public class DirectSocialAppService {
                 : platformPrefix(platform) + appId.substring(0, Math.min(6, appId.length()));
 
         List<StoredDirectApp> list = new ArrayList<>(readStored());
+        for (StoredDirectApp existing : list) {
+            boolean sameRecord = req.id() != null && !req.id().isBlank() && req.id().equals(existing.id());
+            if (!sameRecord && existing.appId() != null && existing.appId().trim().equalsIgnoreCase(appId)) {
+                throw new AppException(Response.Status.CONFLICT, "DUPLICATE_APP_ID",
+                        "App ID \"" + appId + "\" đã tồn tại (" + existing.name() + "). Vui lòng không thêm trùng App ID!");
+            }
+        }
         if (req.id() != null && !req.id().isBlank()) {
             for (int i = 0; i < list.size(); i++) {
                 StoredDirectApp cur = list.get(i);

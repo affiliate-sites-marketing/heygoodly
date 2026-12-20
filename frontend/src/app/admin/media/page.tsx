@@ -904,9 +904,16 @@ export default function AdminMediaPage() {
                     </div>
 
                     <div className="flex items-center justify-between pt-2 border-t border-zinc-100 text-[10px] text-zinc-500 gap-1.5">
-                      <span className="font-semibold text-zinc-600 bg-zinc-100 px-1.5 py-0.5 rounded truncate">
-                        {getCategoryDisplayName(item.category)}
-                      </span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        {(item.category === 'ai-generated' || item.tags?.includes('ai-generated')) && (
+                          <span className="font-black text-purple-700 bg-purple-100 border border-purple-200 px-1.5 py-0.5 rounded shrink-0">
+                            ✨ AI
+                          </span>
+                        )}
+                        <span className="font-semibold text-zinc-600 bg-zinc-100 px-1.5 py-0.5 rounded truncate">
+                          {getCategoryDisplayName(item.category)}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"

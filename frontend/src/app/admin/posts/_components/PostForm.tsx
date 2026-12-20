@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { tagService, type TagItem } from '@/services/tagService';
 import ImageUpload from '@/components/admin/ImageUpload';
+import AiImageGeneratorModal from '@/components/admin/AiImageGeneratorModal';
 import dynamic from 'next/dynamic';
 const RichTextEditor = dynamic(() => import('@/components/admin/RichTextEditor'), { ssr: false });
 import AdminFormPage, {
@@ -472,6 +473,7 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
   const { toast } = useToast();
   const { t } = useAdminI18n();
   const [form, setForm] = useState<PostFormState>(initial);
+  const [aiCoverModalOpen, setAiCoverModalOpen] = useState(false);
   const [articleMode, setArticleMode] = useState<'review' | 'news'>(
     initial.storeSlug ? 'review' : 'news'
   );
@@ -1476,7 +1478,16 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
                 )}
               </div>
 
-              <div className="space-y-1 pt-2">
+              <div className="space-y-1.5 pt-2">
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setAiCoverModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-600 text-white hover:bg-purple-700 cursor-pointer"
+                  >
+                    <Sparkles size={12} /> {t('Tạo ảnh bìa AI (3:2)')}
+                  </button>
+                </div>
                 <ImageUpload
                   value={form.imageUrl}
                   onChange={(url) => setForm({ ...form, imageUrl: url })}
@@ -1484,6 +1495,15 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
                   label="Featured Cover Image"
                   aspectRatio="video"
                   defaultTags={[previewStoreName || form.title.trim()].filter(Boolean)}
+                />
+                <AiImageGeneratorModal
+                  open={aiCoverModalOpen}
+                  onClose={() => setAiCoverModalOpen(false)}
+                  initialIdea={form.title.trim() || form.excerpt.trim()}
+                  slugHint={form.slug.trim() || form.title.trim()}
+                  defaultSize="1536x1024"
+                  title="Tạo ảnh bìa bài viết chuẩn Google Discover (3:2)"
+                  onSelectImage={(url) => setForm({ ...form, imageUrl: url })}
                 />
               </div>
             </FormSection>

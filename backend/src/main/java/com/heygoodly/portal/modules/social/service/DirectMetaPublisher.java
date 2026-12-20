@@ -38,6 +38,7 @@ public class DirectMetaPublisher {
     private final DirectSocialAppService appService;
     private final SocialChannelRepository channelRepo;
     private final ObjectMapper objectMapper;
+    private final SocialImageNormalizer imageNormalizer;
     private final HttpClient httpClient;
 
     @Inject
@@ -45,11 +46,13 @@ public class DirectMetaPublisher {
             SocialTokenCrypto crypto,
             DirectSocialAppService appService,
             SocialChannelRepository channelRepo,
+            SocialImageNormalizer imageNormalizer,
             ObjectMapper objectMapper
     ) {
         this.crypto = crypto;
         this.appService = appService;
         this.channelRepo = channelRepo;
+        this.imageNormalizer = imageNormalizer;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     }
@@ -172,20 +175,24 @@ public class DirectMetaPublisher {
             return new PostizClient.PublishResult(false, 400, null, null,
                     "Instagram yêu cầu ít nhất 1 ảnh công khai (HTTPS).", false);
         }
+        // Smart Fit/Pad out-of-ratio or WEBP images to 1080x1080 JPEG so Instagram Graph API never rejects them
+        List<String> igImages = images.stream()
+                .map(imageNormalizer::ensureInstagramReadyUrl)
+                .toList();
         String base = graphBaseFor(ch);
         String igId = ch.externalId;
         String creationId;
 
-        if (images.size() == 1) {
+        if (igImages.size() == 1) {
             Map<String, String> cForm = new LinkedHashMap<>();
-            cForm.put("image_url", images.get(0));
+            cForm.put("image_url", igImages.get(0));
             cForm.put("caption", caption != null ? caption : "");
             cForm.put("access_token", token);
             JsonNode cRes = postForm(base + "/" + enc(igId) + "/media", cForm);
             creationId = cRes.path("id").asText("");
         } else {
             List<String> childIds = new ArrayList<>();
-            for (String img : images) {
+            for (String img : igImages) {
                 Map<String, String> itemForm = new LinkedHashMap<>();
                 itemForm.put("image_url", img);
                 itemForm.put("is_carousel_item", "true");

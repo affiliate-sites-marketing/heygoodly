@@ -46,8 +46,19 @@ interface PixelRow {
   name: string;
   pixelId: string;
   testEventCode?: string;
+  scope?: string;
+  storeId?: number | null;
+  categoryIds?: number[];
   clickEventName: string;
   conversionEventName: string;
+}
+interface CategoryOption {
+  id: number;
+  name: string;
+}
+interface StoreOption {
+  id: number;
+  name: string;
 }
 interface ConversionRow {
   id: number;
@@ -81,6 +92,8 @@ interface RedirectLinkRow {
   platform: 'meta' | 'tiktok' | 'google' | string;
   utmCampaign?: string;
   utmContent?: string;
+  categoryId?: number | null;
+  categoryName?: string;
   clicks: number;
   createdAt?: string;
 }
@@ -97,7 +110,10 @@ export default function AdminTrackingHubPage() {
   const [redirectPlatform, setRedirectPlatform] = useState<'meta' | 'tiktok' | 'google'>('meta');
   const [redirectCampaign, setRedirectCampaign] = useState('');
   const [redirectContent, setRedirectContent] = useState('');
+  const [redirectCategoryId, setRedirectCategoryId] = useState<string>('');
   const [creatingRedirect, setCreatingRedirect] = useState(false);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [stores, setStores] = useState<StoreOption[]>([]);
   const [overviewSubTab, setOverviewSubTab] = useState<'conversions' | 'clicks'>('conversions');
   const [overview, setOverview] = useState<TrackingOverview | null>(null);
   const [pixels, setPixels] = useState<PixelRow[]>([]);
@@ -116,6 +132,8 @@ export default function AdminTrackingHubPage() {
     accessToken: '',
     testEventCode: '',
     scope: 'GLOBAL',
+    storeId: '' as string,
+    categoryIds: [] as number[],
     filterMode: 'ALL_CLICK_ID',
     clickEventName: 'ViewContent',
     conversionEventName: 'Purchase',
@@ -128,13 +146,15 @@ export default function AdminTrackingHubPage() {
   }
 
   async function loadAll() {
-    const [oRes, pRes, cvRes, clkRes, cfgRes, rlRes] = await Promise.all([
+    const [oRes, pRes, cvRes, clkRes, cfgRes, rlRes, catRes, stRes] = await Promise.all([
       apiClient.get('/api/v1/admin/tracking/overview').catch(() => ({ data: { data: null } })),
       apiClient.get('/api/v1/admin/tracking/pixels').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/conversions?size=40').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/clicks?size=30').catch(() => ({ data: { data: [] } })),
       apiClient.get('/api/v1/admin/tracking/postback-config').catch(() => ({ data: { data: {} } })),
       apiClient.get('/api/v1/admin/tracking/redirect-links').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/categories?size=200').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/api/v1/admin/stores?size=200').catch(() => ({ data: { data: [] } })),
     ]);
     setOverview(oRes.data?.data ?? null);
     setPixels(Array.isArray(pRes.data?.data) ? pRes.data.data : []);
@@ -142,6 +162,10 @@ export default function AdminTrackingHubPage() {
     setRecentClicks(Array.isArray(clkRes.data?.data) ? clkRes.data.data : []);
     setPostbackCfg(cfgRes.data?.data ?? {});
     setRedirectLinks(Array.isArray(rlRes.data?.data) ? rlRes.data.data : []);
+    const rawCats = catRes.data?.data?.content ?? catRes.data?.data?.items ?? catRes.data?.data ?? [];
+    setCategories(Array.isArray(rawCats) ? rawCats.map((c: { id: number; name: string }) => ({ id: c.id, name: c.name })) : []);
+    const rawStores = stRes.data?.data?.content ?? stRes.data?.data?.items ?? stRes.data?.data ?? [];
+    setStores(Array.isArray(rawStores) ? rawStores.map((s: { id: number; name: string }) => ({ id: s.id, name: s.name })) : []);
   }
 
   async function createRedirectLink(e: FormEvent) {
@@ -152,6 +176,8 @@ export default function AdminTrackingHubPage() {
     }
     setCreatingRedirect(true);
     try {
+      const catIdNum = redirectCategoryId ? Number(redirectCategoryId) : null;
+      const catObj = catIdNum ? categories.find((c) => c.id === catIdNum) : undefined;
       const res = await apiClient.post('/api/v1/admin/tracking/redirect-links', {
         targetUrl: redirectTargetUrl.trim(),
         name: redirectName.trim(),
@@ -160,6 +186,8 @@ export default function AdminTrackingHubPage() {
         platform: redirectPlatform,
         utmCampaign: redirectCampaign.trim(),
         utmContent: redirectContent.trim(),
+        categoryId: catIdNum,
+        categoryName: catObj?.name || '',
       });
       const created: RedirectLinkRow | undefined = res.data?.data;
       setRedirectTargetUrl('');
@@ -167,6 +195,7 @@ export default function AdminTrackingHubPage() {
       setRedirectSlug('');
       setRedirectCampaign('');
       setRedirectContent('');
+      setRedirectCategoryId('');
       if (created) {
         setRedirectLinks((prev) => [created, ...prev]);
         notify(isVi ? `Đã tạo link /${created.mode === 'instant' ? 'go' : 'r'}/${created.slug}!` : `Created /${created.mode === 'instant' ? 'go' : 'r'}/${created.slug}!`);
@@ -196,10 +225,22 @@ export default function AdminTrackingHubPage() {
 
   async function savePixel(e: FormEvent) {
     e.preventDefault();
+    if (form.scope === 'CATEGORY' && form.categoryIds.length === 0) {
+      notify(isVi ? 'Vui lòng chọn ít nhất 1 Danh mục cho Pixel này.' : 'Please select at least 1 category.', 'err');
+      return;
+    }
+    if (form.scope === 'STORE' && !form.storeId) {
+      notify(isVi ? 'Vui lòng chọn 1 Brand cho Pixel này.' : 'Please select a brand/store.', 'err');
+      return;
+    }
     setBusy(true);
     try {
-      await apiClient.post('/api/v1/admin/tracking/pixels', form);
-      setForm({ ...form, name: '', pixelId: '', accessToken: '', testEventCode: '' });
+      await apiClient.post('/api/v1/admin/tracking/pixels', {
+        ...form,
+        storeId: form.scope === 'STORE' && form.storeId ? Number(form.storeId) : null,
+        categoryIds: form.scope === 'CATEGORY' ? form.categoryIds : [],
+      });
+      setForm({ ...form, name: '', pixelId: '', accessToken: '', testEventCode: '', storeId: '', categoryIds: [] });
       notify(isVi ? 'Đã lưu Pixel thành công!' : 'Pixel added successfully!');
       await loadAll();
     } catch {
@@ -604,6 +645,91 @@ export default function AdminTrackingHubPage() {
               </div>
             </div>
 
+            {/* Pixel Routing Scope: GLOBAL / CATEGORY / STORE */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-black uppercase text-slate-700">
+                  {isVi ? 'Phạm vi bắn Pixel & CAPI (Ưu tiên: Brand → Danh mục → Toàn site)' : 'Pixel & CAPI Scope (Priority: Store → Category → Global)'}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      ['GLOBAL', isVi ? 'Toàn site (Dự phòng)' : 'Global (Fallback)'],
+                      ['CATEGORY', isVi ? 'Theo Danh mục (Khuyên dùng)' : 'By Category'],
+                      ['STORE', isVi ? 'Theo 1 Brand' : 'By Brand'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setForm({ ...form, scope: val })}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        form.scope === val
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {form.scope === 'CATEGORY' && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-slate-500">
+                    {isVi
+                      ? `Chọn 1 hoặc nhiều Danh mục (tải động từ website — đã chọn ${form.categoryIds.length}):`
+                      : `Select 1 or more categories (${form.categoryIds.length} selected):`}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                    {categories.length === 0 ? (
+                      <span className="text-xs text-slate-400">{isVi ? 'Chưa có danh mục nào.' : 'No categories found.'}</span>
+                    ) : (
+                      categories.map((cat) => {
+                        const checked = form.categoryIds.includes(cat.id);
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                categoryIds: checked
+                                  ? prev.categoryIds.filter((id) => id !== cat.id)
+                                  : [...prev.categoryIds, cat.id],
+                              }))
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                              checked
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
+                            }`}
+                          >
+                            {checked ? '✓ ' : '+ '}
+                            {cat.name}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {form.scope === 'STORE' && (
+                <div className="max-w-sm">
+                  <AdminSearchableSelect
+                    value={form.storeId}
+                    onChange={(val) => setForm({ ...form, storeId: val })}
+                    options={[
+                      { value: '', label: isVi ? '-- Chọn Brand / Store --' : '-- Select Brand --' },
+                      ...stores.map((s) => ({ value: String(s.id), label: s.name })),
+                    ]}
+                  />
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
               <div className="md:col-span-3">
                 <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
@@ -677,6 +803,7 @@ export default function AdminTrackingHubPage() {
           <AdminTableShell
             columns={[
               { label: 'Pixel' },
+              { label: isVi ? 'Phạm vi (Ngành / Brand)' : 'Scope' },
               { label: 'Pixel ID' },
               { label: isVi ? 'Sự kiện Click → Đơn' : 'Click → Conv Events' },
               { label: isVi ? 'Thao tác' : 'Actions', className: 'text-right' },
@@ -684,10 +811,36 @@ export default function AdminTrackingHubPage() {
             isEmpty={pixels.length === 0}
             emptyMessage={isVi ? 'Chưa cấu hình Pixel nào.' : 'No pixels configured yet.'}
           >
-            {pixels.map((p) => (
+            {pixels.map((p) => {
+              const scope = (p.scope || 'GLOBAL').toUpperCase();
+              const catNames = (p.categoryIds || [])
+                .map((cid) => categories.find((c) => c.id === cid)?.name || `#${cid}`);
+              const storeName = p.storeId ? stores.find((s) => s.id === p.storeId)?.name || `Store #${p.storeId}` : '';
+              return (
               <tr key={p.id}>
                 <td className="py-2.5 px-4 font-bold">
                   {p.name} <span className="text-[10px] text-brand-primary">({p.platform})</span>
+                </td>
+                <td className="py-2.5 px-4">
+                  {scope === 'CATEGORY' ? (
+                    <div className="flex flex-wrap gap-1">
+                      {catNames.length > 0 ? catNames.map((cn) => (
+                        <span key={cn} className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                          {cn}
+                        </span>
+                      )) : (
+                        <span className="text-[11px] text-amber-600 font-bold">Chưa chọn danh mục</span>
+                      )}
+                    </div>
+                  ) : scope === 'STORE' ? (
+                    <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                      Brand: {storeName}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                      {isVi ? 'Toàn site (Global)' : 'Global'}
+                    </span>
+                  )}
                 </td>
                 <td className="py-2.5 px-4 font-mono">{p.pixelId}</td>
                 <td className="py-2.5 px-4">
@@ -720,7 +873,8 @@ export default function AdminTrackingHubPage() {
                   </button>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </AdminTableShell>
         </div>
       )}
@@ -801,7 +955,7 @@ export default function AdminTrackingHubPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
                     {isVi ? 'Chế độ Redirect' : 'Redirect Mode'}
@@ -854,6 +1008,26 @@ export default function AdminTrackingHubPage() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
+                    {isVi ? 'Danh mục bắn Pixel CAPI (tùy chọn)' : 'Category for Pixel CAPI (optional)'}
+                  </label>
+                  <select
+                    value={redirectCategoryId}
+                    onChange={(e) => setRedirectCategoryId(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+                  >
+                    <option value="">{isVi ? '-- Tự động / Pixel Toàn site --' : '-- Auto / Global Pixel --'}</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
                     utm_campaign ({isVi ? 'tùy chọn' : 'optional'})
@@ -935,6 +1109,11 @@ export default function AdminTrackingHubPage() {
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-black uppercase">
                             {item.platform || 'meta'}
                           </span>
+                          {(item.categoryName || item.categoryId) && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                              {item.categoryName || categories.find((c) => c.id === item.categoryId)?.name || `#${item.categoryId}`}
+                            </span>
+                          )}
                         </div>
                         <div className="font-mono text-[11px] text-emerald-700 break-all">{fullUrl}</div>
                       </td>

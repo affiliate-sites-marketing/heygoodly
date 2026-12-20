@@ -51,6 +51,7 @@ import AdminTableShell from '@/components/admin/AdminTableShell';
 import Pagination from '@/components/admin/Pagination';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
+import AiImageGeneratorModal from '@/components/admin/AiImageGeneratorModal';
 import SocialMobilePhonePreview from './_components/SocialMobilePhonePreview';
 import DirectSocialAppsPanel from './_components/DirectSocialAppsPanel';
 import { SocialCommentsModal, ChannelAutoReplyModal } from './_components/SocialCommentsModal';
@@ -225,6 +226,7 @@ export default function AdminSocialHubPage() {
   const [evergreenDays, setEvergreenDays] = useState(DEFAULT_EVERGREEN_DAYS);
   const [showAdvancedCompose, setShowAdvancedCompose] = useState(false);
   const [mediaModalOpen, setMediaModalOpen] = useState(false);
+  const [aiImgModalOpen, setAiImgModalOpen] = useState(false);
   const [mediaModalTab, setMediaModalTab] = useState<'library' | 'pixabay'>('library');
   const [mediaModalTarget, setMediaModalTarget] = useState<string>('shared');
   const [platformMedia, setPlatformMedia] = useState<Record<string, string[]>>({});
@@ -1705,6 +1707,13 @@ export default function AdminSocialHubPage() {
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
                         >
                           <ImageIcon size={11} /> MinIO
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAiImgModalOpen(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600 text-white text-[11px] font-bold hover:bg-purple-700 cursor-pointer"
+                        >
+                          <Sparkles size={11} /> {isVi ? 'Tạo ảnh AI' : 'AI Image'}
                         </button>
                         <button
                           type="button"
@@ -3527,6 +3536,29 @@ export default function AdminSocialHubPage() {
             ? `Chọn ảnh riêng cho ${mediaModalTarget.toUpperCase()} (MinIO / Stock)`
             : `Select Custom Media for ${mediaModalTarget.toUpperCase()}`
         }
+      />
+
+      <AiImageGeneratorModal
+        open={aiImgModalOpen}
+        onClose={() => setAiImgModalOpen(false)}
+        initialIdea={title || summary || Object.values(captions).find(Boolean) || ''}
+        slugHint={title || ''}
+        defaultSize={
+          selectedIds.length > 0 &&
+          selectedIds.every((id) => {
+            const ch = channels.find((c) => c.id === id);
+            return (ch?.platform || '').toLowerCase().includes('tiktok');
+          })
+            ? '1024x1536'
+            : '1024x1024'
+        }
+        onSelectImage={(url) => {
+          const current = parseMediaList();
+          if (!current.includes(url)) {
+            setMediaUrlsText([...current, url].join('\n'));
+          }
+          notify(isVi ? 'Đã tạo & gắn ảnh AI vào bài đăng MXH!' : 'AI image generated & attached!');
+        }}
       />
     </div>
   );

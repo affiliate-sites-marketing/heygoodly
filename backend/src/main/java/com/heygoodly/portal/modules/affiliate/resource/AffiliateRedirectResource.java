@@ -2,7 +2,7 @@ package com.heygoodly.portal.modules.affiliate.resource;
 
 import com.heygoodly.portal.modules.affiliate.service.AffiliateRedirectService;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
-import com.heygoodly.portal.modules.tracking.repository.AdPixelRepository;
+import com.heygoodly.portal.modules.tracking.service.TrackingService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.CookieParam;
@@ -23,15 +23,15 @@ import java.util.List;
 public class AffiliateRedirectResource {
 
     private final AffiliateRedirectService affiliateRedirectService;
-    private final AdPixelRepository pixelRepo;
+    private final TrackingService trackingService;
 
     @Inject
     public AffiliateRedirectResource(
             AffiliateRedirectService affiliateRedirectService,
-            AdPixelRepository pixelRepo
+            TrackingService trackingService
     ) {
         this.affiliateRedirectService = affiliateRedirectService;
-        this.pixelRepo = pixelRepo;
+        this.trackingService = trackingService;
     }
 
     @GET @Path("/go/{slug}")
@@ -120,7 +120,7 @@ public class AffiliateRedirectResource {
                 firstNonBlank(ttclid, cTtclid),
                 host
         );
-        String target = affiliateRedirectService.resolveStoreRedirect(
+        AffiliateRedirectService.RedirectResolution resolved = affiliateRedirectService.resolveStoreRedirectDetailed(
                 slug, xff, userAgent, referer,
                 firstNonBlank(utmSource, cUtmSource),
                 firstNonBlank(utmMedium, cUtmMedium),
@@ -128,9 +128,9 @@ public class AffiliateRedirectResource {
                 utmTerm, utmContent, attr
         );
 
-        List<AdPixelEntity> metaPixels = pixelRepo.listActiveByPlatform("META");
-        List<AdPixelEntity> tiktokPixels = pixelRepo.listActiveByPlatform("TIKTOK");
-        String html = buildSmartBridgeHtml(target, metaPixels, tiktokPixels);
+        List<AdPixelEntity> metaPixels = trackingService.resolvePixelsForContext("META", resolved.storeId(), resolved.categoryId());
+        List<AdPixelEntity> tiktokPixels = trackingService.resolvePixelsForContext("TIKTOK", resolved.storeId(), resolved.categoryId());
+        String html = buildSmartBridgeHtml(resolved.targetUrl(), metaPixels, tiktokPixels);
 
         return Response.ok(html, MediaType.TEXT_HTML + "; charset=UTF-8")
                 .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")

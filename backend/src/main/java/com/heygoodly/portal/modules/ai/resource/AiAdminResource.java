@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.ai.resource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.ai.service.AiAdminService;
+import com.heygoodly.portal.modules.ai.service.AiImageService;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatMessageDto;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatRequest;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatResponse;
@@ -34,12 +35,14 @@ import java.util.Map;
 public class AiAdminResource {
 
     private final AiAdminService aiAdminService;
+    private final AiImageService aiImageService;
     private final AuthContext authContext;
     private final ObjectMapper objectMapper;
 
     @Inject
-    public AiAdminResource(AiAdminService aiAdminService, AuthContext authContext, ObjectMapper objectMapper) {
+    public AiAdminResource(AiAdminService aiAdminService, AiImageService aiImageService, AuthContext authContext, ObjectMapper objectMapper) {
         this.aiAdminService = aiAdminService;
+        this.aiImageService = aiImageService;
         this.authContext = authContext;
         this.objectMapper = objectMapper;
     }
@@ -105,6 +108,16 @@ public class AiAdminResource {
     @POST @Path("/generate-post")
     public ApiResponse<Map<String, Object>> generatePost(Map<String, Object> body) {
         return ApiResponse.ok(aiAdminService.generatePostDraft(authContext.getEmail(), body));
+    }
+
+    @POST @Path("/enhance-image-prompt")
+    public ApiResponse<AiImageService.EnhancePromptResponse> enhanceImagePrompt(AiImageService.EnhancePromptRequest req) {
+        return ApiResponse.ok(aiImageService.enhanceImagePrompt(req));
+    }
+
+    @POST @Path("/generate-image")
+    public ApiResponse<AiImageService.GenerateImageResponse> generateImage(AiImageService.GenerateImageRequest req) {
+        return ApiResponse.ok(aiImageService.generateAndStoreImage(req));
     }
 
     @POST @Path("/auto-publish/run")
