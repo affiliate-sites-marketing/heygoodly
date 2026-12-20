@@ -541,11 +541,16 @@ export default function AdminSocialHubPage() {
     setTitle(picked.title || '');
     setSummary(picked.excerpt || '');
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    setLinkUrl(picked.slug ? `${origin}/posts/${picked.slug}` : '');
+    const linkedStore = picked.storeId ? siteStores.find((s) => s.id === picked.storeId) : undefined;
+    if (linkedStore?.slug) {
+      setLinkUrl(`${origin}/r/${linkedStore.slug}`);
+    } else {
+      setLinkUrl(picked.slug ? `${origin}/posts/${picked.slug}` : '');
+    }
     if (picked.featuredImage) setMediaUrlsText(picked.featuredImage);
     notify(
       isVi
-        ? `Đã điền sẵn bài "${picked.title}" — bấm "AI Viết Nháp" rồi chọn/kiểm tra ảnh trước khi đăng!`
+        ? `Đã điền sẵn bài "${picked.title}"${linkedStore?.slug ? ` (Link Smart Bridge /r/${linkedStore.slug} → Partner)` : ''} — bấm "AI Viết Nháp" rồi kiểm tra ảnh trước khi đăng!`
         : `Loaded "${picked.title}" — click "AI Draft Captions", review media, then publish!`
     );
   }
@@ -557,15 +562,15 @@ export default function AdminSocialHubPage() {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     if (!pickedPostId) {
       setTitle(`${st.name} Review & Verified Deals`);
-      setLinkUrl(st.slug ? `${origin}/store/${st.slug}` : st.afWebsite || '');
+      setLinkUrl(st.slug ? `${origin}/r/${st.slug}` : st.afWebsite || '');
       if (st.logo && parseMediaList().length === 0) {
         setMediaUrlsText(st.logo);
       }
     }
     notify(
       isVi
-        ? `Đã chọn Brand "${st.name}" — bạn có thể chọn thêm bài Review thuộc Brand này hoặc bấm AI Viết Nháp!`
-        : `Selected Brand "${st.name}" — pick an article or click AI Draft!`
+        ? `Đã chọn Brand "${st.name}" (Link Smart Bridge /r/${st.slug} → Partner + S2S Tracking)!`
+        : `Selected Brand "${st.name}" (Smart Bridge /r/${st.slug} → Partner + S2S Tracking)!`
     );
   }
 

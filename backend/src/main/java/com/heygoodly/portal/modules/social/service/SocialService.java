@@ -3,7 +3,11 @@ package com.heygoodly.portal.modules.social.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.post.entity.PostEntity;
+import com.heygoodly.portal.modules.post.repository.PostRepository;
 import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
+import com.heygoodly.portal.modules.store.entity.StoreEntity;
+import com.heygoodly.portal.modules.store.repository.StoreRepository;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialConnectionEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
@@ -124,6 +128,8 @@ public class SocialService implements SocialAttributionPort {
     private final SocialShareRuleRepository ruleRepo;
     private final SocialPostRepository postRepo;
     private final SocialPostTargetRepository targetRepo;
+    private final PostRepository blogPostRepo;
+    private final StoreRepository storeRepo;
     private final PostizClient postizClient;
     private final DirectMetaPublisher directMetaPublisher;
     private final SocialImageAdapterService imageAdapter;
@@ -145,6 +151,8 @@ public class SocialService implements SocialAttributionPort {
             SocialShareRuleRepository ruleRepo,
             SocialPostRepository postRepo,
             SocialPostTargetRepository targetRepo,
+            PostRepository blogPostRepo,
+            StoreRepository storeRepo,
             PostizClient postizClient,
             DirectMetaPublisher directMetaPublisher,
             SocialImageAdapterService imageAdapter,
@@ -163,6 +171,8 @@ public class SocialService implements SocialAttributionPort {
         this.ruleRepo = ruleRepo;
         this.postRepo = postRepo;
         this.targetRepo = targetRepo;
+        this.blogPostRepo = blogPostRepo;
+        this.storeRepo = storeRepo;
         this.postizClient = postizClient;
         this.directMetaPublisher = directMetaPublisher;
         this.imageAdapter = imageAdapter;
@@ -949,8 +959,7 @@ public class SocialService implements SocialAttributionPort {
                 .toList();
         if (activeChannelIds.isEmpty()) return;
 
-        String base = sitePublicUrl.endsWith("/") ? sitePublicUrl.substring(0, sitePublicUrl.length() - 1) : sitePublicUrl;
-        String postUrl = (slug != null && !slug.isBlank()) ? base + "/posts/" + slug : base;
+        String postUrl = resolveSocialDestinationUrl(postId, slug);
         String caption = null;
         if (customCaptionsByPlatform != null && !customCaptionsByPlatform.isEmpty()) {
             caption = customCaptionsByPlatform.get("facebook");
@@ -1029,8 +1038,7 @@ public class SocialService implements SocialAttributionPort {
                 .map(c -> c.id)
                 .toList();
 
-        String base = sitePublicUrl.endsWith("/") ? sitePublicUrl.substring(0, sitePublicUrl.length() - 1) : sitePublicUrl;
-        String postUrl = (slug != null && !slug.isBlank()) ? base + "/post/" + slug : base;
+        String postUrl = resolveSocialDestinationUrl(postId, slug);
         List<String> media = (featuredImage != null && !featuredImage.isBlank()) ? List.of(featuredImage) : List.of();
         String normalizedMode = (publishMode != null && !publishMode.isBlank()) ? publishMode.trim().toUpperCase() : "QUEUE";
 
@@ -1664,6 +1672,31 @@ public class SocialService implements SocialAttributionPort {
             }
         }
         return ensureNonConflictingSchedule(Instant.now().plusSeconds(3600));
+    }
+
+    /**
+     * Resolves the destination URL for auto-published social posts:
+     * - If the article is linked to a Partner Store with an affiliate/destination URL,
+     *   routes through Smart Bridge `/r/{storeSlug}` so visitors get tracked (S2S click_id +
+     *   Meta/TikTok Pixel & CAPI ViewContent + Social attribution) and redirected straight to Partner.
+     * - Otherwise falls back to the article URL `/posts/{slug}`.
+     */
+    private String resolveSocialDestinationUrl(Long postId, String postSlug) {
+        String base = sitePublicUrl.endsWith("/") ? sitePublicUrl.substring(0, sitePublicUrl.length() - 1) : sitePublicUrl;
+        if (postId != null) {
+            PostEntity blogPost = blogPostRepo.findById(postId);
+            if (blogPost != null && blogPost.storeId != null) {
+                StoreEntity st = storeRepo.findById(blogPost.storeId);
+                if (st != null && st.slug != null && !st.slug.isBlank()) {
+                    boolean hasPartnerUrl = (st.afWebsite != null && !st.afWebsite.isBlank())
+                            || (st.displayDomain != null && !st.displayDomain.isBlank());
+                    if (hasPartnerUrl) {
+                        return base + "/r/" + st.slug.trim();
+                    }
+                }
+            }
+        }
+        return (postSlug != null && !postSlug.isBlank()) ? base + "/posts/" + postSlug : base;
     }
 
     private String appendSpId(String url, String platform, Long socialPostId) {
