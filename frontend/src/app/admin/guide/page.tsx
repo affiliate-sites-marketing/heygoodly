@@ -784,7 +784,7 @@ export default function AdminUserGuidePage() {
                       <>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="font-black text-slate-900">
-                            {isVi ? 'Hướng dẫn chi tiết liên kết Facebook Fanpage' : 'Facebook Page Connection Steps'}
+                            {isVi ? 'Hướng dẫn kết nối Facebook Fanpage (An toàn — Không cần BM)' : 'Facebook Page Connection Steps (Safe — No BM Required)'}
                           </div>
                           <a
                             href="https://developers.facebook.com/apps"
@@ -796,21 +796,42 @@ export default function AdminUserGuidePage() {
                           </a>
                         </div>
                         <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                          <strong className="text-slate-900">{isVi ? 'Điều kiện bắt buộc:' : 'Prerequisites:'}</strong>{' '}
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện & An toàn:' : 'Prerequisites & Safety:'}</strong>{' '}
                           {isVi
-                            ? 'Nick Facebook phải có quyền Quản trị viên (Full Control) của Fanpage. Meta API chỉ hỗ trợ đăng Fanpage, không hỗ trợ tường Facebook cá nhân.'
-                            : 'Your Facebook account must have Full Control (Admin) on a Facebook Page (personal profiles are not supported by Meta API).'}
+                            ? 'Nick Facebook phải có quyền Quản trị viên (Full Control) của Fanpage. KHÔNG cần gắn Business Manager (BM), tách hoàn toàn với BM chạy Ads và tự động lấy Page Token vĩnh viễn.'
+                            : 'Your Facebook account must have Full Control (Admin) on the Page. No BM required — keeps your Pages isolated from ad accounts and fetches permanent Page Tokens.'}
                         </div>
                         <ol className="space-y-1.5 list-decimal list-inside">
-                          <li>{isVi ? 'Mở Meta App của bạn tại developers.facebook.com → cột trái bấm "⚙️ Cài đặt ứng dụng → Thông tin cơ bản" để lấy ID ứng dụng (App ID) và Khóa bí mật (App Secret).' : 'Open your Meta App at developers.facebook.com → App Settings → Basic to copy App ID and App Secret.'}</li>
-                          <li>{isVi ? 'Ở cột trái dưới mục Sản phẩm, bấm "💼 Đăng nhập bằng Facebook → Cài đặt" → dán link Redirect URI (bấm nút Copy trên web, dạng https://domain-cua-ban/api/v1/social/oauth/callback/facebook) vào ô "URI chuyển hướng OAuth hợp lệ" → Lưu thay đổi. (Chạy localhost ở chế độ Phát triển không cần dán).' : 'Under Products → Facebook Login for Business → Settings → paste your site Redirect URI into Valid OAuth Redirect URIs → Save.'}</li>
-                          <li>{isVi ? 'Vào /admin/social → Tab 3 → bấm "+ Thêm App MXH" → chọn "FB + IG (Meta)" → nhập Tên gợi nhớ, App ID, App Secret → bấm "Lưu App". (Có thể thêm nhiều App Facebook khác nhau trên cùng 1 web!).' : 'Go to /admin/social → Tab 3 → click "+ Add Social App" → choose FB + IG → enter Label, App ID, App Secret → Save App (supports unlimited FB Apps per site!).'}</li>
-                          <li>{isVi ? 'Bấm nút "Kết nối Kênh" trên thẻ App vừa tạo → bấm Tiếp tục trên Facebook → tích chọn các Fanpage & IG hiện trên Modal web → bấm Kết nối để lưu Page Token vĩnh viễn (hiện nhãn xanh "✓ Đã nối X kênh" & nút "Auto CMT").' : 'Click "Connect Channel" → authorize on Facebook → pick Pages & IG in the modal → Connect for permanent Page Tokens.'}</li>
+                          <li>
+                            {isVi
+                              ? 'Tạo App Meta mới: Vào developers.facebook.com/apps → bấm "Tạo ứng dụng" → nhập Tên App & Email → bước Trường hợp sử dụng chọn lọc "Quản lý nội dung" → tích "Quản lý mọi thứ trên Trang" → bước Doanh nghiệp chọn "Tôi chưa muốn kết nối danh mục đầu tư kinh doanh" (không dính BM) → bấm "Tạo ứng dụng".'
+                              : 'Create a Meta App: developers.facebook.com/apps → Create App → Use Case: Content Management → "Manage everything on your Page" → Business: select "I don\'t want to connect a business portfolio yet" (no BM) → Create App.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Bật 4 quyền Fanpage: Trong trang App → Trường hợp sử dụng → Tùy chỉnh ("Quản lý mọi thứ trên Trang") → bấm "+ Thêm" ở 4 dòng: pages_manage_posts, pages_read_engagement, pages_manage_engagement và pages_read_user_content (quyền pages_show_list đã có sẵn).'
+                              : 'Enable 4 Page permissions: Use Cases → Customize ("Manage everything on your Page") → click "+ Add" on: pages_manage_posts, pages_read_engagement, pages_manage_engagement, and pages_read_user_content (pages_show_list is pre-added).'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Dán Redirect URI: Ở menu trái bấm "Đăng nhập bằng Facebook cho doanh nghiệp → Cài đặt" → copy link Redirect URI từ web (dạng https://domain-cua-ban/api/v1/social/oauth/callback/facebook) dán vào ô "URI chuyển hướng OAuth hợp lệ" → bấm "Lưu thay đổi".'
+                              : 'Set Redirect URI: Left menu → Facebook Login for Business → Settings → paste your site Redirect URI into "Valid OAuth Redirect URIs" → Save Changes.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Lấy Key & Lưu App: Menu trái dưới cùng bấm "⚙️ Cài đặt ứng dụng → Cơ bản" → copy ID ứng dụng (App ID) và bấm Hiển thị để copy Khóa bí mật (App Secret). Vào /admin/social → Tab 3 → "+ Thêm App MXH" → chọn "Facebook" → dán App ID & App Secret → bấm "Lưu App".'
+                              : 'Copy App ID & Secret: Left menu bottom → App Settings → Basic → copy App ID & App Secret → paste into /admin/social → Tab 3 → "+ Add Social App" → Facebook → Save App.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Kết nối Fanpage: Bấm nút "Kết nối Kênh" trên thẻ Facebook vừa tạo → đăng nhập Facebook → tích chọn các Fanpage muốn kết nối trên Modal web → bấm Kết nối để lưu Page Token vĩnh viễn.'
+                              : 'Connect Pages: Click "Connect Channel" on the saved Facebook card → authorize on Facebook → select your Pages in the modal → Connect for permanent Page Tokens.'}
+                          </li>
                         </ol>
                         <div className="text-[11px] text-amber-700 font-semibold">
                           {isVi
-                            ? '⚠️ Lỗi hay gặp: Không thấy Fanpage hiện ra → kiểm tra lại bước "Edit access" đã tích chọn đúng Trang đó và nick Facebook có quyền Admin trên Business Suite chưa.'
-                            : '⚠️ Common issue: Page missing → re-check "Edit access" and verify your account has Full Control in Meta Business Suite.'}
+                            ? '⚠️ Lưu ý: Nếu báo "Invalid Scopes" → kiểm tra lại Bước 2 đã bấm "+ Thêm" đủ cả 4 quyền (đặc biệt là pages_read_user_content). Mỗi Fanpage nên có tối thiểu 2 nick Admin dự phòng.'
+                            : '⚠️ Note: If you see "Invalid Scopes", verify all 4 permissions in Step 2 (especially pages_read_user_content) are added.'}
                         </div>
                       </>
                     )}
@@ -819,7 +840,7 @@ export default function AdminUserGuidePage() {
                       <>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="font-black text-slate-900">
-                            {isVi ? 'Hướng dẫn chi tiết liên kết Instagram (Business / Creator)' : 'Instagram (Business / Creator) Connection Steps'}
+                            {isVi ? 'Hướng dẫn kết nối Instagram Độc lập (Không BM cho nick IG — Token vĩnh viễn)' : 'Standalone Instagram Connection Steps (No BM Lock — Permanent Token)'}
                           </div>
                           <a
                             href="https://developers.facebook.com/apps"
@@ -827,25 +848,46 @@ export default function AdminUserGuidePage() {
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-600 text-white text-[11px] font-bold hover:opacity-90"
                           >
-                            {isVi ? 'Mở Meta Developers lấy App Key ↗' : 'Open Meta Developers ↗'}
+                            {isVi ? 'Mở Meta Developers lấy Token ↗' : 'Open Meta Developers ↗'}
                           </a>
                         </div>
                         <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                          <strong className="text-slate-900">{isVi ? '2 điều kiện bắt buộc trước khi nối:' : '2 Required Prerequisites:'}</strong>{' '}
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện & An toàn:' : 'Prerequisites & Safety:'}</strong>{' '}
                           {isVi
-                            ? '(1) Chuyển tài khoản IG sang loại Chuyên nghiệp (Business hoặc Creator) trong App Instagram → Cài đặt → Loại tài khoản. (2) Liên kết sẵn tài khoản IG đó với 1 Facebook Page (trong Cài đặt Fanpage → Tài khoản đã liên kết → Instagram).'
-                            : '(1) Switch IG to a Business or Creator account in IG Settings. (2) Link that IG account to a Facebook Page in Meta Business Suite.'}
+                            ? '(1) Chuyển nick IG sang Tài khoản chuyên nghiệp — Business (App Instagram → Cài đặt → Loại tài khoản → Business). (2) Cách dán Token dưới đây giúp nick IG độc lập 100%, KHÔNG cần liên kết Fanpage Facebook và KHÔNG bị nhét vào BM chạy Ads. Nên thao tác bằng Chrome hoặc Safari (tránh Brave bật khiên chặn cookie dễ lặp reCAPTCHA).'
+                            : '(1) Switch IG to a Business account. (2) Token connect keeps your IG 100% independent — no Facebook Page link and no ad-account BM lock. Use Chrome or Safari to avoid reCAPTCHA loops.'}
                         </div>
                         <ol className="space-y-1.5 list-decimal list-inside">
-                          <li>{isVi ? 'Vào /admin/social → Tab 3 → dùng App FB + IG (hoặc thêm App IG Riêng) → bấm "Kết nối Kênh".' : 'Go to /admin/social → Tab 3 → use FB + IG App (or add IG Standalone App) → click "Connect Channel".'}</li>
-                          <li>{isVi ? 'Đăng nhập bằng tài khoản Facebook đang quản lý Fanpage đã liên kết với Instagram.' : 'Log in with the Facebook account managing the linked Facebook Page.'}</li>
-                          <li>{isVi ? 'Tích chọn cả tài khoản Instagram Business lẫn Facebook Page tương ứng → bấm Cho phép (Allow).' : 'Select both the Instagram account and its linked Facebook Page → Allow.'}</li>
-                          <li>{isVi ? 'Chọn tài khoản trong Modal web → bấm Lưu để hoàn tất (hỗ trợ đăng bài, Auto First Comment & Hộp thư Bình luận).' : 'Select your account in the modal → Save (supports publishing, Auto First Comment & Comment Inbox).'}</li>
+                          <li>
+                            {isVi
+                              ? 'Tạo App Meta riêng cho Instagram: Vào developers.facebook.com/apps → "Tạo ứng dụng" → đặt tên (VD: MySite IG) → Trường hợp sử dụng: lọc "Quản lý nội dung" → tích "Quản lý hoạt động nhắn tin và nội dung trên Instagram" → bước Doanh nghiệp chọn 1 BM sạch (Meta chỉ yêu cầu BM cho App để mở khóa Mục tạo Token, nick IG không bị gắn vào BM) → bấm "Tạo ứng dụng".'
+                              : 'Create a dedicated Meta App for Instagram: developers.facebook.com/apps → Create App → Use Case: "Manage messaging and content on Instagram" → select a clean BM for the App (Meta requires it to unlock Token generation; your IG stays independent) → Create App.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Thêm nick IG làm Người dùng thử: Menu trái góc dưới cùng bấm "Vai trò trong ứng dụng → Vai trò" → "+ Thêm người" → chọn dòng cuối "📷 Người dùng thử Instagram" → nhập username nick IG → bấm "Thêm".'
+                              : 'Add IG as Tester: Bottom-left menu → App Roles → Roles → Add People → select "Instagram Tester" → enter IG username → Add.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Chấp nhận lời mời trên Instagram: Đăng nhập sẵn nick IG đó tại instagram.com/accounts/manage_access → chọn tab "Lời mời thử nghiệm (Tester Invites)" → bấm "Chấp nhận (Accept)".'
+                              : 'Accept invite: Log into that IG account at instagram.com/accounts/manage_access → Tester Invites tab → Accept.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Tạo cấu hình & Lấy Token vĩnh viễn: Quay lại App → Trường hợp sử dụng → Tùy chỉnh (API Instagram) → "API setup with Unified login". Ở Mục 1 bấm "Tạo cấu hình mới" → "Tạo từ mẫu" (Mã truy cập hệ thống không bao giờ hết hạn). Kéo xuống Mục 2 thấy nick IG kèm dòng số ID (1784...) → bấm chữ xanh "Tạo mã" → chọn "📷 Tiếp tục bằng Instagram" → Continue → Copy đoạn Token (EABB... / IGAA...) và copy luôn dòng số ID 1784...'
+                              : 'Generate Permanent Token: Back in App → Use Cases → Customize (Instagram API) → "API setup with Unified login". In Step 1 click "Create new configuration" → "Create from template" (never-expiring SUAT). In Step 2 click "Generate token" next to your IG → "Continue with Instagram" → Continue → Copy the Token and the 1784... IG Account ID.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Dán Token trực tiếp lên web: Vào /admin/social → Tab 3 → bấm "+ Thêm App MXH" → chọn tab "IG Riêng (Không BM)" → dán Token vào ô Access Token và dán ID 1784... vào ô ID Tài khoản Instagram → bấm nút hồng "🔑 Kết nối Instagram ngay" là xong!'
+                              : 'Paste Token directly on Web: /admin/social → Tab 3 → "+ Add Social App" → "IG Riêng (No BM)" → paste Token & 1784... ID → click "Connect Instagram"!'}
+                          </li>
                         </ol>
                         <div className="text-[11px] text-amber-700 font-semibold">
                           {isVi
-                            ? '⚠️ Lưu ý: Instagram bắt buộc bài đăng phải có tối thiểu 1 ảnh (tỷ lệ 1:1 hoặc 4:5) hoặc Video/Reel — nếu không gắn ảnh, hệ thống sẽ báo thiếu media.'
-                            : '⚠️ Note: Instagram requires at least 1 image (1:1 or 4:5) or Video/Reel for every post.'}
+                            ? '⚠️ Lưu ý: Bài đăng Instagram bắt buộc có ít nhất 1 ảnh (hệ thống tự chuẩn hóa tỷ lệ 1:1 / 4:5) hoặc Video/Reel.'
+                            : '⚠️ Note: Instagram posts require at least 1 image (auto-normalized 1:1 / 4:5) or Video/Reel.'}
                         </div>
                       </>
                     )}
@@ -854,7 +896,7 @@ export default function AdminUserGuidePage() {
                       <>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="font-black text-slate-900">
-                            {isVi ? 'Hướng dẫn chi tiết liên kết Threads' : 'Threads Connection Steps'}
+                            {isVi ? 'Hướng dẫn kết nối Threads Độc lập (An toàn — Không cần BM)' : 'Threads Connection Steps (Safe — No BM Required)'}
                           </div>
                           <a
                             href="https://developers.facebook.com/apps"
@@ -868,19 +910,40 @@ export default function AdminUserGuidePage() {
                         <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
                           <strong className="text-slate-900">{isVi ? 'Điều kiện bắt buộc:' : 'Prerequisites:'}</strong>{' '}
                           {isVi
-                            ? 'Đã tạo hồ sơ Threads công khai (Public profile) gắn với tài khoản Instagram của bạn.'
-                            : 'An active public Threads profile linked to your Instagram account.'}
+                            ? 'Hồ sơ Threads công khai (Public), KHÔNG cần gắn BM. Bắt buộc chạy trên domain HTTPS (https://domain-cua-ban/api/v1/social/oauth/callback/threads — Meta Threads không nhận http://localhost).'
+                            : 'Public Threads profile, no BM required. HTTPS domain callback is required by Meta Threads.'}
                         </div>
                         <ol className="space-y-1.5 list-decimal list-inside">
-                          <li>{isVi ? 'Vào /admin/social → Tab 3 → bấm "+ Thêm App MXH" → chọn Threads → dán Threads App ID & Secret.' : 'Go to /admin/social → Tab 3 → click "+ Add Social App" → choose Threads → enter App ID & Secret.'}</li>
-                          <li>{isVi ? 'Đăng nhập tài khoản Threads/Instagram → bấm "Tiếp tục / Continue".' : 'Sign in with your Threads/Instagram credentials → Continue.'}</li>
-                          <li>{isVi ? 'Cấp đầy đủ quyền đăng bài (threads_content_publish) và quyền trả lời (threads_manage_replies) để hệ thống tự gắn link vào Reply đầu tiên.' : 'Approve threads_content_publish and threads_manage_replies permissions (required for auto First-Reply links).'}</li>
-                          <li>{isVi ? 'Chọn tài khoản trong Modal web → bấm Lưu để hoàn tất (hỗ trợ đăng bài, Auto First Comment & Hộp thư Bình luận).' : 'Select your account in the modal → Save (supports publishing, Auto First Comment & Comment Inbox).'}</li>
+                          <li>
+                            {isVi
+                              ? 'Tạo App Threads không BM: Vào developers.facebook.com/apps → "Tạo ứng dụng" → chọn trường hợp sử dụng "Truy cập vào API Threads" → bước Doanh nghiệp chọn "Tôi chưa muốn kết nối danh mục đầu tư kinh doanh" → Tạo ứng dụng.'
+                              : 'Create a no-BM Threads App: developers.facebook.com/apps → Create App → Use Case: "Access the Threads API" → Business: "I don\'t want to connect a business portfolio yet" → Create App.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Bật 4 quyền & dán Redirect URI: Trường hợp sử dụng → Tùy chỉnh (API Threads) → bấm "+ Thêm" các quyền: threads_content_publish, threads_manage_replies, threads_read_replies (threads_basic có sẵn). Sau đó vào mục "Cài đặt" của API Threads → dán Redirect URI (https://domain/api/v1/social/oauth/callback/threads) → Lưu.'
+                              : 'Enable permissions & Redirect URI: Use Cases → Customize (Threads API) → add threads_content_publish, threads_manage_replies, threads_read_replies → go to Threads API Settings → paste HTTPS Redirect URI → Save.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Copy đúng Threads App ID & Secret: Ngay tại mục "Cài đặt" của API Threads, copy "ID ứng dụng Threads" và "Khóa bí mật ứng dụng Threads" (KHÔNG dùng App ID chính ở mục Cơ bản).'
+                              : 'Copy Threads App ID & Secret right inside Threads API Settings (do NOT use the main Meta App ID/Secret).'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Thêm Tester & Chấp nhận: Menu trái "Vai trò trong ứng dụng → Vai trò" → "+ Thêm người" → chọn "Người dùng thử Threads" → nhập username Threads. Sau đó mở threads.net → Cài đặt → Tài khoản → Quyền trang web → Lời mời → bấm Chấp nhận.'
+                              : 'Add Threads Tester: App Roles → Roles → Add People → Threads Tester → accept invite in Threads → Settings → Account → Website permissions → Invites.'}
+                          </li>
+                          <li>
+                            {isVi
+                              ? 'Lưu App & Kết nối trên Web: Vào /admin/social → Tab 3 → "+ Thêm App MXH" → chọn tab "Threads (Không BM)" → dán Threads App ID & Secret → Lưu App → bấm "Kết nối Kênh" là xong (tự gia hạn Token ngầm).'
+                              : 'Save & Connect: /admin/social → Tab 3 → "+ Add Social App" → "Threads (No BM)" → paste Threads App ID & Secret → Save App → Connect Channel!'}
+                          </li>
                         </ol>
                         <div className="text-[11px] text-amber-700 font-semibold">
                           {isVi
-                            ? '⚠️ Mẹo tăng reach Threads: Giữ bài ngắn 160–360 ký tự (tối đa 500 ký tự), chỉ dùng 0–1 hashtag và luôn đặt link ở Reply đầu tiên.'
-                            : '⚠️ Reach tip: Keep posts 160–360 chars (max 500), 0–1 hashtag, and keep links in the First Reply.'}
+                            ? '⚠️ Lưu ý: Giữ bài Threads ngắn 160–360 ký tự (tối đa 500 ký tự), 0–1 hashtag và luôn thả link ở Reply đầu tiên để đạt reach cao nhất.'
+                            : '⚠️ Reach tip: Keep posts 160–360 chars (max 500), 0–1 hashtag, and place links in the First Reply.'}
                         </div>
                       </>
                     )}

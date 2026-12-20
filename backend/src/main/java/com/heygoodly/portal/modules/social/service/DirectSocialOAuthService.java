@@ -125,7 +125,7 @@ public class DirectSocialOAuthService {
                     + "&state=" + enc(state);
         } else if ("threads".equals(platform)) {
             String scopes = "threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies";
-            oauthUrl = "https://threads.net/oauth/authorize"
+            oauthUrl = "https://www.threads.com/oauth/authorize"
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
@@ -140,7 +140,7 @@ public class DirectSocialOAuthService {
                     + "&scope=" + enc(scopes)
                     + "&state=" + enc(state);
         } else {
-            String scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement,instagram_basic,instagram_content_publish,instagram_manage_comments";
+            String scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement";
             oauthUrl = "https://www.facebook.com/" + GRAPH_VERSION + "/dialog/oauth"
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
@@ -513,8 +513,8 @@ public class DirectSocialOAuthService {
             // fallback to short token if exchange fails
         }
 
-        // 3. Fetch Pages + linked Instagram Business Accounts
-        String fields = "id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}";
+        // 3. Fetch Facebook Pages (pure Facebook Pages API — decoupled from Instagram/BM)
+        String fields = "id,name,access_token,picture{url}";
         String pagesUrl = "https://graph.facebook.com/" + GRAPH_VERSION + "/me/accounts"
                 + "?fields=" + enc(fields)
                 + "&limit=100"
