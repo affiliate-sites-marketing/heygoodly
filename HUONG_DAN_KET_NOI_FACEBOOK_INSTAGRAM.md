@@ -96,11 +96,13 @@
    - Bấm nút xanh **`Tạo cấu hình mới`**.
    - Ở popup hiện ra *(ghi rõ: Mã sẽ không bao giờ hết hạn)* → bấm nút xanh **`Tạo từ mẫu`** và đợi 2 giây cho hiện chữ **Đã chọn**.
 3. **Ở Mục 2 (Tạo mã truy cập):**
-   - Kéo xuống sẽ thấy nick Instagram của bạn kèm dòng **ID số dạng `1784...`** (VD: `17841458518789069`).
+   - Bấm mở dòng **`✅ 2. Tạo mã truy cập`** *(nếu mục này đang bị thu gọn)*.
+   - Sẽ thấy nick Instagram của bạn kèm **dòng số ID màu xanh dạng `1784...`** nằm ngay dưới tên username (VD: `17841458518789069`).
    - Bấm chữ xanh **`Tạo mã`** ở cột **Mã** ngay bên cạnh tên nick.
    - Khi màn hình chọn phương thức đăng nhập hiện ra, bấm dòng thứ 2: **`📷 Tiếp tục bằng Instagram`** *(không đăng nhập qua Facebook)*.
-   - Kiểm tra đúng tên nick Instagram hiện ở mục *Instagram accounts* → bấm **Continue** → **Save / Got it**.
-   - **Copy đoạn Access Token** vừa hiện ra (bắt đầu bằng `EABB...` hoặc `IGAA...`) và ghi lại dòng **ID `1784...`** dưới tên nick.
+   - Kiểm tra đúng tên nick Instagram ở mục *Instagram accounts* → bấm **Continue** → **Save / Got it**.
+   - Quay lại tab Meta Developers: hộp thoại **Đã tạo mã** sẽ hiện ra → tích ô **`☑ Tôi hiểu`** → bấm **Sao chép** chuỗi **Mã truy cập** (`EAA...`) và copy **dòng số ID màu xanh (`1784...`)** ngay dưới tên nick.
+   - *(Mẹo: Nếu dùng trình duyệt Brave mà hộp mã không hiện sau khi bấm Continue, hãy tắt khiên màu cam Brave Shields trên `developers.facebook.com` rồi bấm lại chữ xanh **`Tạo mã`**).*
 
 ### Bước 4: Dán Token trực tiếp lên Web Admin (3 giây là lên kênh)
 1. Vào **`/admin/social` → Tab 3. Kênh & Cài đặt → `+ Thêm App MXH`** → chọn tab **`IG Riêng (Không BM)`**.

@@ -299,6 +299,22 @@ public class DirectMetaPublisher {
         if (creationId.isBlank()) {
             return new PostizClient.PublishResult(false, 400, null, null, "Threads did not return container ID", false);
         }
+        // Wait briefly for Threads image/carousel container to reach FINISHED status before publishing
+        if (!images.isEmpty()) {
+            for (int i = 0; i < 6; i++) {
+                try {
+                    Thread.sleep(1500L);
+                    JsonNode st = getJson(apiProps.threadsGraphV1() + "/" + enc(creationId)
+                            + "?fields=status&access_token=" + enc(token));
+                    String status = st.path("status").asText("");
+                    if ("FINISHED".equalsIgnoreCase(status) || "PUBLISHED".equalsIgnoreCase(status) || "ERROR".equalsIgnoreCase(status)) {
+                        break;
+                    }
+                } catch (Exception ignored) {
+                    break;
+                }
+            }
+        }
         Map<String, String> pubForm = new LinkedHashMap<>();
         pubForm.put("creation_id", creationId);
         pubForm.put("access_token", token);

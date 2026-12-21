@@ -877,19 +877,19 @@ export default function AdminUserGuidePage() {
                           </li>
                           <li>
                             {isVi
-                              ? 'Tạo cấu hình & Lấy Token vĩnh viễn: Quay lại App → Trường hợp sử dụng → Tùy chỉnh (API Instagram) → "API setup with Unified login". Ở Mục 1 bấm "Tạo cấu hình mới" → "Tạo từ mẫu" (Mã truy cập hệ thống không bao giờ hết hạn). Kéo xuống Mục 2 thấy nick IG kèm dòng số ID (1784...) → bấm chữ xanh "Tạo mã" → chọn "📷 Tiếp tục bằng Instagram" → Continue → Copy đoạn Token (EABB... / IGAA...) và copy luôn dòng số ID 1784...'
-                              : 'Generate Permanent Token: Back in App → Use Cases → Customize (Instagram API) → "API setup with Unified login". In Step 1 click "Create new configuration" → "Create from template" (never-expiring SUAT). In Step 2 click "Generate token" next to your IG → "Continue with Instagram" → Continue → Copy the Token and the 1784... IG Account ID.'}
+                              ? 'Tạo cấu hình & Lấy Token vĩnh viễn + ID 1784...: Quay lại App → Trường hợp sử dụng → Tùy chỉnh (API Instagram) → "API setup with Unified login". Ở Mục 1 bấm "Tạo cấu hình mới → Tạo từ mẫu" (mã không bao giờ hết hạn). Bấm mở dòng "2. Tạo mã truy cập" → bấm chữ xanh "Tạo mã" cạnh nick IG → chọn "📷 Tiếp tục bằng Instagram" → Continue → quay lại tab Meta tích "☑ Tôi hiểu" → bấm "Sao chép" mã (EAA...) và copy dòng số ID màu xanh (1784...) nằm ngay dưới tên username.'
+                              : 'Generate Permanent Token & 1784... ID: App → Use Cases → Customize (Instagram API) → Unified login → Step 1 "Create from template" → expand Step 2 → click "Generate token" → "Continue with Instagram" → Continue → tick "I understand" → copy Token (EAA...) and the blue 1784... ID directly under your username.'}
                           </li>
                           <li>
                             {isVi
-                              ? 'Dán Token trực tiếp lên web: Vào /admin/social → Tab 3 → bấm "+ Thêm App MXH" → chọn tab "IG Riêng (Không BM)" → dán Token vào ô Access Token và dán ID 1784... vào ô ID Tài khoản Instagram → bấm nút hồng "🔑 Kết nối Instagram ngay" là xong!'
+                              ? 'Dán Token trực tiếp lên web: Vào /admin/social → Tab 3 → bấm "+ Thêm App MXH" → chọn tab "IG Riêng (Không BM)" → dán mã EAA... vào ô Access Token và dán dòng số ID 1784... vào ô ID Tài khoản Instagram → bấm nút hồng "🔑 Kết nối Instagram ngay" là lên kênh ngay (bấm nút Kiểm tra để xác nhận xanh)!'
                               : 'Paste Token directly on Web: /admin/social → Tab 3 → "+ Add Social App" → "IG Riêng (No BM)" → paste Token & 1784... ID → click "Connect Instagram"!'}
                           </li>
                         </ol>
                         <div className="text-[11px] text-amber-700 font-semibold">
                           {isVi
-                            ? '⚠️ Lưu ý: Bài đăng Instagram bắt buộc có ít nhất 1 ảnh (hệ thống tự chuẩn hóa tỷ lệ 1:1 / 4:5) hoặc Video/Reel.'
-                            : '⚠️ Note: Instagram posts require at least 1 image (auto-normalized 1:1 / 4:5) or Video/Reel.'}
+                            ? '⚠️ Lưu ý: Nếu dùng Brave nhớ tắt khiên màu cam (Shields) trên developers.facebook.com để hộp "Đã tạo mã" hiển thị đầy đủ. Bài đăng Instagram bắt buộc có ít nhất 1 ảnh (1:1 / 4:5) hoặc Video/Reel.'
+                            : '⚠️ Note: Turn off Brave Shields on developers.facebook.com if the token dialog does not pop up. Instagram posts require at least 1 image (1:1 / 4:5) or Video/Reel.'}
                         </div>
                       </>
                     )}

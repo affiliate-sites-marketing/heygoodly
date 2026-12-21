@@ -27,6 +27,7 @@ import { SITE_URL } from '@/constants/site';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
 import AdminTableShell from '@/components/admin/AdminTableShell';
+import PixelPlatformGuidePanel from './_components/PixelPlatformGuidePanel';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
 
 interface TrackingOverview {
@@ -560,113 +561,30 @@ export default function AdminTrackingHubPage() {
         </div>
       )}
 
-      {/* TAB 2: PIXELS */}
+      {/* TAB 2: PIXELS (Split-View: Left Form · Right Live Guide Panel) */}
       {tab === 'pixels' && (
         <div className="space-y-4">
-          <details className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-4 text-xs text-indigo-950">
-            <summary className="font-black cursor-pointer flex items-center gap-1.5">
-              <HelpCircle size={15} className="text-indigo-600" />
-              {isVi
-                ? 'Chưa biết lấy Pixel ID, Access Token & Test Code ở đâu? Bấm xem hướng dẫn chi tiết'
-                : 'Need help finding Pixel ID, Access Token & Test Code? Click for step-by-step guide'}
-            </summary>
-            <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] leading-relaxed">
-              <div className="bg-white/90 rounded-xl p-3 border border-indigo-100 space-y-1">
-                <div className="font-black text-indigo-900">A. Meta Pixel &amp; CAPI (Facebook / Instagram / Threads)</div>
-                <div>1. {isVi ? 'Mở' : 'Open'} <strong>Meta Events Manager</strong> → <strong>Data Sources</strong> → {isVi ? 'chọn Pixel của bạn.' : 'select your Pixel.'}</div>
-                <div>2. Copy <strong>Dataset ID / Pixel ID</strong> {isVi ? 'dán vào ô' : 'into'} <em>Pixel ID</em>.</div>
-                <div>3. {isVi ? 'Vào' : 'Open'} <strong>Settings</strong> → <strong>Conversions API</strong> → <strong>Generate access token</strong> → {isVi ? 'dán vào ô' : 'paste into'} <em>Access Token</em>.</div>
-                <div>4. ({isVi ? 'Tùy chọn' : 'Optional'}) {isVi ? 'Mở tab' : 'Open'} <strong>Test Events</strong>, copy mã <code>TESTxxxxx</code> {isVi ? 'dán vào' : 'into'} <em>Test Code</em> {isVi ? 'rồi bấm' : 'then click'} <strong>1-Click Test</strong>.</div>
-              </div>
-              <div className="bg-white/90 rounded-xl p-3 border border-indigo-100 space-y-1">
-                <div className="font-black text-indigo-900">B. TikTok Events API (EAPI v1.3)</div>
-                <div>1. {isVi ? 'Mở' : 'Open'} <strong>TikTok Ads Manager</strong> → <strong>Tools → Events → Web Events</strong>.</div>
-                <div>2. {isVi ? 'Chọn Pixel → copy' : 'Select your Pixel → copy'} <strong>Pixel ID</strong>.</div>
-                <div>3. {isVi ? 'Vào' : 'Open'} <strong>Settings → Events API</strong> → <strong>Generate Access Token</strong> → {isVi ? 'dán vào' : 'paste into'} <em>Access Token</em>.</div>
-                <div>4. {isVi ? 'Sau khi test OK thì xóa Test Code để ghi nhận đơn chạy quảng cáo thật.' : 'Remove Test Code after verifying so live conversions are recorded.'}</div>
-              </div>
-            </div>
-          </details>
-
-          <form onSubmit={savePixel} autoComplete="off" className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <form onSubmit={savePixel} autoComplete="off" className="lg:col-span-7 space-y-4">
               <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                  {isVi ? 'Nền tảng Ads' : 'Ad Platform'}
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1.5">
+                  {isVi ? 'Chọn nền tảng Ads' : 'Select Ad Platform'}
                 </label>
-                <AdminSearchableSelect
-                  value={form.platform}
-                  onChange={(val) => setForm({ ...form, platform: val })}
-                  searchable={false}
-                  options={[
-                    { value: 'META', label: 'META (FB / IG)' },
-                    { value: 'TIKTOK', label: 'TIKTOK EAPI' },
-                  ]}
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                  {isVi ? 'Tên gợi nhớ *' : 'Pixel Name *'}
-                </label>
-                <input
-                  required
-                  name="pixel_friendly_name"
-                  autoComplete="off"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder={isVi ? 'vd: Meta Pixel Chính' : 'e.g. Main Meta Pixel'}
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Pixel ID *</label>
-                <input
-                  required
-                  name="ad_pixel_dataset_id"
-                  autoComplete="off"
-                  value={form.pixelId}
-                  onChange={(e) => setForm({ ...form, pixelId: e.target.value })}
-                  placeholder="vd: 123456789012345"
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                  {isVi ? 'Test Code (tùy chọn)' : 'Test Code (optional)'}
-                </label>
-                <input
-                  name="ad_pixel_test_code"
-                  autoComplete="off"
-                  value={form.testEventCode}
-                  onChange={(e) => setForm({ ...form, testEventCode: e.target.value })}
-                  placeholder="TEST12345"
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
-                />
-              </div>
-            </div>
-
-            {/* Pixel Routing Scope: GLOBAL / CATEGORY / STORE */}
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-[11px] font-black uppercase text-slate-700">
-                  {isVi ? 'Phạm vi bắn Pixel & CAPI (Ưu tiên: Brand → Danh mục → Toàn site)' : 'Pixel & CAPI Scope (Priority: Store → Category → Global)'}
-                </label>
-                <div className="flex items-center gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      ['GLOBAL', isVi ? 'Toàn site (Dự phòng)' : 'Global (Fallback)'],
-                      ['CATEGORY', isVi ? 'Theo Danh mục (Khuyên dùng)' : 'By Category'],
-                      ['STORE', isVi ? 'Theo 1 Brand' : 'By Brand'],
+                      ['META', 'META (FB / IG / Threads)', 'bg-[#1877F2] border-[#1877F2]'],
+                      ['TIKTOK', 'TIKTOK ADS (EAPI)', 'bg-cyan-700 border-cyan-700'],
                     ] as const
-                  ).map(([val, label]) => (
+                  ).map(([val, label, activeCls]) => (
                     <button
                       key={val}
                       type="button"
-                      onClick={() => setForm({ ...form, scope: val })}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                        form.scope === val
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      onClick={() => setForm({ ...form, platform: val })}
+                      className={`h-9 rounded-xl text-[11px] font-black border cursor-pointer transition ${
+                        form.platform === val
+                          ? `${activeCls} text-white shadow-xs`
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       {label}
@@ -675,117 +593,198 @@ export default function AdminTrackingHubPage() {
                 </div>
               </div>
 
-              {form.scope === 'CATEGORY' && (
-                <div className="space-y-1.5">
-                  <div className="text-[11px] text-slate-500">
-                    {isVi
-                      ? `Chọn 1 hoặc nhiều Danh mục (tải động từ website — đã chọn ${form.categoryIds.length}):`
-                      : `Select 1 or more categories (${form.categoryIds.length} selected):`}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-                    {categories.length === 0 ? (
-                      <span className="text-xs text-slate-400">{isVi ? 'Chưa có danh mục nào.' : 'No categories found.'}</span>
-                    ) : (
-                      categories.map((cat) => {
-                        const checked = form.categoryIds.includes(cat.id);
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() =>
-                              setForm((prev) => ({
-                                ...prev,
-                                categoryIds: checked
-                                  ? prev.categoryIds.filter((id) => id !== cat.id)
-                                  : [...prev.categoryIds, cat.id],
-                              }))
-                            }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                              checked
-                                ? 'bg-indigo-600 text-white border-indigo-600'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
-                            }`}
-                          >
-                            {checked ? '✓ ' : '+ '}
-                            {cat.name}
-                          </button>
-                        );
-                      })
-                    )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    {isVi ? 'Tên gợi nhớ *' : 'Pixel Name *'}
+                  </label>
+                  <input
+                    required
+                    name="pixel_friendly_name"
+                    autoComplete="off"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder={form.platform === 'TIKTOK' ? 'vd: TikTok Pixel Chính' : 'vd: Meta Pixel Chính'}
+                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    {form.platform === 'TIKTOK' ? 'TikTok Pixel ID *' : 'Meta Pixel / Dataset ID *'}
+                  </label>
+                  <input
+                    required
+                    name="ad_pixel_dataset_id"
+                    autoComplete="off"
+                    value={form.pixelId}
+                    onChange={(e) => setForm({ ...form, pixelId: e.target.value.replace(/\s+/g, '') })}
+                    placeholder="vd: 1722775379541022"
+                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    {isVi ? 'Test Code (tùy chọn)' : 'Test Code (optional)'}
+                  </label>
+                  <input
+                    name="ad_pixel_test_code"
+                    autoComplete="off"
+                    value={form.testEventCode}
+                    onChange={(e) => setForm({ ...form, testEventCode: e.target.value.trim() })}
+                    placeholder="TEST12345"
+                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Pixel Routing Scope: GLOBAL / CATEGORY / STORE */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-black uppercase text-slate-700">
+                    {isVi ? 'Phạm vi bắn Pixel & CAPI (Ưu tiên: Brand → Danh mục → Toàn site)' : 'Pixel & CAPI Scope (Priority: Store → Category → Global)'}
+                  </label>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(
+                      [
+                        ['GLOBAL', isVi ? 'Toàn site (Dự phòng)' : 'Global (Fallback)'],
+                        ['CATEGORY', isVi ? 'Theo Danh mục (Khuyên dùng)' : 'By Category'],
+                        ['STORE', isVi ? 'Theo 1 Brand' : 'By Brand'],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setForm({ ...form, scope: val })}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                          form.scope === val
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
 
-              {form.scope === 'STORE' && (
-                <div className="max-w-sm">
+                {form.scope === 'CATEGORY' && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-slate-500">
+                      {isVi
+                        ? `Chọn 1 hoặc nhiều Danh mục (tải động từ website — đã chọn ${form.categoryIds.length}):`
+                        : `Select 1 or more categories (${form.categoryIds.length} selected):`}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                      {categories.length === 0 ? (
+                        <span className="text-xs text-slate-400">{isVi ? 'Chưa có danh mục nào.' : 'No categories found.'}</span>
+                      ) : (
+                        categories.map((cat) => {
+                          const checked = form.categoryIds.includes(cat.id);
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  categoryIds: checked
+                                    ? prev.categoryIds.filter((id) => id !== cat.id)
+                                    : [...prev.categoryIds, cat.id],
+                                }))
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                checked
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
+                              }`}
+                            >
+                              {checked ? '✓ ' : '+ '}
+                              {cat.name}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {form.scope === 'STORE' && (
+                  <div className="max-w-sm">
+                    <AdminSearchableSelect
+                      value={form.storeId}
+                      onChange={(val) => setForm({ ...form, storeId: val })}
+                      options={[
+                        { value: '', label: isVi ? '-- Chọn Brand / Store --' : '-- Select Brand --' },
+                        ...stores.map((s) => ({ value: String(s.id), label: s.name })),
+                      ]}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    {isVi ? 'Sự kiện khi Click Ads (CAPI)' : 'Click CAPI Event'}
+                  </label>
                   <AdminSearchableSelect
-                    value={form.storeId}
-                    onChange={(val) => setForm({ ...form, storeId: val })}
+                    value={form.clickEventName}
+                    onChange={(val) => setForm({ ...form, clickEventName: val })}
+                    searchable={false}
                     options={[
-                      { value: '', label: isVi ? '-- Chọn Brand / Store --' : '-- Select Brand --' },
-                      ...stores.map((s) => ({ value: String(s.id), label: s.name })),
+                      { value: 'ViewContent', label: 'ViewContent (Khuyên dùng)' },
+                      { value: 'PageView', label: 'PageView (Xem trang)' },
+                      { value: 'InitiateCheckout', label: 'InitiateCheckout (Bấm mua)' },
                     ]}
                   />
                 </div>
-              )}
-            </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    {isVi ? 'Sự kiện khi có Đơn (Postback)' : 'Conversion Event'}
+                  </label>
+                  <AdminSearchableSelect
+                    value={form.conversionEventName}
+                    onChange={(val) => setForm({ ...form, conversionEventName: val })}
+                    searchable={false}
+                    options={[
+                      { value: 'Purchase', label: 'Purchase (Mua hàng)' },
+                      { value: 'Lead', label: 'Lead (Khách tiềm năng)' },
+                    ]}
+                  />
+                </div>
+              </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-3">
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                  {isVi ? 'Sự kiện khi Click Ads (CAPI)' : 'Click CAPI Event'}
-                </label>
-                <AdminSearchableSelect
-                  value={form.clickEventName}
-                  onChange={(val) => setForm({ ...form, clickEventName: val })}
-                  searchable={false}
-                  options={[
-                    { value: 'ViewContent', label: 'ViewContent (Khuyên dùng)' },
-                    { value: 'PageView', label: 'PageView (Xem trang)' },
-                    { value: 'InitiateCheckout', label: 'InitiateCheckout (Bấm mua)' },
-                  ]}
-                />
-              </div>
-              <div className="md:col-span-3">
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                  {isVi ? 'Sự kiện khi có Đơn (Postback)' : 'Conversion Event'}
-                </label>
-                <AdminSearchableSelect
-                  value={form.conversionEventName}
-                  onChange={(val) => setForm({ ...form, conversionEventName: val })}
-                  searchable={false}
-                  options={[
-                    { value: 'Purchase', label: 'Purchase (Mua hàng)' },
-                    { value: 'Lead', label: 'Lead (Khách tiềm năng)' },
-                  ]}
-                />
-              </div>
-              <div className="md:col-span-4">
-                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                  Access Token (Meta CAPI / TikTok EAPI) *
-                </label>
-                <input
-                  required
-                  type="password"
-                  name="ad_pixel_access_token"
-                  autoComplete="new-password"
-                  value={form.accessToken}
-                  onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
-                  placeholder="EAA..."
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
-                />
-              </div>
-              <div className="md:col-span-2">
+              <div className="flex flex-col sm:flex-row gap-3 items-end">
+                <div className="flex-1 w-full">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    {form.platform === 'TIKTOK' ? 'TikTok Events API Access Token *' : 'Meta CAPI Access Token *'}
+                  </label>
+                  <input
+                    required
+                    type="password"
+                    name="ad_pixel_access_token"
+                    autoComplete="new-password"
+                    value={form.accessToken}
+                    onChange={(e) => setForm({ ...form, accessToken: e.target.value.trim() })}
+                    placeholder={form.platform === 'TIKTOK' ? 'Dán TikTok Access Token...' : 'EAA...'}
+                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
+                  />
+                </div>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   <Plus size={14} /> {busy ? (isVi ? 'Đang lưu...' : 'Saving...') : isVi ? 'Thêm Pixel' : 'Add Pixel'}
                 </button>
               </div>
+            </form>
+
+            {/* Right column: Fixed Live Side-by-Side Pixel Guide */}
+            <div className="lg:col-span-5">
+              <PixelPlatformGuidePanel platform={form.platform} isVi={isVi} />
             </div>
-          </form>
+          </div>
 
           {lastTestResult && (
             <div

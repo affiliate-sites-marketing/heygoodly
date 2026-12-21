@@ -139,7 +139,7 @@ public class DirectSocialOAuthService {
                     + "&scope=" + enc(scopes)
                     + "&state=" + enc(state);
         } else if ("threads".equals(platform)) {
-            String scopes = "threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies";
+            String scopes = "threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies,threads_manage_insights";
             oauthUrl = apiProps.threadsOauthUrl()
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
@@ -639,11 +639,12 @@ public class DirectSocialOAuthService {
     private List<PendingAccountInternal> exchangeThreads(
             String appId, String appSecret, String redirectUri, String code
     ) throws Exception {
+        String cleanCode = code != null ? code.replace("#_", "").trim() : "";
         String form = "client_id=" + enc(appId)
                 + "&client_secret=" + enc(appSecret)
                 + "&grant_type=authorization_code"
                 + "&redirect_uri=" + enc(redirectUri)
-                + "&code=" + enc(code);
+                + "&code=" + enc(cleanCode);
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(apiProps.threadsGraphUrl() + "/oauth/access_token"))
                 .timeout(Duration.ofSeconds(15))
@@ -654,7 +655,9 @@ public class DirectSocialOAuthService {
         JsonNode root = objectMapper.readTree(resp.body());
         String shortToken = root.path("access_token").asText("");
         if (shortToken.isBlank()) {
-            throw new IllegalStateException(root.path("error_message").asText("Cannot obtain Threads access token"));
+            String errMsg = root.path("error_message").asText(
+                    root.path("error").path("message").asText("Cannot obtain Threads access token"));
+            throw new IllegalStateException(errMsg);
         }
 
         String finalToken = shortToken;

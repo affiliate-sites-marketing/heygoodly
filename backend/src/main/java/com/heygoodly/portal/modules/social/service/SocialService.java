@@ -652,7 +652,7 @@ public class SocialService implements SocialAttributionPort {
                     Return ONLY a valid JSON object containing the exact platform keys requested PLUS "first_comment".
 
                     LANGUAGE REQUIREMENT:
-                    - Write 100% in %s. Sound like a sharp, trustworthy human creator — NEVER like a corporate brochure or generic AI.
+                    - Write 100%% in %s. Sound like a sharp, trustworthy human creator — NEVER like a corporate brochure or generic AI.
 
                     STRICT ANTI-AI-SLOP RULES (MANDATORY):
                     - NEVER use clichés: "In today's fast-paced world", "Are you looking for", "Discover the ultimate", "Game-changer", "Elevate your", "Dive into", "Unlock", "Look no further", "Revolutionize", "Seamless", "Trong thế giới hiện đại".
@@ -712,7 +712,15 @@ public class SocialService implements SocialAttributionPort {
                 throw new AppException(Response.Status.BAD_GATEWAY, "AI_CAPTION_FAILED", "Core Hub HTTP " + resp.statusCode());
             }
             JsonNode root = objectMapper.readTree(resp.body());
-            String content = root.path("choices").path(0).path("message").path("content").asText("{}");
+            String content = root.path("choices").path(0).path("message").path("content").asText("{}").trim();
+            if (content.startsWith("```")) {
+                content = content.replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", "").trim();
+            }
+            int firstBrace = content.indexOf('{');
+            int lastBrace = content.lastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace) {
+                content = content.substring(firstBrace, lastBrace + 1);
+            }
             @SuppressWarnings("unchecked")
             Map<String, Object> parsed = objectMapper.readValue(content, Map.class);
 
@@ -790,9 +798,21 @@ public class SocialService implements SocialAttributionPort {
         return cleaned;
     }
 
+    private static String cleanExcerptText(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String s = raw.trim();
+        if (s.startsWith("{") || s.startsWith("```")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"excerpt\"\\s*:\\s*\"([^\"]{10,})").matcher(s);
+            if (m.find()) return m.group(1).replace("\\\"", "\"").trim();
+            return "";
+        }
+        return s;
+    }
+
     private String buildDeterministicFallbackCaption(String platform, String title, String summary, boolean isVi) {
         String p = platform == null ? "" : platform.toLowerCase();
-        String shortSum = summary.length() > 180 ? summary.substring(0, 177) + "..." : summary;
+        String cleanSum = cleanExcerptText(summary);
+        String shortSum = cleanSum.length() > 180 ? cleanSum.substring(0, 177) + "..." : cleanSum;
         if (p.contains("threads")) {
             return isVi
                     ? "Thật sự bất ngờ sau khi soi kỹ " + title + " — bạn nào từng dùng rồi thấy đáng tiền không? 👇"

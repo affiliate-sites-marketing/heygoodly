@@ -554,10 +554,21 @@ export default function AdminSocialHubPage() {
     }
   }, []);
 
+  function cleanPostExcerpt(raw?: string): string {
+    const s = (raw || '').trim();
+    if (!s) return '';
+    if (s.startsWith('{') || s.startsWith('```')) {
+      const m = s.match(/"excerpt"\s*:\s*"([^"]{10,})/);
+      if (m && m[1]) return m[1].replace(/\\"/g, '"').trim();
+      return '';
+    }
+    return s;
+  }
+
   function applyPickedPost(picked: SitePostOption) {
     setPickedPostId(String(picked.id));
     setTitle(picked.title || '');
-    setSummary(picked.excerpt || '');
+    setSummary(cleanPostExcerpt(picked.excerpt));
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const linkedStore = picked.storeId ? siteStores.find((s) => s.id === picked.storeId) : undefined;
     if (linkedStore?.slug) {
@@ -730,7 +741,7 @@ export default function AdminSocialHubPage() {
         hookStyle,
         brief: campaignBrief,
         platforms: targetPlatforms,
-      });
+      }, { timeout: 60000 });
       const d = res.data?.data ?? {};
       setCaptions((prev) => {
         const next = { ...prev };
@@ -748,10 +759,19 @@ export default function AdminSocialHubPage() {
           ? `AI đã viết chuẩn hóa cho ${targetPlatforms.length} nền tảng${cr} — kiểm tra Hook & ảnh rồi bấm Đăng!`
           : `AI drafted high-engagement copy for ${targetPlatforms.length} platforms${cr} — review Hook & media then Publish!`
       );
-    } catch {
-      const fallback = summary ? `${title}\n\n${summary}` : title;
-      setCaptions({ facebook: fallback, threads: fallback, instagram: fallback, tiktok: fallback });
-      notify(isVi ? 'Đã điền nháp từ tiêu đề & tóm tắt — bạn có thể chỉnh sửa và chọn ảnh.' : 'Filled draft from title & summary.');
+    } catch (err: unknown) {
+      const errMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      const cleanSum = cleanPostExcerpt(summary);
+      const fallback = cleanSum ? `${title}\n\n${cleanSum}` : title;
+      const fbMap: Record<string, string> = {};
+      for (const p of targetPlatforms) fbMap[p] = fallback;
+      setCaptions((prev) => ({ ...prev, ...fbMap }));
+      notify(
+        errMsg
+          ? `AI lỗi (${errMsg}) — đã tạm điền nháp từ tiêu đề.`
+          : isVi ? 'AI tạm bận — đã điền nháp từ tiêu đề & tóm tắt.' : 'AI busy — filled draft from title & summary.',
+        'err'
+      );
     } finally {
       setGenerating(false);
     }
@@ -773,7 +793,7 @@ export default function AdminSocialHubPage() {
         hookStyle,
         brief: campaignBrief ? `${campaignBrief} (Create a fresh alternative hook)` : 'Create a fresh, sharper alternative hook.',
         platforms: [plat],
-      });
+      }, { timeout: 60000 });
       const d = res.data?.data ?? {};
       if (typeof d[plat] === 'string' && d[plat].trim()) {
         setCaptions((prev) => ({ ...prev, [plat]: d[plat] }));
@@ -1588,7 +1608,7 @@ export default function AdminSocialHubPage() {
                     <button
                       type="button"
                       onClick={generate4Tones}
-                      disabled={generating || !title.trim()}
+                      disabled={generating}
                       className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs font-black bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer disabled:opacity-50 shadow-xs"
                     >
                       <Sparkles size={14} />
