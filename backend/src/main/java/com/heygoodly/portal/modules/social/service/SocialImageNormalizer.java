@@ -98,41 +98,32 @@ public class SocialImageNormalizer {
      */
     public String ensureInstagramReadyUrl(String imageUrl) {
         if (imageUrl == null || imageUrl.isBlank()) return imageUrl;
-        String normalizedUrl = imageUrl.trim();
-        // Unsplash `auto=format` serves image/webp to Meta's crawler, which Instagram rejects with
-        // "Only photo or video can be accepted as media type." Force JPEG via fm=jpg.
-        if (normalizedUrl.toLowerCase(Locale.ROOT).contains("images.unsplash.com")) {
-            normalizedUrl = normalizedUrl.replaceAll("([?&])auto=format(&?)", "$1").replaceAll("[?&]$", "");
-            if (!normalizedUrl.toLowerCase(Locale.ROOT).contains("fm=jpg")) {
-                normalizedUrl += (normalizedUrl.contains("?") ? "&" : "?") + "fm=jpg";
-            }
-        }
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(normalizedUrl))
+                    .uri(URI.create(imageUrl.trim()))
                     .timeout(Duration.ofSeconds(15))
                     .GET()
                     .build();
             HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
             if (resp.statusCode() < 200 || resp.statusCode() >= 300 || resp.body() == null || resp.body().length == 0) {
-                return normalizedUrl;
+                return imageUrl;
             }
             String contentType = resp.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
-            boolean isWebp = contentType.contains("webp") || normalizedUrl.toLowerCase(Locale.ROOT).endsWith(".webp");
+            boolean isWebp = contentType.contains("webp") || imageUrl.toLowerCase(Locale.ROOT).endsWith(".webp");
 
             BufferedImage src = ImageIO.read(new ByteArrayInputStream(resp.body()));
             if (src == null) {
-                return normalizedUrl;
+                return imageUrl;
             }
             int w = src.getWidth();
             int h = src.getHeight();
-            if (w <= 0 || h <= 0) return normalizedUrl;
+            if (w <= 0 || h <= 0) return imageUrl;
 
             double ratio = (double) w / (double) h;
             boolean ratioOk = ratio >= IG_MIN_RATIO && ratio <= IG_MAX_RATIO;
             boolean sizeOk = resp.body().length <= 7 * 1024 * 1024;
             if (ratioOk && !isWebp && sizeOk) {
-                return normalizedUrl;
+                return imageUrl;
             }
 
             // Smart Fit / Pad onto 1080x1080 white canvas without cropping or distorting the product
@@ -158,16 +149,11 @@ public class SocialImageNormalizer {
             String key = "social-normalized/ig-" + System.currentTimeMillis() + "-"
                     + (Math.abs(UUID.randomUUID().hashCode()) % 10000) + ".jpg";
             String uploaded = minioStorage.uploadBytes(key, outBytes, "image/jpeg");
-            // Never replace a public HTTPS image with a localhost/private MinIO URL unreachable by Meta
-            if (uploaded == null || !uploaded.startsWith("https://")
-                    || uploaded.contains("localhost") || uploaded.contains("127.0.0.1") || uploaded.contains("host.docker.internal")) {
-                return normalizedUrl;
-            }
             LOG.infof("Normalized Instagram image (%dx%d ratio=%.2f -> 1080x1080): %s", w, h, ratio, uploaded);
             return uploaded;
         } catch (Exception e) {
-            LOG.debugf("ensureInstagramReadyUrl kept original (%s): %s", normalizedUrl, e.getMessage());
-            return normalizedUrl;
+            LOG.debugf("ensureInstagramReadyUrl kept original (%s): %s", imageUrl, e.getMessage());
+            return imageUrl;
         }
     }
 
