@@ -120,7 +120,7 @@ export default function AdminUserGuidePage() {
   const [search, setSearch] = useState('');
   const [activeId, setActiveId] = useState('quickstart');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
-  const [postizPlatformTab, setPostizPlatformTab] = useState<'facebook' | 'instagram' | 'threads' | 'tiktok'>('facebook');
+  const [postizPlatformTab, setPostizPlatformTab] = useState<'facebook' | 'instagram' | 'threads' | 'tiktok' | 'x' | 'pinterest'>('facebook');
 
   const visibleSections = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -762,6 +762,8 @@ export default function AdminUserGuidePage() {
                         { id: 'instagram', label: 'Instagram', activeCls: 'bg-pink-600 text-white border-pink-600' },
                         { id: 'threads', label: 'Threads', activeCls: 'bg-slate-900 text-white border-slate-900' },
                         { id: 'tiktok', label: 'TikTok', activeCls: 'bg-cyan-600 text-white border-cyan-600' },
+                        { id: 'x', label: 'X (Twitter)', activeCls: 'bg-neutral-950 text-white border-neutral-950' },
+                        { id: 'pinterest', label: 'Pinterest', activeCls: 'bg-red-600 text-white border-red-600' },
                       ] as const
                     ).map((pt) => (
                       <button
@@ -980,6 +982,66 @@ export default function AdminUserGuidePage() {
                             ? '⚠️ Lưu ý: TikTok bắt buộc phải có Video (.mp4) hoặc Ảnh (Photo Carousel). Nếu tài khoản ở chế độ Riêng tư (Private), bài đăng sẽ chỉ hiện ở mục nháp/riêng tư.'
                             : '⚠️ Note: TikTok requires Video (.mp4) or Photo Carousel. Private accounts cannot publish publicly.'}
                         </div>
+                      </>
+                    )}
+
+                    {postizPlatformTab === 'x' && (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-black text-slate-900">
+                            {isVi ? 'Hướng dẫn kết nối X / Twitter (Không BM — Gói Free OK)' : 'X (Twitter) Connection Steps (No BM — Free Tier OK)'}
+                          </div>
+                          <a
+                            href="https://developer.x.com/en/portal/dashboard"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-950 text-white text-[11px] font-bold hover:opacity-90"
+                          >
+                            {isVi ? 'Mở X Developer Portal ↗' : 'Open X Developer Portal ↗'}
+                          </a>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện & An toàn:' : 'Prerequisites & Safety:'}</strong>{' '}
+                          {isVi
+                            ? 'Không có BM. Gói Free của X API v2 hỗ trợ đăng ~500 Tweet/tháng kèm tối đa 4 ảnh (media.write) và tự động thả link /r/{slug} ở Reply đầu tiên.'
+                            : 'No BM. X API v2 Free tier supports ~500 tweets/month with up to 4 images (media.write) and auto First Reply.'}
+                        </div>
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>{isVi ? 'Mở developer.x.com → tạo Project & App (gói Free).' : 'Open developer.x.com → create Project & App (Free tier).'}</li>
+                          <li>{isVi ? 'Vào User authentication settings → Set up → chọn "Read and write", loại App: "Web App, Automated App or Bot".' : 'User authentication settings → Set up → Permissions: Read and write → Web App, Automated App or Bot.'}</li>
+                          <li>{isVi ? 'Dán Redirect URI (https://domain-cua-ban/api/v1/social/oauth/callback/x) vào Callback URI và trang chủ web vào Website URL → Save.' : 'Paste Redirect URI into Callback URI and your site URL into Website URL → Save.'}</li>
+                          <li>{isVi ? 'Copy OAuth 2.0 Client ID & Client Secret → vào /admin/social → Tab 3 → "+ Thêm App MXH" → chọn X (Twitter) → bấm "Lưu & Kết nối ngay" (tự gia hạn token tự động).' : 'Copy OAuth 2.0 Client ID & Client Secret → /admin/social → Tab 3 → X (Twitter) → Save & Connect Now.'}</li>
+                        </ol>
+                      </>
+                    )}
+
+                    {postizPlatformTab === 'pinterest' && (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-black text-slate-900">
+                            {isVi ? 'Hướng dẫn kết nối Pinterest (Không BM — Chọn Board · Link /r/)' : 'Pinterest Connection Steps (No BM — Board Picker + /r/ Link)'}
+                          </div>
+                          <a
+                            href="https://developers.pinterest.com/apps/"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold hover:opacity-90"
+                          >
+                            {isVi ? 'Mở Pinterest Developers ↗' : 'Open Pinterest Developers ↗'}
+                          </a>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <strong className="text-slate-900">{isVi ? 'Điều kiện & An toàn:' : 'Prerequisites & Safety:'}</strong>{' '}
+                          {isVi
+                            ? 'Tài khoản Pinterest Business (miễn phí, không có BM khóa kênh) và đã tạo sẵn ít nhất 1 Board. Mỗi Pin đăng lên tự gắn link /r/{slug} dẫn thẳng sang Partner + đếm S2S Click.'
+                            : 'Free Pinterest Business account with at least 1 Board. Every Pin links directly to /r/{slug} for S2S click tracking.'}
+                        </div>
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>{isVi ? 'Mở developers.pinterest.com/apps → Connect App → đặt tên và tạo App.' : 'Open developers.pinterest.com/apps → Connect App.'}</li>
+                          <li>{isVi ? 'Trong trang App → dán Redirect URI (https://domain-cua-ban/api/v1/social/oauth/callback/pinterest) vào Redirect URIs → Save.' : 'Paste Redirect URI under Redirect URIs → Save.'}</li>
+                          <li>{isVi ? 'Copy App ID & App secret key → vào /admin/social → Tab 3 → "+ Thêm App MXH" → chọn Pinterest → bấm "Lưu & Kết nối ngay".' : 'Copy App ID & App secret key → /admin/social → Tab 3 → Pinterest → Save & Connect Now.'}</li>
+                          <li>{isVi ? 'Tích chọn các Board hiện ra trên Modal web → Kết nối là xong! (App Trial chạy Sandbox qua SOCIAL_PINTEREST_API_URL; xin Standard Access để đăng Pin Public).' : 'Select your Pinterest Boards in the modal → Connect! (Request Standard Access for Public Pins).'}</li>
+                        </ol>
                       </>
                     )}
                   </div>

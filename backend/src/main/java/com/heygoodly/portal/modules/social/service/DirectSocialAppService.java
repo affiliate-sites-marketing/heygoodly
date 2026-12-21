@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.setting.entity.SystemSettingEntity;
 import com.heygoodly.portal.modules.setting.repository.SystemSettingRepository;
+import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
+import com.heygoodly.portal.modules.social.repository.SocialChannelRepository;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -33,7 +35,7 @@ public class DirectSocialAppService {
     public record StoredDirectApp(
             String id,
             String name,
-            String platform, // facebook | instagram-standalone | threads | tiktok
+            String platform, // facebook | instagram-standalone | threads | tiktok | x | pinterest
             String appId,
             String encryptedAppSecret,
             String configId, // Optional Meta Unified Login configuration ID (2026+)
@@ -64,16 +66,19 @@ public class DirectSocialAppService {
     ) {}
 
     private final SystemSettingRepository settingRepo;
+    private final SocialChannelRepository channelRepo;
     private final ObjectMapper objectMapper;
     private final SocialTokenCrypto crypto;
 
     @Inject
     public DirectSocialAppService(
             SystemSettingRepository settingRepo,
+            SocialChannelRepository channelRepo,
             ObjectMapper objectMapper,
             SocialTokenCrypto crypto
     ) {
         this.settingRepo = settingRepo;
+        this.channelRepo = channelRepo;
         this.objectMapper = objectMapper;
         this.crypto = crypto;
     }
@@ -159,6 +164,12 @@ public class DirectSocialAppService {
         if (list.removeIf(a -> id.equals(a.id()))) {
             writeStored(list);
         }
+        // Cascade-remove any social channels linked to this Direct App
+        for (SocialChannelEntity ch : channelRepo.listAll()) {
+            if (ch.platformSettings != null && id.equals(String.valueOf(ch.platformSettings.get("_directAppId")))) {
+                channelRepo.delete(ch);
+            }
+        }
     }
 
     private DirectAppViewDto toView(StoredDirectApp a) {
@@ -217,6 +228,8 @@ public class DirectSocialAppService {
         if (p.contains("instagram")) return "instagram-standalone";
         if (p.contains("threads")) return "threads";
         if (p.contains("tiktok")) return "tiktok";
+        if (p.equals("x") || p.contains("twitter")) return "x";
+        if (p.contains("pinterest")) return "pinterest";
         return "facebook";
     }
 
@@ -225,6 +238,8 @@ public class DirectSocialAppService {
             case "instagram-standalone" -> "IG App ";
             case "threads" -> "Threads App ";
             case "tiktok" -> "TikTok App ";
+            case "x" -> "X App ";
+            case "pinterest" -> "Pinterest App ";
             default -> "FB App ";
         };
     }

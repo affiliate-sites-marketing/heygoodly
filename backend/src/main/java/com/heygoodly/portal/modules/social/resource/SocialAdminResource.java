@@ -273,6 +273,11 @@ public class SocialAdminResource {
         return ApiResponse.ok(socialService.getChannelAnalytics(id, days));
     }
 
+    @POST @Path("/channels/{id}/test")
+    public ApiResponse<Map<String, Object>> testChannel(@PathParam("id") Long id) {
+        return ApiResponse.ok(socialService.testChannelConnection(id));
+    }
+
     @GET @Path("/rules")
     public ApiResponse<List<SocialShareRuleEntity>> listRules() {
         return ApiResponse.ok(socialService.listRules());

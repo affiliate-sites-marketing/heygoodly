@@ -535,6 +535,14 @@ public class SocialService implements SocialAttributionPort {
         return res;
     }
 
+    public Map<String, Object> testChannelConnection(Long channelId) {
+        SocialChannelEntity ch = channelRepo.findById(channelId);
+        if (ch == null) {
+            throw new AppException(Response.Status.NOT_FOUND, "CHANNEL_NOT_FOUND", "Không tìm thấy kênh MXH.");
+        }
+        return directMetaPublisher.testChannelConnection(ch);
+    }
+
     public Map<String, Object> getChannelAnalytics(Long channelId, int days) {
         SocialConnectionEntity conn = connRepo.findActive()
                 .orElseThrow(() -> new AppException(Response.Status.BAD_REQUEST, "NO_POSTIZ_CONN", "Please configure Postiz connection first"));
@@ -598,7 +606,7 @@ public class SocialService implements SocialAttributionPort {
             }
         }
         if (targetPlatforms.isEmpty()) {
-            targetPlatforms = List.of("facebook", "instagram", "threads", "tiktok");
+            targetPlatforms = List.of("facebook", "instagram", "threads", "tiktok", "x", "pinterest");
         }
 
         if (siteApiKey == null || siteApiKey.isBlank()) {
@@ -776,7 +784,7 @@ public class SocialService implements SocialAttributionPort {
     private String sanitizeSocialCaption(String platform, String caption) {
         String cleaned = caption.replace("\r\n", "\n").replaceAll("\n{3,}", "\n\n").trim();
         String p = platform == null ? "" : platform.toLowerCase();
-        if (p.contains("facebook") || p.contains("instagram") || p.contains("threads") || p.contains("tiktok")) {
+        if (p.contains("facebook") || p.contains("instagram") || p.contains("threads") || p.contains("tiktok") || p.equals("x") || p.contains("twitter")) {
             cleaned = cleaned.replaceAll("https?://\\S+", "").replaceAll(" {2,}", " ").replaceAll("\n +", "\n").trim();
         }
         return cleaned;
@@ -1055,7 +1063,7 @@ public class SocialService implements SocialAttributionPort {
                 .distinct()
                 .toList();
         if (activePlatforms.isEmpty()) {
-            activePlatforms = List.of("facebook", "instagram", "threads", "tiktok");
+            activePlatforms = List.of("facebook", "instagram", "threads", "tiktok", "x", "pinterest");
         }
 
         boolean hasInitialSnippets = customCaptionsByPlatform != null && !customCaptionsByPlatform.isEmpty();

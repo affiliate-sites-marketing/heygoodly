@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.social.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.social.config.SocialApiProperties;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostTargetEntity;
@@ -42,8 +43,6 @@ import java.util.Set;
 public class SocialCommentService {
 
     private static final Logger LOG = Logger.getLogger(SocialCommentService.class);
-    private static final String GRAPH_FB = "https://graph.facebook.com/" + DirectSocialOAuthService.GRAPH_VERSION;
-    private static final String GRAPH_THREADS = "https://graph.threads.net/v1.0";
     private static final int MAX_AUTO_REPLIES_PER_CYCLE = 20;
 
     @RegisterForReflection
@@ -77,6 +76,7 @@ public class SocialCommentService {
     private final SocialPostRepository postRepo;
     private final SocialChannelRepository channelRepo;
     private final DirectMetaPublisher metaPublisher;
+    private final SocialApiProperties apiProps;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String coreHubUrl;
@@ -88,6 +88,7 @@ public class SocialCommentService {
             SocialPostRepository postRepo,
             SocialChannelRepository channelRepo,
             DirectMetaPublisher metaPublisher,
+            SocialApiProperties apiProps,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.corehub.base-url", defaultValue = "http://core-hub-backend:8084/v1") String coreHubUrl,
             @ConfigProperty(name = "app.corehub.site-api-key") java.util.Optional<String> siteApiKey
@@ -96,6 +97,7 @@ public class SocialCommentService {
         this.postRepo = postRepo;
         this.channelRepo = channelRepo;
         this.metaPublisher = metaPublisher;
+        this.apiProps = apiProps;
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl;
         this.siteApiKey = siteApiKey.orElse("");
@@ -126,11 +128,11 @@ public class SocialCommentService {
                 Map<String, String> form = new LinkedHashMap<>();
                 form.put("hide", String.valueOf(hide));
                 form.put("access_token", ctx.token());
-                postForm(GRAPH_THREADS + "/" + enc(commentId.trim()) + "/manage_reply", form);
+                postForm(apiProps.threadsGraphV1() + "/" + enc(commentId.trim()) + "/manage_reply", form);
                 return Map.of("commentId", commentId, "hidden", hide, "ok", true);
             }
             boolean isIg = isInstagram(ctx.channel().platform);
-            String base = isIg ? metaPublisher.graphBaseFor(ctx.channel()) : GRAPH_FB;
+            String base = isIg ? metaPublisher.graphBaseFor(ctx.channel()) : apiProps.fbGraphVersioned();
             Map<String, String> form = new LinkedHashMap<>();
             form.put(isIg ? "hide" : "is_hidden", String.valueOf(hide));
             form.put("access_token", ctx.token());
@@ -310,12 +312,12 @@ public class SocialCommentService {
         try {
             boolean isTh = isThreads(ch.platform);
             boolean isIg = isInstagram(ch.platform);
-            String base = isIg ? metaPublisher.graphBaseFor(ch) : GRAPH_FB;
+            String base = isIg ? metaPublisher.graphBaseFor(ch) : apiProps.fbGraphVersioned();
             String url = isTh
-                    ? GRAPH_THREADS + "/" + enc(externalPostId) + "/replies?fields=" + enc("id,username,text,timestamp,hide_status") + "&limit=50&access_token=" + enc(token)
+                    ? apiProps.threadsGraphV1() + "/" + enc(externalPostId) + "/replies?fields=" + enc("id,username,text,timestamp,hide_status") + "&limit=50&access_token=" + enc(token)
                     : isIg
                     ? base + "/" + enc(externalPostId) + "/comments?fields=" + enc("id,username,text,timestamp,hidden,like_count,replies{id,username,text,timestamp}") + "&limit=50&access_token=" + enc(token)
-                    : GRAPH_FB + "/" + enc(externalPostId) + "/comments?fields=" + enc("id,from{id,name},message,created_time,is_hidden,like_count,comments{id,from{id,name},message,created_time}") + "&limit=50&access_token=" + enc(token);
+                    : apiProps.fbGraphVersioned() + "/" + enc(externalPostId) + "/comments?fields=" + enc("id,from{id,name},message,created_time,is_hidden,like_count,comments{id,from{id,name},message,created_time}") + "&limit=50&access_token=" + enc(token);
 
             HttpRequest req = HttpRequest.newBuilder().uri(URI.create(url)).timeout(Duration.ofSeconds(15)).GET().build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -372,20 +374,20 @@ public class SocialCommentService {
                 cForm.put("text", message);
                 cForm.put("reply_to_id", commentId);
                 cForm.put("access_token", token);
-                JsonNode container = postForm(GRAPH_THREADS + "/" + enc(ch.externalId) + "/threads", cForm);
+                JsonNode container = postForm(apiProps.threadsGraphV1() + "/" + enc(ch.externalId) + "/threads", cForm);
                 String cid = container.path("id").asText("");
                 if (cid.isBlank()) throw new IllegalStateException("Threads reply container failed");
                 Map<String, String> pForm = new LinkedHashMap<>();
                 pForm.put("creation_id", cid);
                 pForm.put("access_token", token);
-                JsonNode pub = postForm(GRAPH_THREADS + "/" + enc(ch.externalId) + "/threads_publish", pForm);
+                JsonNode pub = postForm(apiProps.threadsGraphV1() + "/" + enc(ch.externalId) + "/threads_publish", pForm);
                 return pub.path("id").asText("");
             }
             boolean isIg = isInstagram(ch.platform);
-            String base = isIg ? metaPublisher.graphBaseFor(ch) : GRAPH_FB;
+            String base = isIg ? metaPublisher.graphBaseFor(ch) : apiProps.fbGraphVersioned();
             String endpoint = isIg
                     ? base + "/" + enc(commentId) + "/replies"
-                    : GRAPH_FB + "/" + enc(commentId) + "/comments";
+                    : apiProps.fbGraphVersioned() + "/" + enc(commentId) + "/comments";
             Map<String, String> form = new LinkedHashMap<>();
             form.put("message", message);
             form.put("access_token", token);

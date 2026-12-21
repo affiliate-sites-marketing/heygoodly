@@ -254,6 +254,24 @@ export default function AdminSocialHubPage() {
   const [channelOptions, setChannelOptions] = useState<{ id?: string; name?: string }[]>([]);
   const [commentModalTarget, setCommentModalTarget] = useState<{ targetId: number; channelName: string; platform: string } | null>(null);
   const [autoReplyChannel, setAutoReplyChannel] = useState<ChannelRow | null>(null);
+  const [testingChannelId, setTestingChannelId] = useState<number | null>(null);
+
+  async function handleTestChannel(ch: ChannelRow) {
+    setTestingChannelId(ch.id);
+    try {
+      const res = await apiClient.post(`/api/v1/admin/social/channels/${ch.id}/test`);
+      const d = res.data?.data;
+      if (d?.ok) {
+        notify(`✓ ${ch.name} (${d.account || ch.platform}): ${d.message || 'Token OK!'}`);
+      } else {
+        notify(`✕ ${ch.name}: ${d?.message || 'Token hết hạn hoặc lỗi kết nối.'}`, 'err');
+      }
+    } catch {
+      notify(isVi ? `Không kiểm tra được kết nối cho "${ch.name}".` : `Failed to test "${ch.name}".`, 'err');
+    } finally {
+      setTestingChannelId(null);
+    }
+  }
   const pendingAutoSyncRef = useRef(false);
 
   // Settings state (loaded from backend DB — no hardcoded host)
@@ -954,8 +972,8 @@ export default function AdminSocialHubPage() {
         title={isVi ? 'Mạng Xã Hội & Auto-Comment' : 'Social Hub & Auto-Comment'}
         description={
           isVi
-            ? 'Kết nối trực tiếp đa App (FB, IG, Threads, TikTok), soạn bài AI, hẹn lịch khung giờ vàng & tự động trả lời bình luận.'
-            : 'Direct Multi-App publishing (FB, IG, Threads, TikTok), AI captions, smart scheduling & keyword comment auto-reply.'
+            ? 'Kết nối trực tiếp đa App (FB, IG, Threads, TikTok, X, Pinterest), soạn bài AI, hẹn lịch khung giờ vàng & tự động trả lời bình luận.'
+            : 'Direct Multi-App publishing (FB, IG, Threads, TikTok, X, Pinterest), AI captions, smart scheduling & keyword comment auto-reply.'
         }
       >
         <Link
@@ -1917,9 +1935,7 @@ export default function AdminSocialHubPage() {
                   .filter((p): p is string => Boolean(p))
               )
             );
-            const renderPlatforms = hasConnectedChannels
-              ? selectedChannelPlatforms
-              : ['facebook', 'instagram', 'threads', 'tiktok'];
+            const renderPlatforms = hasConnectedChannels ? selectedChannelPlatforms : [];
 
             const gridColsClass =
               renderPlatforms.length === 1
@@ -1940,32 +1956,57 @@ export default function AdminSocialHubPage() {
                         ? `Xem trước & Chỉnh sửa trên Điện thoại (${renderPlatforms.length} kênh đã chọn)`
                         : `Live Mobile Preview & Editor (${renderPlatforms.length} selected)`
                       : isVi
-                      ? 'Xem trước mẫu 4 Màn hình Điện thoại (Chưa có kênh nào kết nối)'
-                      : 'Demo Mobile Preview (Connect channels in Tab 3)'}
+                      ? 'Xem trước & Chỉnh sửa trên Điện thoại (Chưa có kênh nào kết nối)'
+                      : 'Live Mobile Preview (No connected channels yet)'}
                   </div>
-                  <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => setPhoneViewMode('edit')}
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
-                        phoneViewMode === 'edit' ? 'bg-brand-primary text-white' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Pencil size={11} /> {isVi ? 'Chỉnh sửa trực tiếp' : 'Live Edit'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPhoneViewMode('preview')}
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
-                        phoneViewMode === 'preview' ? 'bg-brand-primary text-white' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Eye size={11} /> {isVi ? 'Xem như App điện thoại' : 'Phone Preview'}
-                    </button>
-                  </div>
+                  {hasConnectedChannels && renderPlatforms.length > 0 && (
+                    <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() => setPhoneViewMode('edit')}
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          phoneViewMode === 'edit' ? 'bg-brand-primary text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Pencil size={11} /> {isVi ? 'Chỉnh sửa trực tiếp' : 'Live Edit'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPhoneViewMode('preview')}
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          phoneViewMode === 'preview' ? 'bg-brand-primary text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Eye size={11} /> {isVi ? 'Xem như App điện thoại' : 'Phone Preview'}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {hasConnectedChannels && renderPlatforms.length === 0 ? (
+                {!hasConnectedChannels ? (
+                  <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3">
+                    <Smartphone size={30} className="mx-auto text-slate-300" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-black text-slate-800">
+                        {isVi
+                          ? 'Chưa có kênh Mạng Xã Hội nào được kết nối'
+                          : 'No Social Channels Connected Yet'}
+                      </div>
+                      <div className="text-[11.5px] text-slate-500 max-w-md mx-auto">
+                        {isVi
+                          ? 'Hãy kết nối ít nhất 1 kênh (Facebook, Instagram, Threads, TikTok, X hoặc Pinterest) tại Tab 3 — giao diện xem trước điện thoại sẽ tự động hiển thị đúng các kênh bạn đang kết nối.'
+                          : 'Connect at least 1 channel (Facebook, Instagram, Threads, TikTok, X, or Pinterest) in Tab 3 to unlock live mobile previews for your connected platforms.'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab(SocialTab.SETTINGS)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"
+                    >
+                      {isVi ? 'Kết nối kênh MXH ngay →' : 'Connect Social Channels →'}
+                    </button>
+                  </div>
+                ) : renderPlatforms.length === 0 ? (
                   <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
                     <Smartphone size={28} className="mx-auto text-slate-300" />
                     <div className="text-xs font-bold text-slate-600">
@@ -3127,6 +3168,18 @@ export default function AdminSocialHubPage() {
                         {ch.platformSettings?._provider === 'DIRECT_META' && (
                           <button
                             type="button"
+                            disabled={testingChannelId === ch.id}
+                            onClick={() => handleTestChannel(ch)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCircle2 size={11} />
+                            {testingChannelId === ch.id ? '...' : 'Test'}
+                          </button>
+                        )}
+                        {ch.platformSettings?._provider === 'DIRECT_META' &&
+                          ['facebook', 'instagram', 'threads'].some((p) => (ch.platform || '').toLowerCase().includes(p)) && (
+                          <button
+                            type="button"
                             onClick={() => setAutoReplyChannel(ch)}
                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
                               Boolean(ch.platformSettings?.autoReplyEnabled)
@@ -3142,11 +3195,11 @@ export default function AdminSocialHubPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => openChannelSettings(ch)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200 cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200 cursor-pointer whitespace-nowrap"
                         >
                           {isVi ? 'Cấu hình' : 'Config'}
                         </button>
@@ -3156,7 +3209,7 @@ export default function AdminSocialHubPage() {
                             setEditingChannelId(null);
                             setConfirmDisconnectId(isConfirmingDisconnect ? null : ch.id);
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100 cursor-pointer whitespace-nowrap"
                         >
                           <Unlink size={11} />
                           {isVi ? 'Hủy kết nối' : 'Disconnect'}

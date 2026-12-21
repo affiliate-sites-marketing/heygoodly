@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.social.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.social.config.SocialApiProperties;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialConnectionEntity;
 import com.heygoodly.portal.modules.social.repository.SocialChannelRepository;
@@ -20,9 +21,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +44,7 @@ public class DirectSocialOAuthService {
     public static final String GRAPH_VERSION = "v22.0";
     public static final String PROVIDER_DIRECT_META = "DIRECT_META";
 
-    private record OAuthStateEntry(String directAppId, String platform, String redirectUri, Instant expiresAt) {}
+    private record OAuthStateEntry(String directAppId, String platform, String redirectUri, String codeVerifier, Instant expiresAt) {}
 
     private record PendingSession(String directAppId, List<PendingAccountInternal> accounts, Instant expiresAt) {}
 
@@ -52,8 +56,16 @@ public class DirectSocialOAuthService {
             String avatarUrl,
             String accessToken,
             String refreshToken,
-            boolean igStandalone
-    ) {}
+            boolean igStandalone,
+            String boardId
+    ) {
+        PendingAccountInternal(
+                String externalId, String platform, String name, String handle,
+                String avatarUrl, String accessToken, String refreshToken, boolean igStandalone
+        ) {
+            this(externalId, platform, name, handle, avatarUrl, accessToken, refreshToken, igStandalone, null);
+        }
+    }
 
     @RegisterForReflection
     public record PendingAccountView(
@@ -71,6 +83,7 @@ public class DirectSocialOAuthService {
     private final SocialTokenCrypto crypto;
     private final SocialConnectionRepository connRepo;
     private final SocialChannelRepository channelRepo;
+    private final SocialApiProperties apiProps;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
@@ -80,12 +93,14 @@ public class DirectSocialOAuthService {
             SocialTokenCrypto crypto,
             SocialConnectionRepository connRepo,
             SocialChannelRepository channelRepo,
+            SocialApiProperties apiProps,
             ObjectMapper objectMapper
     ) {
         this.appService = appService;
         this.crypto = crypto;
         this.connRepo = connRepo;
         this.channelRepo = channelRepo;
+        this.apiProps = apiProps;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12)).build();
     }
@@ -100,15 +115,15 @@ public class DirectSocialOAuthService {
         String platform = app.platform();
         String redirectUri = cleanOrigin + "/api/v1/social/oauth/callback/" + platform;
         String state = "st_" + UUID.randomUUID().toString().replace("-", "");
+        String codeVerifier = "x".equals(platform) ? generatePkceVerifier() : null;
 
         cleanupExpired();
-        stateStore.put(state, new OAuthStateEntry(app.id(), platform, redirectUri, Instant.now().plusSeconds(600)));
+        stateStore.put(state, new OAuthStateEntry(app.id(), platform, redirectUri, codeVerifier, Instant.now().plusSeconds(600)));
 
         String oauthUrl;
         String cfgId = app.configId() != null ? app.configId().trim() : "";
         if (!cfgId.isBlank() && ("instagram-standalone".equals(platform) || "facebook".equals(platform))) {
-            // Meta 2026 Unified Login (Facebook Login for Business with config_id -> SUAT never-expiring token)
-            oauthUrl = "https://www.facebook.com/" + GRAPH_VERSION + "/dialog/oauth"
+            oauthUrl = apiProps.facebookOauthUrl() + "/" + apiProps.metaGraphVersion() + "/dialog/oauth"
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&config_id=" + enc(cfgId)
@@ -117,7 +132,7 @@ public class DirectSocialOAuthService {
                     + "&state=" + enc(state);
         } else if ("instagram-standalone".equals(platform)) {
             String scopes = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments";
-            oauthUrl = "https://www.instagram.com/oauth/authorize"
+            oauthUrl = apiProps.instagramOauthUrl()
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
@@ -125,23 +140,42 @@ public class DirectSocialOAuthService {
                     + "&state=" + enc(state);
         } else if ("threads".equals(platform)) {
             String scopes = "threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies";
-            oauthUrl = "https://www.threads.com/oauth/authorize"
+            oauthUrl = apiProps.threadsOauthUrl()
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
                     + "&scope=" + enc(scopes)
                     + "&state=" + enc(state);
         } else if ("tiktok".equals(platform)) {
-            String scopes = "user.info.basic,video.publish,video.upload";
-            oauthUrl = "https://www.tiktok.com/v2/auth/authorize/"
+            String scopes = "user.info.basic,video.list,video.publish,video.upload";
+            oauthUrl = apiProps.tiktokOauthUrl()
                     + "?client_key=" + enc(app.appId())
+                    + "&redirect_uri=" + enc(redirectUri)
+                    + "&response_type=code"
+                    + "&scope=" + enc(scopes)
+                    + "&state=" + enc(state);
+        } else if ("x".equals(platform)) {
+            String scopes = "tweet.read tweet.write users.read media.write offline.access";
+            String challenge = pkceChallengeS256(codeVerifier);
+            oauthUrl = apiProps.xOauthUrl()
+                    + "?response_type=code"
+                    + "&client_id=" + enc(app.appId())
+                    + "&redirect_uri=" + enc(redirectUri)
+                    + "&scope=" + enc(scopes)
+                    + "&state=" + enc(state)
+                    + "&code_challenge=" + enc(challenge)
+                    + "&code_challenge_method=S256";
+        } else if ("pinterest".equals(platform)) {
+            String scopes = "boards:read,boards:write,pins:read,pins:write,user_accounts:read";
+            oauthUrl = apiProps.pinterestOauthUrl()
+                    + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
                     + "&scope=" + enc(scopes)
                     + "&state=" + enc(state);
         } else {
             String scopes = "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement";
-            oauthUrl = "https://www.facebook.com/" + GRAPH_VERSION + "/dialog/oauth"
+            oauthUrl = apiProps.facebookOauthUrl() + "/" + apiProps.metaGraphVersion() + "/dialog/oauth"
                     + "?client_id=" + enc(app.appId())
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
@@ -187,6 +221,8 @@ public class DirectSocialOAuthService {
                         case "instagram-standalone" -> exchangeInstagramStandalone(app.appId(), appSecret, entry.redirectUri(), code);
                         case "threads" -> exchangeThreads(app.appId(), appSecret, entry.redirectUri(), code);
                         case "tiktok" -> exchangeTikTok(app.appId(), appSecret, entry.redirectUri(), code);
+                        case "x" -> exchangeX(app.appId(), appSecret, entry.redirectUri(), code, entry.codeVerifier());
+                        case "pinterest" -> exchangePinterest(app.appId(), appSecret, entry.redirectUri(), code);
                         default -> exchangeFacebookPagesAndIg(app.appId(), appSecret, entry.redirectUri(), code);
                     };
 
@@ -252,6 +288,9 @@ public class DirectSocialOAuthService {
                 settings.put("_encRefreshToken", crypto.encrypt(acc.refreshToken()));
             }
             settings.put("_igStandalone", acc.igStandalone());
+            if (acc.boardId() != null && !acc.boardId().isBlank()) {
+                settings.put("_pinterestBoardId", acc.boardId());
+            }
             settings.put("_tokenUpdatedAt", Instant.now().toString());
             ch.platformSettings = settings;
 
@@ -280,7 +319,7 @@ public class DirectSocialOAuthService {
             // 1. Try direct IG Account ID if user pasted it
             if (igAccountIdHint != null && !igAccountIdHint.isBlank()) {
                 String id = igAccountIdHint.trim();
-                JsonNode ig = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/" + enc(id)
+                JsonNode ig = getJson(apiProps.fbGraphVersioned() + "/" + enc(id)
                         + "?fields=" + enc("id,username,name,profile_picture_url") + "&access_token=" + enc(token));
                 String resolvedId = ig.path("id").asText("");
                 if (!resolvedId.isBlank()) {
@@ -296,7 +335,7 @@ public class DirectSocialOAuthService {
             // 2. Try graph.instagram.com/me (IGAA... tokens)
             if (discovered.isEmpty()) {
                 try {
-                    JsonNode me = getJson("https://graph.instagram.com/" + GRAPH_VERSION + "/me?fields="
+                    JsonNode me = getJson(apiProps.igGraphVersioned() + "/me?fields="
                             + enc("id,user_id,username,name,profile_picture_url") + "&access_token=" + enc(token));
                     String igId = me.path("user_id").asText(me.path("id").asText(""));
                     if (!igId.isBlank()) {
@@ -325,7 +364,7 @@ public class DirectSocialOAuthService {
             // 4. Fallback: graph.facebook.com/me/accounts -> linked instagram_business_account
             if (discovered.isEmpty()) {
                 try {
-                    JsonNode pages = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/me/accounts?fields="
+                    JsonNode pages = getJson(apiProps.fbGraphVersioned() + "/me/accounts?fields="
                             + enc("id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}")
                             + "&limit=100&access_token=" + enc(token));
                     JsonNode data = pages.path("data");
@@ -379,6 +418,9 @@ public class DirectSocialOAuthService {
             }
             settings.put("_encToken", crypto.encrypt(acc.accessToken()));
             settings.put("_igStandalone", acc.igStandalone());
+            if (acc.boardId() != null && !acc.boardId().isBlank()) {
+                settings.put("_pinterestBoardId", acc.boardId());
+            }
             settings.put("_tokenUpdatedAt", Instant.now().toString());
             ch.platformSettings = settings;
             if (ch.id == null) channelRepo.persist(ch);
@@ -388,7 +430,7 @@ public class DirectSocialOAuthService {
     }
 
     private List<PendingAccountInternal> exchangeMetaUnifiedLogin(String appId, String appSecret, String redirectUri, String code) throws Exception {
-        String tokenUrl = "https://graph.facebook.com/" + GRAPH_VERSION + "/oauth/access_token"
+        String tokenUrl = apiProps.fbGraphVersioned() + "/oauth/access_token"
                 + "?client_id=" + enc(appId)
                 + "&redirect_uri=" + enc(redirectUri)
                 + "&client_secret=" + enc(appSecret)
@@ -403,7 +445,7 @@ public class DirectSocialOAuthService {
 
         // Also check me/accounts in case pages + linked IGs were granted
         try {
-            JsonNode pagesJson = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/me/accounts?fields="
+            JsonNode pagesJson = getJson(apiProps.fbGraphVersioned() + "/me/accounts?fields="
                     + enc("id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}")
                     + "&limit=100&access_token=" + enc(accessToken));
             JsonNode data = pagesJson.path("data");
@@ -433,7 +475,7 @@ public class DirectSocialOAuthService {
         List<PendingAccountInternal> out = new ArrayList<>();
         try {
             String appToken = appId + "|" + appSecret;
-            JsonNode dbg = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/debug_token?input_token="
+            JsonNode dbg = getJson(apiProps.fbGraphVersioned() + "/debug_token?input_token="
                     + enc(userOrSuatToken) + "&access_token=" + enc(appToken));
             JsonNode gran = dbg.path("data").path("granular_scopes");
             java.util.Set<String> igIds = new java.util.LinkedHashSet<>();
@@ -453,7 +495,7 @@ public class DirectSocialOAuthService {
             }
             for (String igId : igIds) {
                 try {
-                    JsonNode ig = getJson("https://graph.facebook.com/" + GRAPH_VERSION + "/" + enc(igId)
+                    JsonNode ig = getJson(apiProps.fbGraphVersioned() + "/" + enc(igId)
                             + "?fields=" + enc("id,username,name,profile_picture_url")
                             + "&access_token=" + enc(userOrSuatToken));
                     String resolvedId = ig.path("id").asText(igId);
@@ -474,7 +516,7 @@ public class DirectSocialOAuthService {
     private SocialConnectionEntity ensureConnectionExists() {
         return connRepo.findActive().orElseGet(() -> {
             SocialConnectionEntity c = new SocialConnectionEntity();
-            c.apiBaseUrl = "https://graph.facebook.com/" + GRAPH_VERSION;
+            c.apiBaseUrl = apiProps.fbGraphVersioned();
             c.apiKey = "direct-multi-app";
             c.defaultTimezone = "Asia/Ho_Chi_Minh";
             c.active = true;
@@ -487,7 +529,7 @@ public class DirectSocialOAuthService {
             String appId, String appSecret, String redirectUri, String code
     ) throws Exception {
         // 1. Exchange code -> short-lived user token
-        String tokenUrl = "https://graph.facebook.com/" + GRAPH_VERSION + "/oauth/access_token"
+        String tokenUrl = apiProps.fbGraphVersioned() + "/oauth/access_token"
                 + "?client_id=" + enc(appId)
                 + "&redirect_uri=" + enc(redirectUri)
                 + "&client_secret=" + enc(appSecret)
@@ -499,7 +541,7 @@ public class DirectSocialOAuthService {
         }
 
         // 2. Upgrade -> long-lived user token (so Page tokens returned by /me/accounts are NEVER-EXPIRING!)
-        String longUrl = "https://graph.facebook.com/" + GRAPH_VERSION + "/oauth/access_token"
+        String longUrl = apiProps.fbGraphVersioned() + "/oauth/access_token"
                 + "?grant_type=fb_exchange_token"
                 + "&client_id=" + enc(appId)
                 + "&client_secret=" + enc(appSecret)
@@ -515,7 +557,7 @@ public class DirectSocialOAuthService {
 
         // 3. Fetch Facebook Pages (pure Facebook Pages API — decoupled from Instagram/BM)
         String fields = "id,name,access_token,picture{url}";
-        String pagesUrl = "https://graph.facebook.com/" + GRAPH_VERSION + "/me/accounts"
+        String pagesUrl = apiProps.fbGraphVersioned() + "/me/accounts"
                 + "?fields=" + enc(fields)
                 + "&limit=100"
                 + "&access_token=" + enc(userToken);
@@ -557,7 +599,7 @@ public class DirectSocialOAuthService {
                 + "&redirect_uri=" + enc(redirectUri)
                 + "&code=" + enc(code);
         HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create("https://api.instagram.com/oauth/access_token"))
+                .uri(URI.create(apiProps.instagramTokenUrl()))
                 .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form))
@@ -572,7 +614,7 @@ public class DirectSocialOAuthService {
         // Upgrade to 60-day long-lived IG token
         String finalToken = shortToken;
         try {
-            JsonNode longJson = getJson("https://graph.instagram.com/access_token"
+            JsonNode longJson = getJson(apiProps.instagramGraphUrl() + "/access_token"
                     + "?grant_type=ig_exchange_token"
                     + "&client_secret=" + enc(appSecret)
                     + "&access_token=" + enc(shortToken));
@@ -580,7 +622,7 @@ public class DirectSocialOAuthService {
             if (!lt.isBlank()) finalToken = lt;
         } catch (Exception ignored) {}
 
-        JsonNode me = getJson("https://graph.instagram.com/" + GRAPH_VERSION + "/me"
+        JsonNode me = getJson(apiProps.igGraphVersioned() + "/me"
                 + "?fields=user_id,id,username,name,profile_picture_url"
                 + "&access_token=" + enc(finalToken));
         String igId = me.path("user_id").asText(me.path("id").asText(""));
@@ -603,7 +645,7 @@ public class DirectSocialOAuthService {
                 + "&redirect_uri=" + enc(redirectUri)
                 + "&code=" + enc(code);
         HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create("https://graph.threads.net/oauth/access_token"))
+                .uri(URI.create(apiProps.threadsGraphUrl() + "/oauth/access_token"))
                 .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form))
@@ -617,7 +659,7 @@ public class DirectSocialOAuthService {
 
         String finalToken = shortToken;
         try {
-            JsonNode longJson = getJson("https://graph.threads.net/access_token"
+            JsonNode longJson = getJson(apiProps.threadsGraphUrl() + "/access_token"
                     + "?grant_type=th_exchange_token"
                     + "&client_secret=" + enc(appSecret)
                     + "&access_token=" + enc(shortToken));
@@ -625,7 +667,7 @@ public class DirectSocialOAuthService {
             if (!lt.isBlank()) finalToken = lt;
         } catch (Exception ignored) {}
 
-        JsonNode me = getJson("https://graph.threads.net/v1.0/me"
+        JsonNode me = getJson(apiProps.threadsGraphV1() + "/me"
                 + "?fields=id,username,name,threads_profile_picture_url"
                 + "&access_token=" + enc(finalToken));
         String thId = me.path("id").asText("");
@@ -648,7 +690,7 @@ public class DirectSocialOAuthService {
                 + "&grant_type=authorization_code"
                 + "&redirect_uri=" + enc(redirectUri);
         HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create("https://open.tiktokapis.com/v2/oauth/token/"))
+                .uri(URI.create(apiProps.tiktokApi() + "/oauth/token/"))
                 .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form))
@@ -667,7 +709,7 @@ public class DirectSocialOAuthService {
         String avatar = "";
         try {
             HttpRequest uReq = HttpRequest.newBuilder()
-                    .uri(URI.create("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url,username"))
+                    .uri(URI.create(apiProps.tiktokApi() + "/user/info/?fields=open_id,display_name,avatar_url,username"))
                     .timeout(Duration.ofSeconds(12))
                     .header("Authorization", "Bearer " + accessToken)
                     .GET()
@@ -686,6 +728,134 @@ public class DirectSocialOAuthService {
         return List.of(new PendingAccountInternal(
                 openId, "tiktok", displayName, handle, avatar, accessToken, refreshToken, false
         ));
+    }
+
+    private List<PendingAccountInternal> exchangeX(
+            String clientId, String clientSecret, String redirectUri, String code, String codeVerifier
+    ) throws Exception {
+        String form = "code=" + enc(code)
+                + "&grant_type=authorization_code"
+                + "&client_id=" + enc(clientId)
+                + "&redirect_uri=" + enc(redirectUri)
+                + "&code_verifier=" + enc(codeVerifier != null ? codeVerifier : "");
+        String basicAuth = Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(apiProps.xApi() + "/oauth2/token"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Authorization", "Basic " + basicAuth)
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build();
+        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+        JsonNode root = objectMapper.readTree(resp.body());
+        String accessToken = root.path("access_token").asText("");
+        String refreshToken = root.path("refresh_token").asText("");
+        if (accessToken.isBlank()) {
+            throw new IllegalStateException(root.path("error_description").asText(root.path("error").asText("Cannot obtain X access token")));
+        }
+
+        HttpRequest meReq = HttpRequest.newBuilder()
+                .uri(URI.create(apiProps.xApi() + "/users/me?user.fields=profile_image_url,username,name"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + accessToken)
+                .GET()
+                .build();
+        HttpResponse<String> meResp = httpClient.send(meReq, HttpResponse.BodyHandlers.ofString());
+        JsonNode me = objectMapper.readTree(meResp.body()).path("data");
+        String xId = me.path("id").asText("");
+        String username = me.path("username").asText("x_user");
+        String displayName = me.path("name").asText("@" + username);
+        String avatar = me.path("profile_image_url").asText("");
+        if (xId.isBlank()) return List.of();
+
+        return List.of(new PendingAccountInternal(
+                xId, "x", displayName, "@" + username, avatar, accessToken, refreshToken, false
+        ));
+    }
+
+    private List<PendingAccountInternal> exchangePinterest(
+            String appId, String appSecret, String redirectUri, String code
+    ) throws Exception {
+        String form = "grant_type=authorization_code"
+                + "&code=" + enc(code)
+                + "&redirect_uri=" + enc(redirectUri);
+        String basicAuth = Base64.getEncoder().encodeToString((appId + ":" + appSecret).getBytes(StandardCharsets.UTF_8));
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(apiProps.pinterestApi() + "/oauth/token"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Authorization", "Basic " + basicAuth)
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build();
+        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+        JsonNode root = objectMapper.readTree(resp.body());
+        String accessToken = root.path("access_token").asText("");
+        String refreshToken = root.path("refresh_token").asText("");
+        if (accessToken.isBlank()) {
+            throw new IllegalStateException(root.path("message").asText(root.path("error_description").asText("Cannot obtain Pinterest access token")));
+        }
+
+        String username = "pinterest";
+        String avatar = "";
+        try {
+            HttpRequest meReq = HttpRequest.newBuilder()
+                    .uri(URI.create(apiProps.pinterestApi() + "/user_account"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            JsonNode me = objectMapper.readTree(httpClient.send(meReq, HttpResponse.BodyHandlers.ofString()).body());
+            username = me.path("username").asText(me.path("business_name").asText("pinterest"));
+            avatar = me.path("profile_image").asText("");
+        } catch (Exception ignored) {}
+
+        List<PendingAccountInternal> out = new ArrayList<>();
+        try {
+            HttpRequest bReq = HttpRequest.newBuilder()
+                    .uri(URI.create(apiProps.pinterestApi() + "/boards?page_size=25"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            JsonNode items = objectMapper.readTree(httpClient.send(bReq, HttpResponse.BodyHandlers.ofString()).body()).path("items");
+            if (items.isArray()) {
+                for (JsonNode b : items) {
+                    String boardId = b.path("id").asText("");
+                    String boardName = b.path("name").asText("Pinterest Board");
+                    if (!boardId.isBlank()) {
+                        out.add(new PendingAccountInternal(
+                                "pin_board_" + boardId, "pinterest",
+                                username + " · " + boardName, "@" + username, avatar,
+                                accessToken, refreshToken, false, boardId
+                        ));
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        if (out.isEmpty()) {
+            out.add(new PendingAccountInternal(
+                    "pin_" + username, "pinterest", username, "@" + username, avatar,
+                    accessToken, refreshToken, false, null
+            ));
+        }
+        return out;
+    }
+
+    private static String generatePkceVerifier() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String pkceChallengeS256(String verifier) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest((verifier != null ? verifier : "").getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+        } catch (Exception e) {
+            return verifier != null ? verifier : "";
+        }
     }
 
     private JsonNode getJson(String url) throws Exception {

@@ -1,4 +1,4 @@
-# 📘 Hướng Dẫn Kết Nối Facebook, Instagram & Threads (An Toàn — Không Dính BM Cho Kênh)
+# 📘 Hướng Dẫn Kết Nối 6 Nền Tảng MXH (Facebook · Instagram · Threads · TikTok · X · Pinterest)
 
 > **Áp dụng cho:** Hệ thống Admin Portal (`/admin/social` → Tab **3. Kênh & Cài đặt**)  
 > **Chuẩn kết nối:** **Phương án 1 — Tách kênh độc lập (Zero-BM-Lock)**  
@@ -12,7 +12,10 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Facebook Fanpage** | Tab **`Facebook`** (OAuth) | **Không** | **Vĩnh viễn** (Page Token) | Không gắn BM, không liên đới BM chạy Ads |
 | **Instagram** | Tab **`IG Riêng (Không BM)`** → dán Token trực tiếp | **Không** *(nick IG độc lập 100%)* | **Vĩnh viễn** (SUAT) | Không cần nối Fanpage, không bị khóa kênh nếu BM gặp sự cố |
-| **Threads** | Tab **`Threads (Không BM)`** (OAuth) | **Không** | **Tự gia hạn ngầm** (60 ngày auto-refresh) | Độc lập 100%, không cần BM, hỗ trợ tự động gắn link vào Reply đầu tiên |
+| **Threads** | Tab **`Threads`** (OAuth) | **Không** | **Tự gia hạn ngầm** (60 ngày) | Độc lập 100%, không cần BM, hỗ trợ thả link `/r/` ở Reply đầu tiên |
+| **TikTok** | Tab **`TikTok`** (OAuth v2) | **Không có BM** | **Tự gia hạn ngầm** (Refresh Token) | Photo Carousel & Video URL + đọc lượt View/Like/Share |
+| **X (Twitter)** | Tab **`X (Twitter)`** (OAuth 2.0 PKCE) | **Không có BM** | **Tự gia hạn ngầm** (2h auto-refresh) | Đăng Tweet kèm tối đa 4 ảnh (`media.write`) + First Reply `/r/` (gói Free OK) |
+| **Pinterest** | Tab **`Pinterest`** (OAuth v5) | **Không có BM** | **Tự gia hạn ngầm** (Refresh Token) | Tự lấy danh sách Boards, đăng Pin gắn thẳng link `/r/` sang Partner + đọc Analytics |
 
 > **Nguyên tắc vàng:** Tuyệt đối **không gom Fanpage + Instagram + Tài khoản chạy Quảng cáo (Ads)** vào chung 1 Business Manager (BM). Khi cần chạy Ads, hãy tạo BM chạy Ads riêng rồi **Share quyền đối tác (Partner)** sang.
 
@@ -145,7 +148,40 @@
 
 ---
 
-## PHẦN 4: Xử lý lỗi thường gặp (Troubleshooting)
+## PHẦN 4: Kết nối TikTok (Không có BM)
+
+1. Mở https://developers.tiktok.com/apps → đăng nhập nick TikTok thường → **Create an App**.
+2. Bật 2 sản phẩm: **Login Kit** và **Content Posting API** (scopes: `user.info.basic`, `video.list`, `video.publish`, `video.upload`).
+3. Dán Redirect URI **`https://<ten-mien-cua-ban>/api/v1/social/oauth/callback/tiktok`** *(bắt buộc HTTPS)* → **Save**.
+4. Copy **Client Key** & **Client Secret** → vào `/admin/social` → **`+ Thêm App MXH`** → chọn **`TikTok`** → bấm **`Lưu & Kết nối ngay`**.
+   - *Lưu ý:* App mới chưa qua Audit sẽ đăng ở chế độ Private/Inbox; gửi Audit ngắn trên TikTok Developers để mở đăng Public.
+
+---
+
+## PHẦN 5: Kết nối X / Twitter (Không có BM — Gói Free OK)
+
+1. Mở https://developer.x.com/en/portal/dashboard → tạo Project & App (gói Free hỗ trợ ~500 bài/tháng).
+2. Vào **User authentication settings → Set up**:
+   - App permissions: **Read and write**
+   - Type of App: **Web App, Automated App or Bot**
+   - Callback URI / Redirect URL: `https://<ten-mien-cua-ban>/api/v1/social/oauth/callback/x` *(hoặc `http://localhost:3001/...` khi test local)*
+   - Website URL: `https://<ten-mien-cua-ban>` → **Save**.
+3. Copy **OAuth 2.0 Client ID** & **Client Secret** → vào `/admin/social` → **`+ Thêm App MXH`** → chọn **`X (Twitter)`** → bấm **`Lưu & Kết nối ngay`**.
+   - *Tính năng:* Hỗ trợ tự động upload ảnh (`media.write`), tự động thả link `/r/{storeSlug}` ở First Reply, và tự làm mới Token (PKCE + `offline.access`).
+
+---
+
+## PHẦN 6: Kết nối Pinterest (Không có BM — Tự chọn Board & Gắn Link `/r/`)
+
+1. Đảm bảo tài khoản Pinterest ở chế độ **Business** (miễn phí) và đã tạo sẵn ít nhất **1 Board**.
+2. Mở https://developers.pinterest.com/apps/ → **Connect App** → đặt tên App.
+3. Trong trang App → dán Redirect URI **`https://<ten-mien-cua-ban>/api/v1/social/oauth/callback/pinterest`** vào **Redirect URIs** → **Save**.
+4. Copy **App ID** & **App secret key** → vào `/admin/social` → **`+ Thêm App MXH`** → chọn **`Pinterest`** → bấm **`Lưu & Kết nối ngay`** → tích chọn các **Board** muốn đăng Pin trên cửa sổ chọn kênh.
+   - *Lưu ý:* App mới ở trạng thái Trial chạy trên Sandbox (có thể đổi nhanh qua biến môi trường `SOCIAL_PINTEREST_API_URL=https://api-sandbox.pinterest.com/v5` trong `.env`); bấm gửi yêu cầu **Standard Access** trên Pinterest Developers (duyệt 1–3 ngày) để đăng Pin Public thật.
+
+---
+
+## PHẦN 7: Xử lý lỗi thường gặp (Troubleshooting)
 
 | Lỗi gặp phải | Nguyên nhân | Cách xử lý nhanh |
 | :--- | :--- | :--- |
@@ -159,7 +195,7 @@
 
 ---
 
-## PHẦN 5: Nguyên tắc vận hành an toàn (Chống die / Chống checkpoint)
+## PHẦN 8: Nguyên tắc vận hành an toàn (Chống die / Chống checkpoint)
 
 1. **Tách BM chạy Ads:** BM/Via giữ Fanpage & Instagram chỉ làm nhiệm vụ giữ kênh, không gắn thẻ thanh toán chạy Ads.
 2. **Dự phòng Admin:** Mỗi Fanpage nên có tối thiểu **2 nick Facebook làm Admin** để phòng ngừa checkpoint.
