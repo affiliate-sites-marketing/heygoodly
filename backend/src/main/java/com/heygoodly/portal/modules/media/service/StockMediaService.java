@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.media.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
@@ -39,10 +41,7 @@ public class StockMediaService {
 
     private final ObjectMapper objectMapper;
     private final MediaService mediaService;
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+    private final HttpClient httpClient = SharedHttpClient.redirectClient();
 
     private final ReentrantLock openverseLock = new ReentrantLock();
     private volatile String cachedOpenverseToken;

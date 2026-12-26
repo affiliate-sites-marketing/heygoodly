@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.tracking.resource;
 
 import com.heygoodly.portal.common.dto.ApiResponse;
+import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateTrackingClickEntity;
 import com.heygoodly.portal.modules.tracking.service.AdsRedirectLinkService;
@@ -69,19 +70,22 @@ public class TrackingAdminResource {
     }
 
     @GET @Path("/clicks")
-    public ApiResponse<List<AffiliateTrackingClickEntity>> listClicks(
+    public ApiResponse<PageResponse<AffiliateTrackingClickEntity>> listClicks(
             @QueryParam("page") @DefaultValue("0") int page,
-            @QueryParam("size") @DefaultValue("40") int size
+            @QueryParam("size") @DefaultValue("20") int size,
+            @QueryParam("search") String search
     ) {
-        return ApiResponse.ok(trackingService.listClicks(page, size));
+        return ApiResponse.ok(trackingService.listClicksPage(page, size, search));
     }
 
     @GET @Path("/conversions")
-    public ApiResponse<List<AffiliateConversionEntity>> listConversions(
+    public ApiResponse<PageResponse<AffiliateConversionEntity>> listConversions(
             @QueryParam("page") @DefaultValue("0") int page,
-            @QueryParam("size") @DefaultValue("40") int size
+            @QueryParam("size") @DefaultValue("20") int size,
+            @QueryParam("status") String status,
+            @QueryParam("search") String search
     ) {
-        return ApiResponse.ok(trackingService.listConversions(page, size));
+        return ApiResponse.ok(trackingService.listConversionsPage(page, size, status, search));
     }
 
     @POST @Path("/conversions/{id}/retry")
@@ -102,6 +106,14 @@ public class TrackingAdminResource {
     @POST @Path("/redirect-links")
     public ApiResponse<AdsRedirectLinkService.AdsRedirectLinkDto> createRedirectLink(AdsRedirectLinkService.CreateRedirectLinkRequest req) {
         return ApiResponse.created(adsRedirectLinkService.createLink(req));
+    }
+
+    @PUT @Path("/redirect-links/{id}")
+    public ApiResponse<AdsRedirectLinkService.AdsRedirectLinkDto> updateRedirectLink(
+            @PathParam("id") String id,
+            AdsRedirectLinkService.CreateRedirectLinkRequest req
+    ) {
+        return ApiResponse.ok(adsRedirectLinkService.updateLink(id, req));
     }
 
     @DELETE @Path("/redirect-links/{id}")

@@ -192,6 +192,13 @@ export default function ImageUpload({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  useEffect(() => {
+    if (!stagedPreview || !stagedPreview.startsWith('blob:')) return;
+    return () => {
+      URL.revokeObjectURL(stagedPreview);
+    };
+  }, [stagedPreview]);
+
   const handleConfirmUpload = async () => {
     if (!stagedFile) return;
     if (stagedTags.length === 0) {

@@ -515,9 +515,9 @@ export default function AdminTracingPage() {
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-zinc-400">
                     <History size={32} className="mx-auto mb-2 opacity-40" />
-                    <p className="font-semibold text-xs">No matching audit records found</p>
+                    <p className="font-semibold text-xs">{t('No matching audit records found')}</p>
                     <p className="text-[11px] text-zinc-400 mt-0.5">
-                      Try adjusting your search keywords or resetting the filters.
+                      {t('Try adjusting your search keywords or resetting the filters.')}
                     </p>
                   </td>
                 </tr>

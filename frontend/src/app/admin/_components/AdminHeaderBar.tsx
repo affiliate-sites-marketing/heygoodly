@@ -1,7 +1,8 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ShieldCheck, User, Command, ExternalLink, Sun, Moon, Globe, Search } from 'lucide-react';
+import { ShieldCheck, User, Command, ExternalLink, Sun, Moon, Globe, Search, HelpCircle, Compass, Map as MapIcon } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import type { RoleType } from '@/lib/admin/usePermission';
 import { useTheme } from '@/context/ThemeContext';
@@ -32,6 +33,26 @@ export default function AdminHeaderBar({
   const { isDark, toggleTheme } = useTheme();
   const { locale, setLocale, t } = useAdminI18n();
   const { isMac, shortcutTitle } = useOsShortcut();
+  const [tourMenuOpen, setTourMenuOpen] = useState(false);
+  const tourMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!tourMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (tourMenuRef.current && !tourMenuRef.current.contains(e.target as Node)) {
+        setTourMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [tourMenuOpen]);
+
+  const startTour = (mode: 'page' | 'full') => {
+    setTourMenuOpen(false);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('admin:start-tour', { detail: { mode } }));
+    }
+  };
 
   return (
     <header className="h-16 bg-white/95 backdrop-blur-md border-b border-zinc-200/80 px-4 sm:px-6 flex items-center justify-between shrink-0 shadow-2xs z-20 sticky top-0">
@@ -73,6 +94,59 @@ export default function AdminHeaderBar({
           >
             VI
           </button>
+        </div>
+
+        {/* Interactive Product Tour Dropdown (Page Guide + Full A->Z Walkthrough) */}
+        <div ref={tourMenuRef} className="relative">
+          <button
+            type="button"
+            data-tour="header-tour-btn"
+            onClick={() => setTourMenuOpen((v) => !v)}
+            className="h-8 px-2.5 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-xl transition cursor-pointer shadow-2xs"
+            title={locale === 'vi' ? 'Mở menu Hướng dẫn tương tác' : 'Open interactive product tour menu'}
+          >
+            <HelpCircle size={14} className="text-indigo-600 shrink-0" />
+            <span className="hidden lg:inline">{locale === 'vi' ? 'Hướng dẫn' : 'Tour'}</span>
+          </button>
+
+          {tourMenuOpen && (
+            <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-1.5 z-50 space-y-1">
+              <button
+                type="button"
+                onClick={() => startTour('full')}
+                className="w-full flex items-start gap-2.5 p-2.5 rounded-xl text-left hover:bg-indigo-50 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <MapIcon size={14} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                    {locale === 'vi' ? 'Tour toàn hệ thống (Từ A → Z)' : 'Full System Tour (A → Z)'}
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                    {locale === 'vi' ? '14 bước giới thiệu trọn quy trình vận hành' : '14-step complete workflow guide'}
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => startTour('page')}
+                className="w-full flex items-start gap-2.5 p-2.5 rounded-xl text-left hover:bg-emerald-50 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <Compass size={14} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                    {locale === 'vi' ? 'Hướng dẫn trang này' : 'Guide for This Page'}
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                    {locale === 'vi' ? 'Chỉ tay từng nút & thao tác trên màn hình' : 'Step-by-step highlight of current screen'}
+                  </div>
+                </div>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Dark Mode Toggle */}

@@ -655,7 +655,11 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
             maxDiscount: s.maxOffer ? `Up to ${s.maxOffer}% OFF` : '',
             rating: Number(s.ratingScore ?? 0),
             activeCoupons: Number(s.activeOffersCount ?? 0),
-            shortDescription: s.aboutStore || s.description || `${s.name} official partner`,
+            shortDescription: (() => {
+              const raw = s.description || s.aboutStore || `${s.name} official partner`;
+              const clean = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+              return clean.length > 180 ? `${clean.slice(0, 177).trim()}...` : clean;
+            })(),
             logoUrl: s.logo || s.logoUrl || '',
             affiliateUrl: s.affiliateUrl || '',
             websiteUrl: s.websiteUrl || '',
@@ -2507,7 +2511,7 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
                       <div className={`bg-white border border-[#E7E7E5] rounded-2xl ${isMobile ? 'p-4' : isTablet ? 'p-6' : 'p-10'} shadow-2xs space-y-6`}>
                         <div className="w-full">
                           <div
-                            className={`prose prose-slate max-w-none text-slate-800 leading-relaxed font-sans ${isMobile ? 'text-sm' : 'text-base'} prose-headings:font-bold prose-h2:text-2xl prose-h2:font-editorial prose-h2:mt-6 prose-h2:mb-3 prose-h3:text-xl prose-h3:mt-5 prose-h3:mb-2 prose-p:my-3 prose-p:leading-relaxed prose-a:text-brand-primary prose-a:underline prose-blockquote:border-l-4 prose-blockquote:border-brand-primary prose-blockquote:italic prose-blockquote:pl-4 prose-blockquote:my-4 prose-img:rounded-xl prose-ul:list-disc prose-ol:list-decimal`}
+                            className={`editorial-article-body article-content prose prose-slate max-w-none text-slate-800 leading-relaxed font-sans ${isMobile ? 'text-sm' : 'text-base'}`}
                             dangerouslySetInnerHTML={{ __html: form.content }}
                           />
                         </div>

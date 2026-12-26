@@ -1,24 +1,34 @@
 package com.heygoodly.portal.modules.ai.automation.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.ai.automation.entity.AiAutomationJobEntity;
 import com.heygoodly.portal.modules.ai.automation.entity.AiNewsSourceEntity;
 import com.heygoodly.portal.modules.ai.automation.entity.AiPromptSettingsEntity;
 import com.heygoodly.portal.modules.ai.automation.entity.AiWritingRuleEntity;
+import com.heygoodly.portal.modules.ai.automation.enums.AiJobStatus;
 import com.heygoodly.portal.modules.ai.automation.repository.AiAutomationJobRepository;
 import com.heygoodly.portal.modules.ai.automation.repository.AiNewsSourceRepository;
 import com.heygoodly.portal.modules.ai.automation.repository.AiPromptSettingsRepository;
 import com.heygoodly.portal.modules.ai.automation.repository.AiWritingRuleRepository;
+import com.heygoodly.portal.modules.ai.knowledge.service.AiKnowledgeService;
+import com.heygoodly.portal.modules.ai.knowledge.service.AiQualityGateService;
 import com.heygoodly.portal.modules.category.entity.CategoryEntity;
 import com.heygoodly.portal.modules.category.repository.CategoryRepository;
 import com.heygoodly.portal.modules.offer.entity.OfferEntity;
 import com.heygoodly.portal.modules.offer.repository.OfferRepository;
 import com.heygoodly.portal.modules.post.entity.PostEntity;
+import com.heygoodly.portal.modules.post.enums.PostStatus;
 import com.heygoodly.portal.modules.post.repository.PostRepository;
 import com.heygoodly.portal.modules.media.service.MinioStorageService;
 import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
+import com.heygoodly.portal.modules.social.enums.SocialChannelStatus;
+import com.heygoodly.portal.modules.social.enums.SocialDefaults;
+import com.heygoodly.portal.modules.social.enums.SocialPublishMode;
 import com.heygoodly.portal.modules.social.service.SocialService;
 import com.heygoodly.portal.modules.store.entity.StoreEntity;
 import com.heygoodly.portal.modules.store.repository.StoreRepository;
@@ -80,21 +90,6 @@ public class AiAutomationService {
             List<Long> socialChannelIds
     ) {}
 
-    public record NewsRewriteRequest(
-            String sourceUrl,
-            String title,
-            Long sourceId,
-            String publishMode,       // DRAFT | AUTO_PUBLISH | AUTO_PUBLISH_AND_SOCIAL
-            String socialPublishMode, // QUEUE | NOW | DRAFT
-            Boolean autoCreateSocial,
-            Integer socialPostCount,
-            String socialTonePreset,
-            Boolean linkInlineImages,
-            String targetKeyword,
-            String secondaryKeywords,
-            List<Long> socialChannelIds
-    ) {}
-
     public record SuggestKeywordsRequest(
             String storeName,
             String affiliateUrl,
@@ -132,6 +127,8 @@ public class AiAutomationService {
     private final SocialService socialService;
     private final TelegramNotificationService telegramService;
     private final MinioStorageService minioStorage;
+    private final AiKnowledgeService knowledgeService;
+    private final AiQualityGateService qualityGateService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String siteSlug;
@@ -154,6 +151,8 @@ public class AiAutomationService {
             SocialService socialService,
             TelegramNotificationService telegramService,
             MinioStorageService minioStorage,
+            AiKnowledgeService knowledgeService,
+            AiQualityGateService qualityGateService,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.site.slug") String siteSlug,
             @ConfigProperty(name = "app.site.url") String siteUrl,
@@ -173,6 +172,8 @@ public class AiAutomationService {
         this.socialService = socialService;
         this.telegramService = telegramService;
         this.minioStorage = minioStorage;
+        this.knowledgeService = knowledgeService;
+        this.qualityGateService = qualityGateService;
         this.objectMapper = objectMapper;
         this.siteSlug = siteSlug;
         this.siteUrl = siteUrl.replaceAll("/+$", "");
@@ -180,11 +181,7 @@ public class AiAutomationService {
         this.siteApiKey = siteApiKey.orElse("");
         this.researchBaseUrl = researchBaseUrl.replaceAll("/+$", "");
         this.callbackSecret = callbackSecret;
-        this.httpClient = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(6))
-                .build();
+        this.httpClient = SharedHttpClient.redirectClient();
     }
 
     private static final Pattern GSHEET_PUB_PATTERN = Pattern.compile("docs\\.google\\.com/spreadsheets/d/e/([a-zA-Z0-9_-]+)");
@@ -311,7 +308,7 @@ public class AiAutomationService {
         job.writingRuleId = req.writingRuleId();
         job.storeName = req.storeName().trim();
         job.sourceUrl = normalizedUrl;
-        job.status = "PENDING";
+        job.status = AiJobStatus.PENDING.name();
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("storeName", job.storeName);
         input.put("affiliateUrl", normalizedUrl);
@@ -371,49 +368,15 @@ public class AiAutomationService {
     }
 
     @Transactional
-    public AiAutomationJobEntity launchNewsRewrite(NewsRewriteRequest req) {
-        String normalizedUrl = req != null ? normalizeUrl(req.sourceUrl()) : "";
-        if (normalizedUrl.isBlank()) {
-            throw new AppException(Response.Status.BAD_REQUEST, "SOURCE_URL_REQUIRED", "Vui lòng nhập Link bài báo cần viết lại.");
-        }
-        assertHasCreditsForLaunch();
-        AiAutomationJobEntity job = new AiAutomationJobEntity();
-        job.jobType = "NEWS_REWRITE";
-        job.triggerMode = "MANUAL";
-        job.storeName = (req.title() != null && !req.title().isBlank()) ? req.title().trim() : "US News Article";
-        job.sourceUrl = normalizedUrl;
-        job.status = "PENDING";
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("sourceUrl", normalizedUrl);
-        input.put("title", req.title() != null ? req.title().trim() : "");
-        if (req.publishMode() != null && !req.publishMode().isBlank()) input.put("publishMode", req.publishMode().toUpperCase());
-        if (req.socialPublishMode() != null && !req.socialPublishMode().isBlank()) input.put("socialPublishMode", req.socialPublishMode().toUpperCase());
-        if (req.autoCreateSocial() != null) input.put("autoCreateSocial", req.autoCreateSocial());
-        if (req.socialPostCount() != null && req.socialPostCount() > 0) input.put("socialPostCount", Math.min(5, req.socialPostCount()));
-        if (req.socialTonePreset() != null && !req.socialTonePreset().isBlank()) input.put("socialTonePreset", req.socialTonePreset().trim().toUpperCase());
-        if (req.linkInlineImages() != null) input.put("linkInlineImages", req.linkInlineImages());
-        if (req.targetKeyword() != null && !req.targetKeyword().isBlank()) input.put("targetKeyword", req.targetKeyword().trim());
-        if (req.secondaryKeywords() != null && !req.secondaryKeywords().isBlank()) input.put("secondaryKeywords", req.secondaryKeywords().trim());
-        if (req.socialChannelIds() != null && !req.socialChannelIds().isEmpty()) {
-            input.put("socialChannelIds", req.socialChannelIds().stream().filter(java.util.Objects::nonNull).distinct().toList());
-        }
-        job.inputPayload = input;
-        jobRepo.persist(job);
-
-        dispatchToSharedResearch(job, "NEWS_REWRITE", 1, "news_rewrite");
-        return job;
-    }
-
-    @Transactional
     public AiAutomationJobEntity retryJob(Long id) {
         AiAutomationJobEntity job = jobRepo.findById(id);
         if (job == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Job not found");
-        if ("COMPLETED".equalsIgnoreCase(job.status)) {
+        if (AiJobStatus.COMPLETED.matches(job.status)) {
             throw new AppException(Response.Status.BAD_REQUEST, "JOB_ALREADY_COMPLETED",
                     "Job #" + id + " đã hoàn tất và tạo bài viết rồi — không cần chạy lại.");
         }
         assertHasCreditsForLaunch();
-        job.status = "PENDING";
+        job.status = AiJobStatus.PENDING.name();
         job.errorCode = null;
         job.errorMessage = null;
         dispatchToSharedResearch(job, job.jobType, 1, "NEWS_REWRITE".equals(job.jobType) ? "news_rewrite" : "post_writer");
@@ -444,13 +407,13 @@ public class AiAutomationService {
             if (job == null) return;
 
             // Idempotency guard: ignore duplicate COMPLETED callbacks so we never create duplicate posts or double-post to social
-            if ("COMPLETED".equalsIgnoreCase(job.status)
+            if (AiJobStatus.COMPLETED.matches(job.status)
                     && job.resultSummary != null
                     && job.resultSummary.get("postId") != null) {
                 return;
             }
 
-            String status = root.path("status").asText("COMPLETED");
+            String status = root.path("status").asText(AiJobStatus.COMPLETED.name());
             job.status = status;
             job.creditsUsed = root.path("credits_charged").asInt(job.creditsUsed);
             if (!root.path("error_message").isMissingNode() && !root.path("error_message").isNull()) {
@@ -469,7 +432,7 @@ public class AiAutomationService {
                     job.researchedUrls = urls;
                 }
 
-                if ("COMPLETED".equalsIgnoreCase(status)) {
+                if (AiJobStatus.COMPLETED.matches(status)) {
                     persistGeneratedEntities(job, result, summary);
                 }
                 job.resultSummary = summary;
@@ -477,7 +440,7 @@ public class AiAutomationService {
                 int offerCnt = summary.get("createdOfferIds") instanceof List<?> l ? l.size() : 0;
                 int socialCnt = summary.get("socialPostsCreated") instanceof Number n ? n.intValue() : 0;
                 telegramService.notifyAiJobResult(job.id, job.storeName, job.status, seoScoreVal, offerCnt, socialCnt, job.errorMessage);
-            } else if (!"COMPLETED".equalsIgnoreCase(status)) {
+            } else if (!AiJobStatus.COMPLETED.matches(status)) {
                 telegramService.notifyAiJobResult(job.id, job.storeName, job.status, null, 0, 0, job.errorMessage);
             }
         } catch (AppException e) {
@@ -487,8 +450,78 @@ public class AiAutomationService {
         }
     }
 
+    public PageResponse<AiAutomationJobEntity> listJobsPage(String status, String search, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        StringBuilder where = new StringBuilder("1 = 1");
+        io.quarkus.panache.common.Parameters params = new io.quarkus.panache.common.Parameters();
+        if (status != null && !status.isBlank() && !SocialDefaults.FILTER_ALL.equalsIgnoreCase(status)) {
+            where.append(" and UPPER(status) = :st");
+            params.and("st", status.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (search != null && !search.isBlank()) {
+            where.append(" and (LOWER(COALESCE(storeName, '')) LIKE :q OR LOWER(COALESCE(sourceUrl, '')) LIKE :q OR LOWER(COALESCE(jobType, '')) LIKE :q)");
+            params.and("q", "%" + search.trim().toLowerCase(java.util.Locale.ROOT) + "%");
+        }
+        var query = jobRepo.find(where.toString(), io.quarkus.panache.common.Sort.descending("createdAt"), params);
+        long total = query.count();
+        List<AiAutomationJobEntity> rows = query.page(io.quarkus.panache.common.Page.of(safePage, safeSize)).list();
+        enrichJobsWithPostAndSocialState(rows);
+        return PageResponse.of(rows, safePage, safeSize, total);
+    }
+
     public List<AiAutomationJobEntity> listJobs(String status, int page, int size) {
-        return jobRepo.listRecent(status, page, Math.min(size, 100));
+        List<AiAutomationJobEntity> rows = jobRepo.listRecent(status, page, Math.min(size, 100));
+        enrichJobsWithPostAndSocialState(rows);
+        return rows;
+    }
+
+    private void enrichJobsWithPostAndSocialState(List<AiAutomationJobEntity> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        Map<Long, List<AiAutomationJobEntity>> jobsByPostId = new LinkedHashMap<>();
+        for (AiAutomationJobEntity j : rows) {
+            Long postId = extractPostId(j);
+            if (postId != null) {
+                jobsByPostId.computeIfAbsent(postId, k -> new ArrayList<>()).add(j);
+            }
+        }
+        if (jobsByPostId.isEmpty()) return;
+
+        List<Long> postIds = new ArrayList<>(jobsByPostId.keySet());
+        // 1 batch query for Web Post status & slug
+        for (PostEntity p : postRepo.list("id in ?1", postIds)) {
+            List<AiAutomationJobEntity> matched = jobsByPostId.get(p.id);
+            if (matched == null) continue;
+            for (AiAutomationJobEntity j : matched) {
+                j.postStatus = p.status != null ? p.status.toUpperCase(java.util.Locale.ROOT) : null;
+                j.postSlug = p.slug;
+            }
+        }
+
+        // 1 batch query for linked Social Posts (counts by status)
+        Map<Long, int[]> socialCounts = socialService.summarizeSocialStatusByPostIds(postIds);
+        for (Map.Entry<Long, int[]> entry : socialCounts.entrySet()) {
+            List<AiAutomationJobEntity> matched = jobsByPostId.get(entry.getKey());
+            if (matched == null) continue;
+            int[] c = entry.getValue(); // [total, published, scheduled, draft]
+            for (AiAutomationJobEntity j : matched) {
+                j.socialTotal = c[0];
+                j.socialPublished = c[1];
+                j.socialScheduled = c[2];
+                j.socialDraft = c[3];
+            }
+        }
+    }
+
+    private Long extractPostId(AiAutomationJobEntity j) {
+        if (j == null || j.resultSummary == null) return null;
+        Object raw = j.resultSummary.get("postId");
+        if (raw == null) raw = j.resultSummary.get("createdPostId");
+        if (raw instanceof Number n) return n.longValue();
+        if (raw instanceof String s && !s.isBlank()) {
+            try { return Long.parseLong(s.trim()); } catch (NumberFormatException ignored) {}
+        }
+        return null;
     }
 
     public List<AiAutomationJobEntity> listErrors() {
@@ -707,7 +740,7 @@ public class AiAutomationService {
 
     // ---- Settings, Writing Rules & News Sources ----
     public AiPromptSettingsEntity getPromptSettings() {
-        return settingsRepo.findFirst().orElseGet(AiPromptSettingsEntity::new);
+        return knowledgeService.getCachedPromptSettings();
     }
 
     @Transactional
@@ -726,7 +759,9 @@ public class AiAutomationService {
         if (req.forbiddenPhrases != null) s.forbiddenPhrases = req.forbiddenPhrases;
         s.extraSystemInstructions = req.extraSystemInstructions;
         if (req.socialVoiceOverrides != null) s.socialVoiceOverrides = new LinkedHashMap<>(req.socialVoiceOverrides);
+        if (req.pipelineConfig != null) s.pipelineConfig = new LinkedHashMap<>(req.pipelineConfig);
         if (s.id == null) settingsRepo.persist(s);
+        knowledgeService.invalidatePromptSettingsCache();
         return s;
     }
 
@@ -974,6 +1009,10 @@ public class AiAutomationService {
                 ? String.valueOf(job.inputPayload.get("socialPublishMode")).toUpperCase()
                 : defaultSocialMode.toUpperCase();
         boolean autoPublish = "AUTO_PUBLISH".equals(effectivePublishMode) || "AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode);
+        // Safety guard: if Web post is DRAFT (not published yet), force Social posts to DRAFT too
+        if (!autoPublish) {
+            effectiveSocialMode = SocialPublishMode.DRAFT.name();
+        }
 
         // Create PostEntity (DRAFT for manual approval, or PUBLISHED if auto-publish configured)
         String title = article.path("title").asText("").trim();
@@ -1133,18 +1172,20 @@ public class AiAutomationService {
             }
 
             post.content = richHtml;
-            post.status = autoPublish ? "PUBLISHED" : "DRAFT";
+            post.status = autoPublish ? PostStatus.PUBLISHED.name() : PostStatus.DRAFT.name();
             post.isActive = true;
             post.publishedAt = Instant.now();
             post.readTime = Math.max(3, md.split("\\s+").length / 200) + " min read";
             postRepo.persist(post);
 
             int seoScore = computeOnPageSeoScore(post, md, primaryKw, secondaryKws);
+            Map<String, Object> qg = qualityGateService.evaluatePost(post.title, post.content, ps);
             summary.put("createdPostId", post.id);
             summary.put("createdPostSlug", post.slug);
             summary.put("postStatus", post.status);
             summary.put("primaryKeyword", primaryKw);
             summary.put("seoScore", seoScore);
+            summary.put("qualityGate", qg);
 
             boolean explicitAutoSocial = job.inputPayload != null && Boolean.TRUE.equals(job.inputPayload.get("autoCreateSocial"));
             if ("AUTO_PUBLISH_AND_SOCIAL".equals(effectivePublishMode) || explicitAutoSocial) {
@@ -1492,7 +1533,7 @@ public class AiAutomationService {
             java.util.Set<String> configuredPlatforms = !jobChannelIds.isEmpty() ? java.util.Set.of() : resolveConfiguredSocialPlatforms(ps);
 
             selectedPlatforms = socialService.listChannels().stream()
-                    .filter(ch -> "ACTIVE".equalsIgnoreCase(ch.status) && ch.platform != null && !ch.platform.isBlank())
+                    .filter(ch -> SocialChannelStatus.ACTIVE.matches(ch.status) && ch.platform != null && !ch.platform.isBlank())
                     .filter(ch -> !hasExplicitChannelConfig || configuredChannelIds.contains(ch.id))
                     .filter(ch -> hasExplicitChannelConfig || configuredPlatforms.isEmpty()
                             || configuredPlatforms.stream().anyMatch(p -> ch.platform.toLowerCase().contains(p)))
@@ -1530,8 +1571,16 @@ public class AiAutomationService {
         if (ps.forbiddenPhrases != null && !ps.forbiddenPhrases.isEmpty()) {
             promptSettingsMap.put("forbiddenPhrases", ps.forbiddenPhrases);
         }
-        if (ps.extraSystemInstructions != null && !ps.extraSystemInstructions.isBlank()) {
-            promptSettingsMap.put("extraSystemInstructions", ps.extraSystemInstructions.trim());
+        String kbTopic = (job.storeName != null ? job.storeName + " " : "")
+                + (job.inputPayload != null && job.inputPayload.get("targetKeyword") != null ? job.inputPayload.get("targetKeyword") : "");
+        String siteKbContext = knowledgeService.buildPromptContext(kbTopic, null, null);
+        String combinedExtra = ps.extraSystemInstructions != null ? ps.extraSystemInstructions.trim() : "";
+        if (!siteKbContext.isBlank()) {
+            promptSettingsMap.put("siteKnowledgeContext", siteKbContext);
+            combinedExtra = (combinedExtra.isBlank() ? "" : combinedExtra + "\n\n") + siteKbContext;
+        }
+        if (!combinedExtra.isBlank()) {
+            promptSettingsMap.put("extraSystemInstructions", combinedExtra);
         }
         if (job.writingRuleId != null) {
             AiWritingRuleEntity rule = ruleRepo.findById(job.writingRuleId);
@@ -1555,9 +1604,26 @@ public class AiAutomationService {
             ));
         }
         try {
-            List<PostEntity> recentPosts = postRepo.find("status = 'PUBLISHED' order by publishedAt desc")
-                    .page(0, 5)
-                    .list();
+            List<PostEntity> recentPosts = new ArrayList<>();
+            // Prefer same-category published posts first for topical SEO relevance
+            if (job.inputPayload != null && job.inputPayload.get("categoryName") instanceof String catName && !catName.isBlank()) {
+                CategoryEntity matchedCat = categoryRepo.find("lower(name) = ?1", catName.trim().toLowerCase()).firstResult();
+                if (matchedCat != null) {
+                    recentPosts.addAll(postRepo.find("status = 'PUBLISHED' and categoryId = ?1 order by publishedAt desc", matchedCat.id)
+                            .page(0, 4).list());
+                }
+            }
+            if (recentPosts.size() < 4) {
+                List<PostEntity> fallback = postRepo.find("status = 'PUBLISHED' order by publishedAt desc")
+                        .page(0, 5)
+                        .list();
+                for (PostEntity fp : fallback) {
+                    if (recentPosts.size() >= 5) break;
+                    if (recentPosts.stream().noneMatch(x -> x.id.equals(fp.id))) {
+                        recentPosts.add(fp);
+                    }
+                }
+            }
             for (PostEntity rp : recentPosts) {
                 if (rp.slug != null && !rp.slug.isBlank() && rp.title != null && !rp.title.isBlank()) {
                     internalLinks.add(Map.of(
@@ -1583,16 +1649,16 @@ public class AiAutomationService {
             if (resp.statusCode() == 202 || resp.statusCode() == 200) {
                 JsonNode n = objectMapper.readTree(resp.body());
                 job.researchJobId = n.path("job_id").asLong(0);
-                job.status = "RUNNING";
+                job.status = AiJobStatus.RUNNING.name();
             } else {
-                job.status = "FAILED";
+                job.status = AiJobStatus.FAILED.name();
                 job.stepFailed = "ENQUEUE";
                 String detail = resp.body() != null ? resp.body().trim() : "";
                 if (detail.length() > 240) detail = detail.substring(0, 240);
                 job.errorMessage = "shared-research HTTP " + resp.statusCode() + (detail.isEmpty() ? "" : ": " + detail);
             }
         } catch (Exception e) {
-            job.status = "FAILED";
+            job.status = AiJobStatus.FAILED.name();
             job.stepFailed = "ENQUEUE";
             job.errorCode = "RESEARCH_UNREACHABLE";
             job.errorMessage = e.getMessage();

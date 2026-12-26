@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.ai.automation.resource;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.heygoodly.portal.common.dto.ApiResponse;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
@@ -42,7 +44,7 @@ public class AiBillingProxyResource {
     ) {
         this.coreHubUrl = coreHubUrl.replaceAll("/+$", "");
         this.siteApiKey = siteApiKey.orElse("");
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     @GET @Path("/quota")

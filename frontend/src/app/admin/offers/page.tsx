@@ -23,6 +23,8 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
+import { OFFER_TYPE_FILTER_OPTIONS } from '@/constants/social';
+import { OfferTypeFilter } from '@/constants/enums';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import Pagination from '@/components/admin/Pagination';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
@@ -481,9 +483,9 @@ function AdminOffersPageContent() {
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-xs">
           <div className="flex flex-wrap items-center gap-1.5 font-bold">
             <span className="text-[11px] text-zinc-400 mr-1 flex items-center gap-1"><SlidersHorizontal size={12} /> Type:</span>
-            {(['ALL', 'COUPONS', 'DEALS'] as TypeFilter[]).map((t) => (
-              <button key={t} onClick={() => handleTypeChange(t)} className={`px-3 py-1 rounded-lg font-semibold transition cursor-pointer text-[11px] ${typeFilter === t ? 'bg-zinc-900 text-white shadow-2xs' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'}`}>
-                {t === 'ALL' ? 'All Offers' : t === 'COUPONS' ? 'Coupons (Code)' : 'Deals (Direct Link)'}
+            {OFFER_TYPE_FILTER_OPTIONS.map((t) => (
+              <button key={t} onClick={() => handleTypeChange(t as TypeFilter)} className={`px-3 py-1 rounded-lg font-semibold transition cursor-pointer text-[11px] ${typeFilter === t ? 'bg-zinc-900 text-white shadow-2xs' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'}`}>
+                {t === OfferTypeFilter.ALL ? 'All Offers' : t === OfferTypeFilter.COUPONS ? 'Coupons (Code)' : 'Deals (Direct Link)'}
               </button>
             ))}
             <div className="w-px h-4 bg-zinc-200 mx-1" />

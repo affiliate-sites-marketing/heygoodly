@@ -1,9 +1,15 @@
 package com.heygoodly.portal.modules.social.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.modules.social.config.SocialApiProperties;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
+import com.heygoodly.portal.modules.social.enums.SocialChannelStatus;
+import com.heygoodly.portal.modules.social.enums.SocialPlatform;
+import com.heygoodly.portal.modules.social.enums.TikTokPostMode;
+import com.heygoodly.portal.modules.social.enums.TikTokPrivacyLevel;
 import com.heygoodly.portal.modules.social.repository.SocialChannelRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -58,7 +64,7 @@ public class DirectMetaPublisher {
         this.apiProps = apiProps;
         this.imageNormalizer = imageNormalizer;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     public boolean isDirectChannel(SocialChannelEntity ch) {
@@ -97,12 +103,26 @@ public class DirectMetaPublisher {
 
         try {
             if (plat.contains("instagram")) {
+                String preflightErr = validatePublicHttpsMedia("Instagram", publicImages);
+                if (preflightErr != null) {
+                    return new PostizClient.PublishResult(false, 400, null, null, preflightErr, false);
+                }
                 return publishInstagram(ch, token, caption, firstComment, publicImages);
             }
             if (plat.contains("threads")) {
+                if (!publicImages.isEmpty()) {
+                    String preflightErr = validatePublicHttpsMedia("Threads", publicImages);
+                    if (preflightErr != null) {
+                        return new PostizClient.PublishResult(false, 400, null, null, preflightErr, false);
+                    }
+                }
                 return publishThreads(ch, token, caption, firstComment, publicImages);
             }
             if (plat.contains("tiktok")) {
+                String preflightErr = validatePublicHttpsMedia("TikTok", publicImages);
+                if (preflightErr != null) {
+                    return new PostizClient.PublishResult(false, 400, null, null, preflightErr, false);
+                }
                 return publishTikTok(ch, token, caption, publicImages);
             }
             if ("x".equals(plat) || plat.contains("twitter")) {
@@ -132,20 +152,12 @@ public class DirectMetaPublisher {
             JsonNode res = postForm(apiProps.fbGraphVersioned() + "/" + enc(pageId) + "/feed", form);
             postId = res.path("id").asText("");
         } else if (images.size() == 1) {
-            Map<String, String> form = new LinkedHashMap<>();
-            form.put("url", images.get(0));
-            form.put("caption", caption != null ? caption : "");
-            form.put("access_token", token);
-            JsonNode res = postForm(apiProps.fbGraphVersioned() + "/" + enc(pageId) + "/photos", form);
+            JsonNode res = uploadFacebookPhoto(pageId, images.get(0), caption != null ? caption : "", true, token);
             postId = res.path("post_id").asText(res.path("id").asText(""));
         } else {
             List<String> fbids = new ArrayList<>();
             for (String imgUrl : images) {
-                Map<String, String> upForm = new LinkedHashMap<>();
-                upForm.put("url", imgUrl);
-                upForm.put("published", "false");
-                upForm.put("access_token", token);
-                JsonNode upRes = postForm(apiProps.fbGraphVersioned() + "/" + enc(pageId) + "/photos", upForm);
+                JsonNode upRes = uploadFacebookPhoto(pageId, imgUrl, "", false, token);
                 String id = upRes.path("id").asText("");
                 if (!id.isBlank()) fbids.add(id);
             }
@@ -354,6 +366,23 @@ public class DirectMetaPublisher {
         return new PostizClient.PublishResult(true, 200, threadId, permalink, null, false);
     }
 
+    private String validatePublicHttpsMedia(String platformLabel, List<String> mediaUrls) {
+        if (mediaUrls == null || mediaUrls.isEmpty()) return null;
+        for (String raw : mediaUrls) {
+            String low = raw == null ? "" : raw.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!low.startsWith("https://")
+                    || low.contains("://localhost")
+                    || low.contains("://127.0.0.1")
+                    || low.contains("host.docker.internal")
+                    || low.contains("://10.")
+                    || low.contains("://192.168.")) {
+                return "[Nguyên nhân] " + platformLabel + " yêu cầu URL ảnh/video HTTPS công khai (không hỗ trợ link localhost/nội bộ: " + raw + ").\n"
+                        + "[Cách khắc phục] Sử dụng ảnh HTTPS công khai (Stock / CDN) hoặc deploy website lên domain HTTPS thật trên VPS.";
+            }
+        }
+        return null;
+    }
+
     private PostizClient.PublishResult publishTikTok(
             SocialChannelEntity ch, String token, String caption, List<String> mediaUrls
     ) throws Exception {
@@ -362,20 +391,34 @@ public class DirectMetaPublisher {
                     "TikTok yêu cầu ít nhất 1 ảnh công khai (HTTPS) hoặc Video (.mp4).", false);
         }
         String first = mediaUrls.get(0);
-        boolean isVideo = first.toLowerCase().contains(".mp4") || first.toLowerCase().contains(".mov");
+        boolean isVideo = first.toLowerCase(java.util.Locale.ROOT).contains(".mp4")
+                || first.toLowerCase(java.util.Locale.ROOT).contains(".mov");
         String titleText = caption != null && caption.length() > 140 ? caption.substring(0, 137) + "..." : (caption != null ? caption : "");
+
+        TikTokPrivacyLevel privacyEnum = ch.platformSettings != null
+                ? TikTokPrivacyLevel.fromOrDefault(ch.platformSettings.get("tiktokPrivacyLevel"), TikTokPrivacyLevel.SELF_ONLY)
+                : TikTokPrivacyLevel.SELF_ONLY;
+        TikTokPostMode postModeEnum = ch.platformSettings != null
+                ? TikTokPostMode.fromOrDefault(ch.platformSettings.get("tiktokPostMode"), TikTokPostMode.DIRECT_POST)
+                : TikTokPostMode.DIRECT_POST;
+        String privacyLevel = privacyEnum.name();
+        String postMode = postModeEnum.name();
 
         Map<String, Object> payload = new LinkedHashMap<>();
         String endpoint;
         if (isVideo) {
-            endpoint = apiProps.tiktokApi() + "/post/publish/video/init/";
-            payload.put("post_info", Map.of(
-                    "title", titleText,
-                    "privacy_level", "SELF_ONLY",
-                    "disable_duet", false,
-                    "disable_comment", false,
-                    "disable_stitch", false
-            ));
+            endpoint = postModeEnum == TikTokPostMode.MEDIA_UPLOAD
+                    ? apiProps.tiktokApi() + "/post/publish/inbox/video/init/"
+                    : apiProps.tiktokApi() + "/post/publish/video/init/";
+            if (postModeEnum != TikTokPostMode.MEDIA_UPLOAD) {
+                payload.put("post_info", Map.of(
+                        "title", titleText,
+                        "privacy_level", privacyLevel,
+                        "disable_duet", false,
+                        "disable_comment", false,
+                        "disable_stitch", false
+                ));
+            }
             payload.put("source_info", Map.of(
                     "source", "PULL_FROM_URL",
                     "video_url", first
@@ -385,7 +428,7 @@ public class DirectMetaPublisher {
             payload.put("post_info", Map.of(
                     "title", titleText,
                     "description", caption != null ? caption : "",
-                    "privacy_level", "SELF_ONLY",
+                    "privacy_level", privacyLevel,
                     "disable_comment", false
             ));
             payload.put("source_info", Map.of(
@@ -393,7 +436,7 @@ public class DirectMetaPublisher {
                     "photo_cover_index", 0,
                     "photo_images", mediaUrls
             ));
-            payload.put("post_mode", "DIRECT_POST");
+            payload.put("post_mode", postMode);
             payload.put("media_type", "PHOTO");
         }
 
@@ -408,9 +451,18 @@ public class DirectMetaPublisher {
         JsonNode root = objectMapper.readTree(resp.body());
         String errCode = root.path("error").path("code").asText("ok");
         if (resp.statusCode() >= 400 || (!"ok".equalsIgnoreCase(errCode) && !errCode.isBlank())) {
-            String errMsg = root.path("error").path("message").asText("TikTok HTTP " + resp.statusCode());
-            boolean expired = resp.statusCode() == 401 || errCode.toLowerCase().contains("token");
-            return new PostizClient.PublishResult(false, resp.statusCode(), null, null, errMsg, expired);
+            String rawMsg = root.path("error").path("message").asText("TikTok HTTP " + resp.statusCode());
+            String errLow = (errCode + " " + rawMsg).toLowerCase(java.util.Locale.ROOT);
+            String friendly = rawMsg;
+            if (errLow.contains("unaudited_client_can_only_post_to_private_accounts")) {
+                friendly = "[Nguyên nhân] App TikTok chưa qua kiểm duyệt (Audit) nên chỉ hỗ trợ đăng chế độ Chỉ mình tôi (SELF_ONLY).\n[Cách khắc phục] Vào Kết nối MXH → Cấu hình kênh TikTok → chọn 'Chỉ mình tôi (An toàn)' hoặc 'Gửi vào Nháp TikTok'.";
+            } else if (errLow.contains("url_ownership_unverified")) {
+                friendly = "[Nguyên nhân] Tên miền chứa ảnh/video chưa được xác minh trong TikTok Developers.\n[Cách khắc phục] Xác minh domain website HTTPS trong TikTok Developers → Content Posting API.";
+            } else if (errLow.contains("spam_risk")) {
+                friendly = "[Nguyên nhân] TikTok tạm giới hạn do tần suất đăng quá dày.\n[Cách khắc phục] Giãn cách giờ đăng tối thiểu 30–60 phút giữa các bài.";
+            }
+            boolean expired = resp.statusCode() == 401 || errLow.contains("token");
+            return new PostizClient.PublishResult(false, resp.statusCode(), null, null, friendly, expired);
         }
         String publishId = root.path("data").path("publish_id").asText("");
         return new PostizClient.PublishResult(true, 200, publishId, null, null, false);
@@ -636,13 +688,15 @@ public class DirectMetaPublisher {
         List<SocialChannelEntity> channels = channelRepo.listAll();
         Instant now = Instant.now();
         for (SocialChannelEntity ch : channels) {
-            if (!ch.active || !"ACTIVE".equalsIgnoreCase(ch.status) || !isDirectChannel(ch)) continue;
+            if (!ch.active || !SocialChannelStatus.ACTIVE.matches(ch.status) || !isDirectChannel(ch)) continue;
             String plat = ch.platform != null ? ch.platform.toLowerCase() : "";
             String token = decryptChannelToken(ch);
             if (token.isBlank()) continue;
 
             try {
-                if ("instagram-standalone".equals(plat) && needsRefresh(ch.platformSettings, 40)) {
+                boolean isIgStandalone = "instagram-standalone".equals(plat)
+                        || (plat.contains("instagram") && Boolean.TRUE.equals(ch.platformSettings.get("_igStandalone")));
+                if (isIgStandalone && needsRefresh(ch.platformSettings, 40)) {
                     JsonNode res = getJson(apiProps.instagramGraphUrl() + "/refresh_access_token?grant_type=ig_refresh_token&access_token=" + enc(token));
                     String nextTok = res.path("access_token").asText("");
                     if (!nextTok.isBlank()) saveRefreshedToken(ch, nextTok, null, now);
@@ -874,6 +928,81 @@ public class DirectMetaPublisher {
             }
         } catch (Exception ignored) {}
         return metrics;
+    }
+
+    /**
+     * Uploads a photo to Facebook Page /photos.
+     * For local/MinIO URLs (e.g. localhost:9000) or whenever Meta fails to fetch a remote URL,
+     * downloads the image bytes locally and uploads directly via multipart/form-data (`source`).
+     */
+    private JsonNode uploadFacebookPhoto(String pageId, String imgUrl, String caption, boolean published, String token) throws Exception {
+        String endpoint = apiProps.fbGraphVersioned() + "/" + enc(pageId) + "/photos";
+        String low = imgUrl != null ? imgUrl.toLowerCase(java.util.Locale.ROOT) : "";
+        boolean isLocalOrMinio = low.contains("localhost") || low.contains("127.0.0.1")
+                || low.contains("host.docker.internal") || low.contains("shared-minio") || low.contains(":9000/");
+
+        if (!isLocalOrMinio) {
+            try {
+                Map<String, String> form = new LinkedHashMap<>();
+                form.put("url", imgUrl);
+                if (published) {
+                    form.put("caption", caption != null ? caption : "");
+                } else {
+                    form.put("published", "false");
+                }
+                form.put("access_token", token);
+                return postForm(endpoint, form);
+            } catch (Exception urlEx) {
+                // Fall through to direct binary multipart upload
+                LOG.warnf("Facebook URL photo upload failed (%s), retrying with binary multipart upload", urlEx.getMessage());
+            }
+        }
+
+        HttpRequest dlReq = HttpRequest.newBuilder()
+                .uri(URI.create(imgUrl))
+                .timeout(Duration.ofSeconds(20))
+                .GET()
+                .build();
+        HttpResponse<byte[]> dlResp = httpClient.send(dlReq, HttpResponse.BodyHandlers.ofByteArray());
+        if (dlResp.statusCode() < 200 || dlResp.statusCode() >= 300 || dlResp.body() == null || dlResp.body().length < 256) {
+            throw new IllegalStateException("Cannot download image bytes for Facebook upload (HTTP " + dlResp.statusCode() + ")");
+        }
+        String ct = dlResp.headers().firstValue("Content-Type").orElse("image/jpeg").split(";")[0].trim();
+        String ext = ct.contains("png") ? "png" : (ct.contains("webp") ? "webp" : "jpg");
+        String boundary = "----PortalFbBoundary" + System.currentTimeMillis();
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("access_token", token);
+        if (published) {
+            fields.put("caption", caption != null ? caption : "");
+        } else {
+            fields.put("published", "false");
+        }
+        for (Map.Entry<String, String> f : fields.entrySet()) {
+            baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write(("Content-Disposition: form-data; name=\"" + f.getKey() + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            baos.write((f.getValue() == null ? "" : f.getValue()).getBytes(StandardCharsets.UTF_8));
+            baos.write("\r\n".getBytes(StandardCharsets.UTF_8));
+        }
+        baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+        baos.write(("Content-Disposition: form-data; name=\"source\"; filename=\"upload." + ext + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+        baos.write(("Content-Type: " + ct + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        baos.write(dlResp.body());
+        baos.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+        HttpRequest upReq = HttpRequest.newBuilder()
+                .uri(URI.create(endpoint))
+                .timeout(Duration.ofSeconds(35))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))
+                .build();
+        HttpResponse<String> upResp = httpClient.send(upReq, HttpResponse.BodyHandlers.ofString());
+        JsonNode node = objectMapper.readTree(upResp.body());
+        if (upResp.statusCode() < 200 || upResp.statusCode() >= 300) {
+            String err = node.path("error").path("message").asText("HTTP " + upResp.statusCode() + ": " + upResp.body());
+            throw new IllegalStateException(err);
+        }
+        return node;
     }
 
     private JsonNode postForm(String url, Map<String, String> params) throws Exception {

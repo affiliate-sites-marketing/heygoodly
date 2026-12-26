@@ -35,6 +35,8 @@ import {
   Activity,
   BookOpen,
   FileSpreadsheet,
+  Calendar,
+  Wallet,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { useAdminI18n } from '@/context/AdminI18nContext';
@@ -43,6 +45,7 @@ import searchService, { type UniversalSearchResult } from '@/services/searchServ
 import { useOsShortcut } from '@/lib/utils/useOsShortcut';
 import { downloadBatchTemplateXlsx } from '@/lib/excelParser';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 
 interface CommandItem {
   id: string;
@@ -140,7 +143,7 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
         action: async () => {
           onClose();
           try {
-            const res = await apiClient.get('/api/v1/admin/categories?size=100');
+            const res = await apiClient.get(`${API_ENDPOINTS.ADMIN.CATEGORIES}?size=100`);
             const raw = res.data?.data?.content ?? res.data?.data ?? [];
             const names = Array.isArray(raw) ? raw.map((c: { name?: string }) => c.name || '').filter(Boolean) : [];
             downloadBatchTemplateXlsx(names);
@@ -164,9 +167,9 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
       },
       {
         id: 'nav-ai-automation',
-        title: locale === 'vi' ? 'AI Viết Bài SEO, Excel & Ví Credit' : 'AI Content Factory, Excel & Credits',
+        title: locale === 'vi' ? 'Tạo & Đăng bài (Web · MXH)' : 'Create & Publish (Web · Social)',
         subtitle: '/admin/ai-automation',
-        keywords: 'ai viet bai review automation excel csv google sheet credit wallet seo keyword',
+        keywords: 'tao dang bai ai viet bai review automation excel csv google sheet seo keyword social',
         category: 'AI & Growth',
         icon: Wand2,
         iconColor: 'text-indigo-400',
@@ -174,20 +177,40 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
         action: () => navigateTo('/admin/ai-automation'),
       },
       {
-        id: 'nav-social-hub',
-        title: locale === 'vi' ? 'Mạng Xã Hội — Social Hub (Postiz)' : 'Social Hub & Scheduler (Postiz)',
-        subtitle: '/admin/social',
-        keywords: 'social hub mang xa hoi facebook instagram threads tiktok postiz lich dang timeline',
+        id: 'nav-schedule',
+        title: locale === 'vi' ? 'Duyệt bài & Lịch đăng (Web & Timeline MXH)' : 'Review Queue & Social Timeline',
+        subtitle: '/admin/schedule',
+        keywords: 'duyet bai lich dang schedule queue timeline evergreen analytics mang xa hoi social',
+        category: 'AI & Growth',
+        icon: Calendar,
+        iconColor: 'text-sky-400',
+        action: () => navigateTo('/admin/schedule'),
+      },
+      {
+        id: 'nav-channels',
+        title: locale === 'vi' ? 'Kết nối Mạng Xã Hội (FB · IG · Threads · TikTok)' : 'Social Channels (FB · IG · Threads · TikTok)',
+        subtitle: '/admin/channels',
+        keywords: 'ket noi mang xa hoi facebook instagram threads tiktok bm oauth fanpage khung gio vang auto comment',
         category: 'AI & Growth',
         icon: Share2,
-        iconColor: 'text-sky-400',
-        action: () => navigateTo('/admin/social'),
+        iconColor: 'text-blue-400',
+        action: () => navigateTo('/admin/channels'),
+      },
+      {
+        id: 'nav-credits',
+        title: locale === 'vi' ? 'Cài đặt AI, Credit & Kho Kiến Thức' : 'AI Settings, Credits & Knowledge Base',
+        subtitle: '/admin/credits',
+        keywords: 'credit vi nap tien goi cuoc vietqr giong van quy tac kho kien thuc knowledge base ai settings',
+        category: 'AI & Growth',
+        icon: Wallet,
+        iconColor: 'text-amber-400',
+        action: () => navigateTo('/admin/credits'),
       },
       {
         id: 'nav-ads-tracking',
         title: locale === 'vi' ? 'Quảng cáo, S2S Tracking & Link Redirect /r/' : 'Ads Tracking, CAPI & Smart Redirect /r/',
         subtitle: '/admin/tracking',
-        keywords: 'ads tracking quang cao pixel meta tiktok capi postback s2s redirect link ab test',
+        keywords: 'ads tracking quang cao pixel meta tiktok capi eapi postback s2s redirect link ab test',
         category: 'AI & Growth',
         icon: Activity,
         iconColor: 'text-emerald-400',
@@ -733,7 +756,17 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
                     <div className="px-3 pt-3.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 select-none">
                       {item.category === 'Live Database'
                         ? (locale === 'vi' ? 'Kết quả từ Database' : 'Live Database Results')
-                        : t(item.category)}
+                        : item.category === 'Quick Actions'
+                          ? (locale === 'vi' ? 'Thao tác nhanh' : 'Quick Actions')
+                          : item.category === 'AI & Growth'
+                            ? (locale === 'vi' ? 'Tăng trưởng & AI' : 'AI & Growth')
+                            : item.category === 'Operations'
+                              ? (locale === 'vi' ? 'Vận hành' : 'Operations')
+                              : item.category === 'CMS & Channels'
+                                ? (locale === 'vi' ? 'Nội dung & Kênh' : 'CMS & Channels')
+                                : item.category === 'Security & Settings'
+                                  ? (locale === 'vi' ? 'Bảo mật & Hệ thống' : 'Security & Settings')
+                                  : t(item.category)}
                     </div>
                   )}
 
@@ -794,7 +827,17 @@ export default function AdminCommandPalette({ isOpen, onClose }: AdminCommandPal
                         <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-2 py-0.5 rounded-md bg-zinc-100/70 dark:bg-zinc-800/40 border border-zinc-200/50 dark:border-zinc-800/50 hidden sm:inline">
                           {item.category === 'Live Database'
                             ? (locale === 'vi' ? 'Dữ liệu DB' : 'Live DB')
-                            : t(item.category)}
+                            : item.category === 'Quick Actions'
+                              ? (locale === 'vi' ? 'Thao tác nhanh' : 'Quick Actions')
+                              : item.category === 'AI & Growth'
+                                ? (locale === 'vi' ? 'Tăng trưởng & AI' : 'AI & Growth')
+                                : item.category === 'Operations'
+                                  ? (locale === 'vi' ? 'Vận hành' : 'Operations')
+                                  : item.category === 'CMS & Channels'
+                                    ? (locale === 'vi' ? 'Nội dung & Kênh' : 'CMS & Channels')
+                                    : item.category === 'Security & Settings'
+                                      ? (locale === 'vi' ? 'Bảo mật & Hệ thống' : 'Security & Settings')
+                                      : t(item.category)}
                         </span>
                       )}
                     </div>

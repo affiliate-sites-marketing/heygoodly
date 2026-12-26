@@ -175,7 +175,7 @@ export default function SocialMobilePhonePreview({
 
   return (
     <div
-      className={`rounded-[32px] border-[3px] p-2.5 flex flex-col justify-between transition-all shadow-lg ${
+      className={`w-full max-w-[320px] min-h-[610px] mx-auto rounded-[38px] border-[4px] p-2.5 flex flex-col justify-between transition-all shadow-xl ${
         needsMedia ? 'border-amber-400 bg-slate-950' : 'border-slate-800 bg-slate-950'
       }`}
     >

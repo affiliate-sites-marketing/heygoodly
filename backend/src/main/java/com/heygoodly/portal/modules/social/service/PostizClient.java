@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.social.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -66,7 +68,7 @@ public class PostizClient {
         this.mediaInternalBaseUrl = normalize(mediaInternalBaseUrl);
         this.minioPublicUrl = normalize(minioPublicUrl);
         this.maxMediaPerPost = Math.max(1, maxMediaPerPost);
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     public List<PostizChannel> fetchIntegrations(String baseUrl, String apiKey) throws Exception {

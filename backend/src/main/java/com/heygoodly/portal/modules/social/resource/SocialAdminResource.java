@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.social.resource;
 
 import com.heygoodly.portal.common.dto.ApiResponse;
+import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialConnectionEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
@@ -45,6 +46,8 @@ public class SocialAdminResource {
     @RegisterForReflection
     public record ConfirmConnectRequest(String sessionId, List<String> externalIds) {}
     public record ConnectIgTokenRequest(String directAppId, String accessToken, String igAccountId) {}
+    @RegisterForReflection
+    public record ConnectBmTokenRequest(String platform, String directAppId, String accessToken, String accountIdHint, String label) {}
     @RegisterForReflection
     public record ReplyCommentRequest(String message) {}
     @RegisterForReflection
@@ -98,31 +101,6 @@ public class SocialAdminResource {
                 "organizationName", res.organizationName(),
                 "syncedChannels", res.syncedChannels(),
                 "connected", true
-        )));
-        String domainAttr = !postizCookieDomain.isBlank() ? "; Domain=" + postizCookieDomain + "; Secure" : "";
-        if (res.ssoAuthToken() != null && !res.ssoAuthToken().isBlank()) {
-            builder.header("Set-Cookie", "auth=" + res.ssoAuthToken() + "; Path=/; Max-Age=604800; SameSite=Lax" + domainAttr);
-        }
-        if (res.organizationId() != null && !res.organizationId().isBlank()) {
-            builder.header("Set-Cookie", "showorg=" + res.organizationId() + "; Path=/; Max-Age=604800; SameSite=Lax" + domainAttr);
-        }
-        return builder.build();
-    }
-
-    @GET @Path("/providers")
-    public ApiResponse<List<SocialService.PostizProviderItem>> listProviders() {
-        return ApiResponse.ok(socialService.listAvailablePostizProviders());
-    }
-
-    @POST @Path("/providers/{identifier}/connect-url")
-    public Response requestProviderConnectUrl(@PathParam("identifier") String identifier) {
-        SocialService.PostizConnectUrlDto res = socialService.requestPostizConnectUrl(identifier);
-        Response.ResponseBuilder builder = Response.ok(ApiResponse.ok(Map.of(
-                "identifier", res.identifier(),
-                "oauthUrl", res.oauthUrl(),
-                "organizationId", res.organizationId(),
-                "organizationName", res.organizationName(),
-                "dashboardUrl", res.dashboardUrl()
         )));
         String domainAttr = !postizCookieDomain.isBlank() ? "; Domain=" + postizCookieDomain + "; Secure" : "";
         if (res.ssoAuthToken() != null && !res.ssoAuthToken().isBlank()) {
@@ -207,6 +185,18 @@ public class SocialAdminResource {
         return ApiResponse.ok(saved.stream().map(socialService::sanitizeChannelForView).toList());
     }
 
+    @POST @Path("/direct/connect-bm-token")
+    public ApiResponse<List<SocialChannelEntity>> connectByBmToken(ConnectBmTokenRequest req) {
+        List<SocialChannelEntity> saved = directOAuthService.connectByBmToken(
+                req != null ? req.platform() : "facebook",
+                req != null ? req.directAppId() : null,
+                req != null ? req.accessToken() : null,
+                req != null ? req.accountIdHint() : null,
+                req != null ? req.label() : null
+        );
+        return ApiResponse.ok(saved.stream().map(socialService::sanitizeChannelForView).toList());
+    }
+
     // ---- Comment Inbox, AI Reply, Hide Spam & Keyword Auto-Reply ----
 
     @GET @Path("/targets/{targetId}/comments")
@@ -278,19 +268,14 @@ public class SocialAdminResource {
         return ApiResponse.ok(socialService.testChannelConnection(id));
     }
 
-    @GET @Path("/rules")
-    public ApiResponse<List<SocialShareRuleEntity>> listRules() {
-        return ApiResponse.ok(socialService.listRules());
-    }
-
-    @POST @Path("/rules")
-    public ApiResponse<SocialShareRuleEntity> saveRule(SocialShareRuleEntity req) {
-        return ApiResponse.ok(socialService.saveRule(req));
-    }
-
     @POST @Path("/generate-captions")
     public ApiResponse<Map<String, Object>> generateCaptions(SocialService.GenerateCaptionsRequest req) {
         return ApiResponse.ok(socialService.generateFourTones(req));
+    }
+
+    @POST @Path("/feedback-revise")
+    public ApiResponse<Map<String, Object>> feedbackRevise(SocialService.FeedbackReviseRequest req) {
+        return ApiResponse.ok(socialService.reviseWithFeedback(req));
     }
 
     @GET @Path("/posts")
@@ -303,12 +288,13 @@ public class SocialAdminResource {
     }
 
     @GET @Path("/posts/detailed")
-    public ApiResponse<List<SocialService.SocialPostWithTargetsDto>> listPostsDetailed(
+    public ApiResponse<PageResponse<SocialService.SocialPostWithTargetsDto>> listPostsDetailed(
             @QueryParam("status") String status,
+            @QueryParam("search") String search,
             @QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("30") int size
     ) {
-        return ApiResponse.ok(socialService.listPostsWithTargets(status, page, size));
+        return ApiResponse.ok(socialService.listPostsWithTargetsPage(status, search, page, size));
     }
 
     @POST @Path("/posts/sync-status")

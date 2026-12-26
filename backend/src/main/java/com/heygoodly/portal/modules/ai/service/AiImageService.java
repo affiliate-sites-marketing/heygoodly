@@ -1,12 +1,22 @@
 package com.heygoodly.portal.modules.ai.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.ai.enums.ImagePaletteStyle;
+import com.heygoodly.portal.modules.ai.enums.ImageVisualPreset;
 import com.heygoodly.portal.modules.media.service.MinioStorageService;
 import com.heygoodly.portal.modules.media.entity.MediaItemEntity;
 import com.heygoodly.portal.modules.media.repository.MediaItemRepository;
+import com.heygoodly.portal.modules.post.entity.PostEntity;
+import com.heygoodly.portal.modules.post.repository.PostRepository;
+import com.heygoodly.portal.modules.setting.entity.SystemSettingEntity;
+import com.heygoodly.portal.modules.setting.repository.SystemSettingRepository;
 import com.heygoodly.portal.modules.social.service.SocialImageNormalizer;
+import com.heygoodly.portal.modules.store.entity.StoreEntity;
+import com.heygoodly.portal.modules.store.repository.StoreRepository;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -21,13 +31,18 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.text.Normalizer;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Generates high-clarity editorial & social images via Core Hub (/v1/images/generations),
@@ -79,36 +94,76 @@ public class AiImageService {
             String altText
     ) {}
 
+    @RegisterForReflection
+    public record ExtractAdBlueprintRequest(
+            String sourceUrl,
+            Long postId,
+            Long storeId,
+            String customTitle
+    ) {}
+
+    @RegisterForReflection
+    public record AdBlueprintResponse(
+            String siteName,
+            String siteLogoUrl,
+            String brandName,
+            String brandLogoUrl,
+            String badgeText,
+            String headlineLine1,
+            String headlineLine2,
+            String highlights,
+            String ctaText,
+            String accentColor,
+            List<String> candidateImages,
+            String suggestedPrompt
+    ) {}
+
+    public record ProxiedImage(byte[] bytes, String contentType) {}
+
+    private static final Pattern META_OG_IMG = Pattern.compile("(?is)<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]+content=[\"']([^\"']+)[\"']");
+    private static final Pattern META_OG_IMG_REV = Pattern.compile("(?is)<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"']");
+    private static final Pattern HTML_TITLE_PAT = Pattern.compile("(?is)<title[^>]*>([^<]+)</title>");
+    private static final Pattern HTML_IMG_SRC = Pattern.compile("(?is)<img[^>]+src=[\"']([^\"']+)[\"']");
+
     private final MinioStorageService minioStorage;
     private final MediaItemRepository mediaRepo;
+    private final PostRepository postRepo;
+    private final StoreRepository storeRepo;
+    private final SystemSettingRepository settingRepo;
     private final SocialImageNormalizer imageNormalizer;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String coreHubUrl;
     private final String siteApiKey;
     private final String minioBucket;
+    private final String siteSlug;
 
     @Inject
     public AiImageService(
             MinioStorageService minioStorage,
             MediaItemRepository mediaRepo,
+            PostRepository postRepo,
+            StoreRepository storeRepo,
+            SystemSettingRepository settingRepo,
             SocialImageNormalizer imageNormalizer,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.corehub.base-url", defaultValue = "http://core-hub-backend:8084/v1") String coreHubUrl,
             @ConfigProperty(name = "app.corehub.site-api-key") Optional<String> siteApiKey,
-            @ConfigProperty(name = "app.minio.bucket", defaultValue = "heygoodly-media") String minioBucket
+            @ConfigProperty(name = "app.minio.bucket", defaultValue = "heygoodly-media") String minioBucket,
+            @ConfigProperty(name = "app.site.slug", defaultValue = "heygoodly") String siteSlug
     ) {
         this.minioStorage = minioStorage;
         this.mediaRepo = mediaRepo;
+        this.postRepo = postRepo;
+        this.storeRepo = storeRepo;
+        this.settingRepo = settingRepo;
         this.imageNormalizer = imageNormalizer;
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl.replaceAll("/+$", "");
         this.siteApiKey = siteApiKey.orElse("");
         this.minioBucket = minioBucket;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
+        this.siteSlug = siteSlug;
+        this.httpClient = SharedHttpClient.redirectClient();
     }
 
     public EnhancePromptResponse enhanceImagePrompt(EnhancePromptRequest req) {
@@ -128,7 +183,18 @@ public class AiImageService {
         }
 
         try {
-            String systemInstruction = """
+            boolean isAdDesign = "AD_DESIGN".equals(style) || "DEAL_BANNER".equals(style);
+            String systemInstruction = isAdDesign
+                    ? """
+                    You are a Senior Performance Marketing Graphic Designer creating high-converting commercial ad posters (similar to social review banners with co-branded header, pill badge, bold 2-tone typography headline, crisp product hero visual, and bottom CTA pill button).
+                    Convert the user's brief (Vietnamese or English) into ONE concise, detailed English commercial graphic design prompt (65-95 words).
+                    Rules:
+                    - Explicitly describe the exact layout structure: top clean header bar, pill category badge, bold high-contrast 2-line headline, dark gradient scrim over the real product hero subject for crisp readability, concise bullet highlights, and bottom rounded CTA pill button.
+                    - Match the exact target aspect ratio (1:1 square / 3:2 landscape / 2:3 vertical).
+                    - Keep typography clean, bold, and legible — include ONLY exact text specified in the brief or overlayText.
+                    Return strict JSON only: {"prompt":"...","altText":"..."} (altText <= 120 chars, natural SEO description with NO mention of AI).
+                    """
+                    : """
                     You are an editorial art director specializing in Google Discover and high-converting social media photography.
                     Convert the user's brief (Vietnamese or English) into ONE concise, realistic English photography prompt (55-85 words).
                     Rules:
@@ -196,16 +262,19 @@ public class AiImageService {
         }
 
         String size = sanitizeSize(req.size());
+        String aspectRatio = toAspectRatio(size);
+        int[] targetDims = parseTargetDims(size);
         String style = req.style() != null ? req.style().trim().toUpperCase(Locale.ROOT) : "EDITORIAL";
         String mood = req.mood() != null ? req.mood().trim().toUpperCase(Locale.ROOT) : "BRIGHT";
         String overlayText = req.overlayText() != null ? req.overlayText().trim() : "";
 
-        String finalPrompt = buildGuidedPrompt(req.prompt().trim(), style, mood, overlayText);
+        String finalPrompt = buildGuidedPrompt(req.prompt().trim(), style, mood, overlayText, aspectRatio);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("prompt", finalPrompt);
         payload.put("n", 1);
         payload.put("size", size);
+        payload.put("aspect_ratio", aspectRatio);
 
         try {
             HttpRequest httpReq = HttpRequest.newBuilder()
@@ -246,8 +315,10 @@ public class AiImageService {
                         "Model tạo ảnh trả về thành công nhưng không có dữ liệu ảnh.");
             }
 
-            // Compress crisp 90% JPEG (~200-300KB) for fast PageSpeed & reliable social publishing
-            SocialImageNormalizer.NormalizedImage normalized = imageNormalizer.compressHighQualityJpeg(rawBytes);
+            // Enforce exact target aspect ratio & dimensions (e.g. 1024x1024 for 1:1) + crisp 90% JPEG
+            SocialImageNormalizer.NormalizedImage normalized = imageNormalizer.normalizeToExactSize(
+                    rawBytes, targetDims[0], targetDims[1], 0.90f
+            );
             String slugPart = toSeoSlug(req.slugHint() != null && !req.slugHint().isBlank() ? req.slugHint() : req.prompt());
             String fileName = slugPart + "-" + System.currentTimeMillis() + "-" + (Math.abs(UUID.randomUUID().hashCode()) % 1000) + ".jpg";
             String objectKey = "ai-generated/" + fileName;
@@ -312,24 +383,188 @@ public class AiImageService {
         return null;
     }
 
+    public AdBlueprintResponse extractAdBlueprint(ExtractAdBlueprintRequest req) {
+        String siteName = resolveSetting("site_name", capitalizeSlug(siteSlug));
+        String siteLogo = resolveSetting("site_logo", "/favicon.svg");
+        String brandName = "";
+        String brandLogo = "";
+        String rawTitle = req != null && req.customTitle() != null ? req.customTitle().trim() : "";
+        String sourceUrl = req != null && req.sourceUrl() != null ? req.sourceUrl().trim() : "";
+        Set<String> images = new LinkedHashSet<>();
+
+        if (req != null && req.postId() != null) {
+            PostEntity post = postRepo.findById(req.postId());
+            if (post != null) {
+                if (rawTitle.isBlank() && post.title != null) rawTitle = post.title.trim();
+                if (post.image != null && !post.image.isBlank()) images.add(post.image.trim());
+                if (post.content != null) extractImgUrls(post.content, null, images, 6);
+                if (post.storeId != null) {
+                    StoreEntity st = storeRepo.findById(post.storeId);
+                    if (st != null) {
+                        brandName = st.name != null ? st.name.trim() : "";
+                        brandLogo = st.logo != null ? st.logo.trim() : "";
+                        if (st.socialCardImage != null && !st.socialCardImage.isBlank()) images.add(st.socialCardImage.trim());
+                        if (sourceUrl.isBlank() && st.afWebsite != null) sourceUrl = st.afWebsite.trim();
+                    }
+                }
+            }
+        }
+        if (req != null && req.storeId() != null) {
+            StoreEntity st = storeRepo.findById(req.storeId());
+            if (st != null) {
+                if (brandName.isBlank() && st.name != null) brandName = st.name.trim();
+                if (brandLogo.isBlank() && st.logo != null) brandLogo = st.logo.trim();
+                if (st.socialCardImage != null && !st.socialCardImage.isBlank()) images.add(st.socialCardImage.trim());
+                if (sourceUrl.isBlank() && st.afWebsite != null) sourceUrl = st.afWebsite.trim();
+                if (rawTitle.isBlank()) rawTitle = brandName + " Review: Is It Worth Buying?";
+            }
+        }
+
+        if (!sourceUrl.isBlank() && (sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))) {
+            try {
+                HttpRequest hReq = HttpRequest.newBuilder()
+                        .uri(URI.create(sourceUrl))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("User-Agent", "Mozilla/5.0 (compatible; EditorialBot/1.0)")
+                        .GET()
+                        .build();
+                HttpResponse<String> hResp = httpClient.send(hReq, HttpResponse.BodyHandlers.ofString());
+                if (hResp.statusCode() >= 200 && hResp.statusCode() < 300 && hResp.body() != null) {
+                    String html = hResp.body();
+                    if (rawTitle.isBlank()) {
+                        Matcher tm = HTML_TITLE_PAT.matcher(html);
+                        if (tm.find()) rawTitle = tm.group(1).replaceAll("\\s+", " ").trim();
+                    }
+                    extractMetaImage(META_OG_IMG, html, sourceUrl, images);
+                    extractMetaImage(META_OG_IMG_REV, html, sourceUrl, images);
+                    extractImgUrls(html, sourceUrl, images, 8);
+                }
+            } catch (Exception e) {
+                LOG.debugf("extractAdBlueprint URL scrape skipped (%s): %s", sourceUrl, e.getMessage());
+            }
+        }
+
+        if (brandName.isBlank()) {
+            brandName = !rawTitle.isBlank()
+                    ? rawTitle.split("[:\\-–|]")[0].trim()
+                    : "FEATURED BRAND";
+        }
+        String line1 = brandName.toUpperCase(Locale.ROOT);
+        String line2 = "IS IT WORTH BUYING?";
+        if (!rawTitle.isBlank()) {
+            String[] parts = rawTitle.split("[:?\\-–|]", 2);
+            if (parts.length == 2 && !parts[0].trim().isBlank() && !parts[1].trim().isBlank()) {
+                line1 = truncate(parts[0].trim().toUpperCase(Locale.ROOT), 34);
+                line2 = truncate(parts[1].trim().toUpperCase(Locale.ROOT), 38);
+            } else {
+                line1 = truncate(rawTitle.toUpperCase(Locale.ROOT), 34);
+            }
+        }
+        String badge = rawTitle.toLowerCase(Locale.ROOT).contains("deal") || rawTitle.toLowerCase(Locale.ROOT).contains("coupon")
+                ? "VERIFIED DEAL"
+                : "GEAR REVIEW";
+        String highlights = "Hands-On Test • Key Features • Real Value";
+        String ctaText = "READ THE FULL REVIEW →";
+
+        String suggestedPrompt = String.format(
+                "Commercial social ad poster design for %s. Top clean co-branded header '%s | %s', orange rounded pill badge '%s', bold two-tone italic headline '%s' in white and '%s' in vibrant orange with curved accent underline, clean subtitle '%s', dark gradient contrast over real product hero visual, and vibrant orange bottom pill CTA button '%s'. Crisp graphic design layout.",
+                brandName, siteName, brandName.toUpperCase(Locale.ROOT), badge, line1, line2, highlights, ctaText
+        );
+
+        return new AdBlueprintResponse(
+                siteName,
+                siteLogo,
+                brandName,
+                brandLogo,
+                badge,
+                line1,
+                line2,
+                highlights,
+                ctaText,
+                "#EA580C",
+                new ArrayList<>(images).stream().limit(10).toList(),
+                suggestedPrompt
+        );
+    }
+
+    public ProxiedImage proxyExternalImage(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "URL_REQUIRED", "Image URL is required");
+        }
+        String trimmed = rawUrl.trim();
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_URL", "Only http/https image URLs are allowed");
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+            if (host.isBlank() || host.equals("localhost") || host.equals("::1") || host.equals("0.0.0.0")
+                    || host.startsWith("127.") || host.startsWith("10.") || host.startsWith("169.254.")
+                    || host.startsWith("192.168.") || host.endsWith(".local") || host.endsWith(".internal")
+                    || host.startsWith("shared-") || host.equals("core-hub")) {
+                throw new AppException(Response.Status.BAD_REQUEST, "SSRF_BLOCKED", "Private or internal host URLs are not allowed");
+            }
+            HttpRequest imgReq = HttpRequest.newBuilder()
+                    .uri(uri)
+                    .timeout(Duration.ofSeconds(15))
+                    .header("User-Agent", "Mozilla/5.0 (compatible; EditorialBot/1.0)")
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = httpClient.send(imgReq, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300 || resp.body() == null || resp.body().length == 0) {
+                throw new AppException(Response.Status.BAD_GATEWAY, "IMAGE_FETCH_FAILED", "Could not fetch image (HTTP " + resp.statusCode() + ")");
+            }
+            if (resp.body().length > 10 * 1024 * 1024) {
+                throw new AppException(Response.Status.BAD_REQUEST, "IMAGE_TOO_LARGE", "Image exceeds 10MB limit");
+            }
+            String ct = resp.headers().firstValue("Content-Type").orElse("image/jpeg");
+            if (!ct.toLowerCase(Locale.ROOT).startsWith("image/")) {
+                ct = "image/jpeg";
+            }
+            return new ProxiedImage(resp.body(), ct);
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AppException(Response.Status.BAD_GATEWAY, "IMAGE_PROXY_ERROR", "Image proxy error: " + e.getMessage());
+        }
+    }
+
     private String buildGuidedPrompt(String basePrompt, String style, String mood, String overlayText) {
-        // If already enhanced with detailed photography keywords, only ensure negative guardrails
+        return buildGuidedPrompt(basePrompt, style, mood, overlayText, "1:1");
+    }
+
+    private String buildGuidedPrompt(String basePrompt, String style, String mood, String overlayText, String aspectRatio) {
+        String frameLock = switch (aspectRatio) {
+            case "3:2" -> "strictly 3:2 horizontal landscape frame";
+            case "2:3" -> "strictly 2:3 vertical portrait frame";
+            default -> "strictly 1:1 square frame, balanced square composition";
+        };
+
+        ImagePaletteStyle paletteEnum = ImagePaletteStyle.fromString(mood);
+        if ("AD_DESIGN".equals(style)) {
+            String moodAd = paletteEnum != null
+                    ? paletteEnum.adPalettePrompt()
+                    : "bold commercial ad contrast, dark vignette behind typography, vibrant orange/emerald CTA button";
+            String extraText = overlayText.isBlank()
+                    ? ""
+                    : ", prominently featuring exact bold legible text \"" + overlayText + "\"";
+            return basePrompt + ". Commercial performance-marketing ad poster graphic design, " + frameLock + ", "
+                    + moodAd + extraText
+                    + ", crisp vector-sharp typography, clear visual hierarchy, high conversion social ad layout.";
+        }
+
+        // If already enhanced with detailed photography keywords, only ensure negative guardrails + frame lock
         String lower = basePrompt.toLowerCase(Locale.ROOT);
         boolean alreadyDetailed = basePrompt.length() > 160 && (lower.contains("50mm") || lower.contains("editorial") || lower.contains("daylight"));
 
-        String styleDesc = switch (style) {
-            case "PRODUCT_STUDIO" -> "authentic tabletop studio product photography, clean foreground subject, realistic reflections and shadows";
-            case "DEAL_BANNER" -> "clean modern editorial promotional layout, balanced negative space, crisp visual hierarchy";
-            case "MINIMAL" -> "minimalist Scandinavian aesthetic photography, uncluttered neutral background, crisp focal point";
-            default -> "authentic editorial lifestyle magazine photography, candid natural setting, shot on 50mm prime lens, shallow depth of field, subtle film grain";
-        };
+        ImageVisualPreset presetEnum = ImageVisualPreset.fromString(style);
+        String styleDesc = presetEnum != null
+                ? presetEnum.prompt()
+                : "authentic editorial lifestyle magazine photography, candid natural setting, shot on 50mm prime lens, shallow depth of field, subtle film grain";
 
-        String moodDesc = switch (mood) {
-            case "WARM" -> "warm golden-hour sunlight, inviting luxury tones";
-            case "TECH" -> "crisp studio daylight, sharp contrast, sleek modern tones";
-            case "PASTEL" -> "soft airy pastel daylight, gentle diffused shadows";
-            default -> "bright natural window daylight, true-to-life colors";
-        };
+        String moodDesc = paletteEnum != null
+                ? paletteEnum.lightingPrompt()
+                : "bright natural window daylight, true-to-life colors";
 
         String textGuard = overlayText.isBlank()
                 ? "strictly zero text, no words, no letters, no fake brand logos, no watermarks"
@@ -338,9 +573,75 @@ public class AiImageService {
         String antiSlop = "photorealistic textures, not CGI, no plastic skin, no oversaturated HDR";
 
         if (alreadyDetailed) {
-            return basePrompt + ". " + textGuard + ", " + antiSlop + ".";
+            return basePrompt + ". " + frameLock + ", " + textGuard + ", " + antiSlop + ".";
         }
-        return basePrompt + ". " + styleDesc + ", " + moodDesc + ", " + textGuard + ", " + antiSlop + ".";
+        return basePrompt + ". " + frameLock + ", " + styleDesc + ", " + moodDesc + ", " + textGuard + ", " + antiSlop + ".";
+    }
+
+    private String toAspectRatio(String size) {
+        return switch (size) {
+            case "1536x1024" -> "3:2";
+            case "1024x1536" -> "2:3";
+            default -> "1:1";
+        };
+    }
+
+    private int[] parseTargetDims(String size) {
+        return switch (size) {
+            case "1536x1024" -> new int[]{1536, 1024};
+            case "1024x1536" -> new int[]{1024, 1536};
+            default -> new int[]{1024, 1024};
+        };
+    }
+
+    private String resolveSetting(String key, String fallback) {
+        try {
+            SystemSettingEntity e = settingRepo.find("settingKey", key).firstResult();
+            if (e != null && e.settingValue != null && !e.settingValue.isBlank()) {
+                return e.settingValue.trim();
+            }
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    private String capitalizeSlug(String s) {
+        if (s == null || s.isBlank()) return "Portal";
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private void extractMetaImage(Pattern pat, String html, String baseUrl, Set<String> out) {
+        Matcher m = pat.matcher(html);
+        if (m.find()) {
+            String abs = resolveAbsoluteUrl(baseUrl, m.group(1).trim());
+            if (abs != null) out.add(abs);
+        }
+    }
+
+    private void extractImgUrls(String html, String baseUrl, Set<String> out, int maxAdd) {
+        Matcher m = HTML_IMG_SRC.matcher(html);
+        int added = 0;
+        while (m.find() && added < maxAdd) {
+            String src = m.group(1).trim();
+            String low = src.toLowerCase(Locale.ROOT);
+            if (src.isBlank() || low.startsWith("data:") || low.endsWith(".svg") || low.contains("pixel") || low.contains("icon") || low.contains("spinner")) {
+                continue;
+            }
+            String abs = baseUrl != null ? resolveAbsoluteUrl(baseUrl, src) : src;
+            if (abs != null && (abs.startsWith("http://") || abs.startsWith("https://") || abs.startsWith("/"))) {
+                if (out.add(abs)) added++;
+            }
+        }
+    }
+
+    private String resolveAbsoluteUrl(String baseUrl, String candidate) {
+        try {
+            if (candidate.startsWith("http://") || candidate.startsWith("https://")) return candidate;
+            if (candidate.startsWith("//")) return "https:" + candidate;
+            if (baseUrl != null && !baseUrl.isBlank()) {
+                return URI.create(baseUrl).resolve(candidate).toString();
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private String sanitizeSize(String raw) {

@@ -65,7 +65,20 @@ const resolveApiBaseUrl = (): string => {
     }
     const publicUrl = process.env.NEXT_PUBLIC_API_URL;
     if (publicUrl && publicUrl.trim() !== '') {
-      return publicUrl.replace(/\/api\/v1\/?$/, '');
+      const normalized = publicUrl.replace(/\/api\/v1\/?$/, '');
+      try {
+        const parsed = new URL(normalized);
+        const isPublicLocal =
+          parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+        const isBackendPort = /^808\d$/.test(parsed.port);
+        // Prevent stale localhost:3000 env from breaking port 3001/3002/3003/3005 dev proxy
+        if (isPublicLocal && !isBackendPort && parsed.port !== window.location.port) {
+          return window.location.origin;
+        }
+      } catch {
+        // Fallback to normalized URL
+      }
+      return normalized;
     }
     return window.location.origin;
   }
@@ -223,8 +236,78 @@ const handleAuthCleanupAndRedirect = (
 };
 
 // Response interceptor: handle 401, invalid token, expired token, and refresh token rotation
+function shouldEmitActionToast(method: string, url: string): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!window.location.pathname.startsWith('/admin')) return false;
+  const m = method.toLowerCase();
+  if (!['post', 'put', 'patch', 'delete'].includes(m)) return false;
+  const u = (url || '').toLowerCase();
+  // Never emit global action toast for read/view/check/preview/suggest/background-sync POSTs
+  if (
+    u.includes('/auth/') ||
+    u.includes('/ai/chat') ||
+    u.includes('/ai/models') ||
+    u.includes('/ai/test') ||
+    u.includes('/ai/knowledge/preview') ||
+    u.includes('/ai/knowledge/quality-check') ||
+    u.includes('/ai/enhance-image-prompt') ||
+    u.includes('/ai/extract-ad-blueprint') ||
+    u.includes('/ai/automation/batch-check') ||
+    u.includes('/ai/automation/suggest-keywords') ||
+    u.includes('/ai/automation/import-sheet') ||
+    u.includes('/comments/ai-suggest') ||
+    u.includes('/social/generate-captions') ||
+    u.includes('/social/posts/sync-status') ||
+    u.includes('/social/channels/sync') ||
+    u.includes('/oauth-url') ||
+    u.includes('/logins') ||
+    u.includes('/test-flow') ||
+    u.includes('/telegram/test') ||
+    /\/channels\/[^/]+\/test\b/.test(u) ||
+    u.includes('/track/') ||
+    u.endsWith('/track') ||
+    u.includes('/heartbeat')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function inferSuccessToastText(method: string, url: string, body: any): string {
+  const m = method.toLowerCase();
+  const u = (url || '').toLowerCase();
+  const apiMsg = typeof body?.message === 'string' ? body.message.trim() : '';
+  if (apiMsg && apiMsg.toLowerCase() !== 'ok' && apiMsg.toLowerCase() !== 'success' && apiMsg.toLowerCase() !== 'created') {
+    return apiMsg;
+  }
+  if (m === 'delete') return 'Đã xóa thành công';
+  if (u.includes('/retry') || u.includes('/publish')) return 'Đã gửi lệnh đăng thành công';
+  if (u.includes('/repost')) return 'Đã đưa vào lịch đăng lại';
+  if (u.includes('/approve')) return 'Đã phê duyệt thành công';
+  if (u.includes('/upload')) return 'Đã tải lên thành công';
+  if (m === 'put' || m === 'patch') return 'Đã cập nhật thành công';
+  return 'Thao tác thành công';
+}
+
+function emitGlobalToast(type: 'ok' | 'err', text: string) {
+  if (typeof window === 'undefined' || !text) return;
+  window.dispatchEvent(new CustomEvent('admin:action-toast', { detail: { type, text } }));
+}
+
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const cfg = response.config as InternalAxiosRequestConfig & { silentToast?: boolean };
+    const isSilentHeader = Boolean(cfg?.headers && (cfg.headers['X-Silent-Toast'] || cfg.headers['x-silent-toast']));
+    if (!cfg?.silentToast && !isSilentHeader && shouldEmitActionToast(cfg?.method || '', cfg?.url || '')) {
+      const dataObj = response.data?.data;
+      if (dataObj && typeof dataObj === 'object' && dataObj.status === 'FAILED') {
+        emitGlobalToast('err', 'Thao tác thất bại — vui lòng kiểm tra chi tiết lỗi.');
+      } else {
+        emitGlobalToast('ok', inferSuccessToastText(cfg?.method || '', cfg?.url || '', response.data));
+      }
+    }
+    return response;
+  },
   async (error: AxiosError<{ code?: string; message?: string }>) => {
     const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
 
@@ -318,6 +401,14 @@ apiClient.interceptors.response.use(
         // No refresh token available or retry failed
         handleAuthCleanupAndRedirect('session_expired');
       }
+    }
+
+    if (status && status !== 401 && !(originalRequest as any)?.silentToast && shouldEmitActionToast(originalRequest?.method || '', requestUrl)) {
+      const errMsg =
+        (error.response?.data as any)?.message ||
+        error.message ||
+        'Thao tác thất bại, vui lòng thử lại.';
+      emitGlobalToast('err', String(errMsg));
     }
 
     return Promise.reject(error);

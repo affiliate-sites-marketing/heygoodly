@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -82,6 +83,24 @@ public class AiAutomationJobEntity {
 
     @Column(name = "updated_at", nullable = false)
     public Instant updatedAt;
+
+    @Transient
+    public String postStatus;
+
+    @Transient
+    public String postSlug;
+
+    @Transient
+    public int socialTotal = 0;
+
+    @Transient
+    public int socialPublished = 0;
+
+    @Transient
+    public int socialScheduled = 0;
+
+    @Transient
+    public int socialDraft = 0;
 
     @PrePersist
     void prePersist() {

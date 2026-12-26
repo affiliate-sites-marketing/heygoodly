@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.ai.automation.resource;
 
 import com.heygoodly.portal.common.dto.ApiResponse;
+import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.modules.ai.automation.entity.AiAutomationJobEntity;
 import com.heygoodly.portal.modules.ai.automation.entity.AiNewsSourceEntity;
 import com.heygoodly.portal.modules.ai.automation.entity.AiPromptSettingsEntity;
@@ -67,28 +68,14 @@ public class AiAutomationResource {
         return ApiResponse.ok(Map.of("csv", service.fetchGoogleSheetCsv(url)));
     }
 
-    @POST @Path("/news/rewrite")
-    public ApiResponse<AiAutomationJobEntity> rewriteNews(AiAutomationService.NewsRewriteRequest req) {
-        return ApiResponse.created(service.launchNewsRewrite(req));
-    }
-
-    @GET @Path("/news/sources")
-    public ApiResponse<List<AiNewsSourceEntity>> listNewsSources() {
-        return ApiResponse.ok(service.listNewsSources());
-    }
-
-    @POST @Path("/news/sources")
-    public ApiResponse<AiNewsSourceEntity> saveNewsSource(AiNewsSourceEntity req) {
-        return ApiResponse.ok(service.saveNewsSource(req));
-    }
-
     @GET @Path("/jobs")
-    public ApiResponse<List<AiAutomationJobEntity>> listJobs(
+    public ApiResponse<PageResponse<AiAutomationJobEntity>> listJobs(
             @QueryParam("status") String status,
+            @QueryParam("search") String search,
             @QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("40") int size
     ) {
-        return ApiResponse.ok(service.listJobs(status, page, size));
+        return ApiResponse.ok(service.listJobsPage(status, search, page, size));
     }
 
     @POST @Path("/jobs/{id}/retry")
@@ -100,11 +87,6 @@ public class AiAutomationResource {
     public ApiResponse<Void> deleteJob(@PathParam("id") Long id) {
         service.deleteJob(id);
         return ApiResponse.ok(null);
-    }
-
-    @GET @Path("/errors")
-    public ApiResponse<List<AiAutomationJobEntity>> listErrors() {
-        return ApiResponse.ok(service.listErrors());
     }
 
     @GET @Path("/analytics")

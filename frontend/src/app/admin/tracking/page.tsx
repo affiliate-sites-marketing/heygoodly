@@ -21,14 +21,31 @@ import {
   Link2,
   ExternalLink,
   Sparkles,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
+import {
+  CapiStatus,
+  ConversionOrderStatus,
+  TrackingAdPlatform,
+  TrackingPixelScope,
+} from '@/constants/enums';
+import {
+  TRACKING_CLICK_EVENT_OPTIONS,
+  TRACKING_CONVERSION_EVENT_OPTIONS,
+  TRACKING_PIXEL_PLATFORM_OPTIONS,
+  TRACKING_PIXEL_SCOPE_OPTIONS,
+} from '@/constants/social';
 import { SITE_URL } from '@/constants/site';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
 import AdminTableShell from '@/components/admin/AdminTableShell';
 import PixelPlatformGuidePanel from './_components/PixelPlatformGuidePanel';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
+import Pagination from '@/components/admin/Pagination';
+import SocialBrandLogo from '@/components/admin/SocialBrandLogo';
 
 interface TrackingOverview {
   clicksLast24h: number;
@@ -126,13 +143,35 @@ export default function AdminTrackingHubPage() {
   const [testingId, setTestingId] = useState<number | null>(null);
   const [lastTestResult, setLastTestResult] = useState<{ pixelName: string; ok: boolean; httpStatus: number; detail?: string } | null>(null);
 
+  const [editingPixelId, setEditingPixelId] = useState<number | null>(null);
+  const [editingRedirectId, setEditingRedirectId] = useState<string | null>(null);
+  const [testingPostbackNet, setTestingPostbackNet] = useState<string | null>(null);
+  const [postbackTestResult, setPostbackTestResult] = useState<{ net: string; ok: boolean; status: number; detail: string } | null>(null);
+  const [guidePlatform, setGuidePlatform] = useState<'impact' | 'cj' | 'shareasale' | 'webcake'>('impact');
+
+  // Server-side pagination states for Clicks & Conversions + client pagination for Pixels & Redirects
+  const [convPage, setConvPage] = useState(1);
+  const [convPageSize, setConvPageSize] = useState(10);
+  const [convTotal, setConvTotal] = useState(0);
+  const [convTotalPages, setConvTotalPages] = useState(1);
+  const [convSearch, setConvSearch] = useState('');
+  const [clickPage, setClickPage] = useState(1);
+  const [clickPageSize, setClickPageSize] = useState(10);
+  const [clickTotal, setClickTotal] = useState(0);
+  const [clickTotalPages, setClickTotalPages] = useState(1);
+  const [clickSearch, setClickSearch] = useState('');
+  const [pixelPage, setPixelPage] = useState(1);
+  const [pixelPageSize, setPixelPageSize] = useState(10);
+  const [redirectPage, setRedirectPage] = useState(1);
+  const [redirectPageSize, setRedirectPageSize] = useState(10);
+
   const [form, setForm] = useState({
-    platform: 'META',
+    platform: TrackingAdPlatform.META as string,
     name: '',
     pixelId: '',
     accessToken: '',
     testEventCode: '',
-    scope: 'GLOBAL',
+    scope: TrackingPixelScope.GLOBAL as string,
     storeId: '' as string,
     categoryIds: [] as number[],
     filterMode: 'ALL_CLICK_ID',
@@ -146,21 +185,50 @@ export default function AdminTrackingHubPage() {
     setTimeout(() => setToast(null), 4500);
   }
 
+  async function loadConversionsPage(pageNum = convPage, sizeNum = convPageSize, q = convSearch) {
+    const qs = new URLSearchParams({ page: String(Math.max(0, pageNum - 1)), size: String(sizeNum) });
+    if (q.trim()) qs.set('search', q.trim());
+    const cvRes = await apiClient.get(`${API_ENDPOINTS.ADMIN.TRACKING_CONVERSIONS}?${qs.toString()}`).catch(() => ({ data: { data: null } }));
+    const raw = cvRes.data?.data;
+    if (raw && Array.isArray(raw.content)) {
+      setConversions(raw.content);
+      setConvTotal(Number(raw.totalElements ?? raw.content.length));
+      setConvTotalPages(Math.max(1, Number(raw.totalPages ?? 1)));
+    } else if (Array.isArray(raw)) {
+      setConversions(raw);
+      setConvTotal(raw.length);
+      setConvTotalPages(Math.max(1, Math.ceil(raw.length / sizeNum)));
+    }
+  }
+
+  async function loadClicksPage(pageNum = clickPage, sizeNum = clickPageSize, q = clickSearch) {
+    const qs = new URLSearchParams({ page: String(Math.max(0, pageNum - 1)), size: String(sizeNum) });
+    if (q.trim()) qs.set('search', q.trim());
+    const clkRes = await apiClient.get(`${API_ENDPOINTS.ADMIN.TRACKING_CLICKS}?${qs.toString()}`).catch(() => ({ data: { data: null } }));
+    const raw = clkRes.data?.data;
+    if (raw && Array.isArray(raw.content)) {
+      setRecentClicks(raw.content);
+      setClickTotal(Number(raw.totalElements ?? raw.content.length));
+      setClickTotalPages(Math.max(1, Number(raw.totalPages ?? 1)));
+    } else if (Array.isArray(raw)) {
+      setRecentClicks(raw);
+      setClickTotal(raw.length);
+      setClickTotalPages(Math.max(1, Math.ceil(raw.length / sizeNum)));
+    }
+  }
+
   async function loadAll() {
-    const [oRes, pRes, cvRes, clkRes, cfgRes, rlRes, catRes, stRes] = await Promise.all([
-      apiClient.get('/api/v1/admin/tracking/overview').catch(() => ({ data: { data: null } })),
-      apiClient.get('/api/v1/admin/tracking/pixels').catch(() => ({ data: { data: [] } })),
-      apiClient.get('/api/v1/admin/tracking/conversions?size=40').catch(() => ({ data: { data: [] } })),
-      apiClient.get('/api/v1/admin/tracking/clicks?size=30').catch(() => ({ data: { data: [] } })),
-      apiClient.get('/api/v1/admin/tracking/postback-config').catch(() => ({ data: { data: {} } })),
-      apiClient.get('/api/v1/admin/tracking/redirect-links').catch(() => ({ data: { data: [] } })),
-      apiClient.get('/api/v1/admin/categories?size=200').catch(() => ({ data: { data: [] } })),
-      apiClient.get('/api/v1/admin/stores?size=200').catch(() => ({ data: { data: [] } })),
+    const [oRes, pRes, cfgRes, rlRes, catRes, stRes] = await Promise.all([
+      apiClient.get(API_ENDPOINTS.ADMIN.TRACKING_OVERVIEW).catch(() => ({ data: { data: null } })),
+      apiClient.get(API_ENDPOINTS.ADMIN.TRACKING_PIXELS).catch(() => ({ data: { data: [] } })),
+      apiClient.get(API_ENDPOINTS.ADMIN.TRACKING_POSTBACK_CONFIG).catch(() => ({ data: { data: {} } })),
+      apiClient.get(API_ENDPOINTS.ADMIN.TRACKING_REDIRECT_LINKS).catch(() => ({ data: { data: [] } })),
+      apiClient.get(`${API_ENDPOINTS.ADMIN.CATEGORIES}?size=200`).catch(() => ({ data: { data: [] } })),
+      apiClient.get(`${API_ENDPOINTS.ADMIN.STORES}?size=200`).catch(() => ({ data: { data: [] } })),
     ]);
+    await Promise.all([loadConversionsPage(convPage, convPageSize, convSearch), loadClicksPage(clickPage, clickPageSize, clickSearch)]);
     setOverview(oRes.data?.data ?? null);
     setPixels(Array.isArray(pRes.data?.data) ? pRes.data.data : []);
-    setConversions(Array.isArray(cvRes.data?.data) ? cvRes.data.data : []);
-    setRecentClicks(Array.isArray(clkRes.data?.data) ? clkRes.data.data : []);
     setPostbackCfg(cfgRes.data?.data ?? {});
     setRedirectLinks(Array.isArray(rlRes.data?.data) ? rlRes.data.data : []);
     const rawCats = catRes.data?.data?.content ?? catRes.data?.data?.items ?? catRes.data?.data ?? [];
@@ -179,7 +247,7 @@ export default function AdminTrackingHubPage() {
     try {
       const catIdNum = redirectCategoryId ? Number(redirectCategoryId) : null;
       const catObj = catIdNum ? categories.find((c) => c.id === catIdNum) : undefined;
-      const res = await apiClient.post('/api/v1/admin/tracking/redirect-links', {
+      const payload = {
         targetUrl: redirectTargetUrl.trim(),
         name: redirectName.trim(),
         slug: redirectSlug.trim(),
@@ -189,30 +257,64 @@ export default function AdminTrackingHubPage() {
         utmContent: redirectContent.trim(),
         categoryId: catIdNum,
         categoryName: catObj?.name || '',
-      });
-      const created: RedirectLinkRow | undefined = res.data?.data;
+      };
+      const res = editingRedirectId
+        ? await apiClient.put(API_ENDPOINTS.ADMIN.TRACKING_REDIRECT_LINK_BY_ID(editingRedirectId), payload)
+        : await apiClient.post(API_ENDPOINTS.ADMIN.TRACKING_REDIRECT_LINKS, payload);
+      const saved: RedirectLinkRow | undefined = res.data?.data;
       setRedirectTargetUrl('');
       setRedirectName('');
       setRedirectSlug('');
       setRedirectCampaign('');
       setRedirectContent('');
       setRedirectCategoryId('');
-      if (created) {
-        setRedirectLinks((prev) => [created, ...prev]);
-        notify(isVi ? `Đã tạo link /${created.mode === 'instant' ? 'go' : 'r'}/${created.slug}!` : `Created /${created.mode === 'instant' ? 'go' : 'r'}/${created.slug}!`);
+      const wasEditing = Boolean(editingRedirectId);
+      setEditingRedirectId(null);
+      if (saved) {
+        setRedirectLinks((prev) =>
+          wasEditing ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev]
+        );
+        notify(
+          wasEditing
+            ? (isVi ? `Đã cập nhật link /${saved.mode === 'instant' ? 'go' : 'r'}/${saved.slug}!` : `Updated /${saved.mode === 'instant' ? 'go' : 'r'}/${saved.slug}!`)
+            : (isVi ? `Đã tạo link /${saved.mode === 'instant' ? 'go' : 'r'}/${saved.slug}!` : `Created /${saved.mode === 'instant' ? 'go' : 'r'}/${saved.slug}!`)
+        );
       } else {
         await loadAll();
       }
     } catch {
-      notify(isVi ? 'Tạo link thất bại. Kiểm tra lại định dạng URL.' : 'Failed to create redirect link.', 'err');
+      notify(isVi ? 'Lưu link thất bại. Kiểm tra lại định dạng URL.' : 'Failed to save redirect link.', 'err');
     } finally {
       setCreatingRedirect(false);
     }
   }
 
+  function startEditRedirectLink(item: RedirectLinkRow) {
+    setEditingRedirectId(item.id);
+    setRedirectTargetUrl(item.targetUrl || '');
+    setRedirectName(item.name || '');
+    setRedirectSlug(item.slug || '');
+    setRedirectMode(item.mode === 'instant' ? 'instant' : 'bridge');
+    setRedirectPlatform((item.platform === 'tiktok' || item.platform === 'google' ? item.platform : 'meta'));
+    setRedirectCampaign(item.utmCampaign || '');
+    setRedirectContent(item.utmContent || '');
+    setRedirectCategoryId(item.categoryId ? String(item.categoryId) : '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function cancelEditRedirectLink() {
+    setEditingRedirectId(null);
+    setRedirectTargetUrl('');
+    setRedirectName('');
+    setRedirectSlug('');
+    setRedirectCampaign('');
+    setRedirectContent('');
+    setRedirectCategoryId('');
+  }
+
   async function deleteRedirectLink(id: string) {
     try {
-      await apiClient.delete(`/api/v1/admin/tracking/redirect-links/${encodeURIComponent(id)}`);
+      await apiClient.delete(API_ENDPOINTS.ADMIN.TRACKING_REDIRECT_LINK_BY_ID(id));
       setRedirectLinks((prev) => prev.filter((item) => item.id !== id));
       notify(isVi ? 'Đã xóa link redirect.' : 'Redirect link deleted.');
     } catch {
@@ -236,13 +338,24 @@ export default function AdminTrackingHubPage() {
     }
     setBusy(true);
     try {
-      await apiClient.post('/api/v1/admin/tracking/pixels', {
+      const payload = {
         ...form,
         storeId: form.scope === 'STORE' && form.storeId ? Number(form.storeId) : null,
         categoryIds: form.scope === 'CATEGORY' ? form.categoryIds : [],
-      });
+      };
+      if (editingPixelId) {
+        await apiClient.put(API_ENDPOINTS.ADMIN.TRACKING_PIXEL_BY_ID(editingPixelId), payload);
+      } else {
+        await apiClient.post(API_ENDPOINTS.ADMIN.TRACKING_PIXELS, payload);
+      }
+      const wasEditing = Boolean(editingPixelId);
+      setEditingPixelId(null);
       setForm({ ...form, name: '', pixelId: '', accessToken: '', testEventCode: '', storeId: '', categoryIds: [] });
-      notify(isVi ? 'Đã lưu Pixel thành công!' : 'Pixel added successfully!');
+      notify(
+        wasEditing
+          ? (isVi ? 'Đã cập nhật thông số Pixel thành công!' : 'Pixel updated successfully!')
+          : (isVi ? 'Đã lưu Pixel thành công!' : 'Pixel added successfully!')
+      );
       await loadAll();
     } catch {
       notify(isVi ? 'Lưu Pixel thất bại. Kiểm tra lại Pixel ID & Access Token.' : 'Failed to save Pixel. Please check your inputs.', 'err');
@@ -251,10 +364,63 @@ export default function AdminTrackingHubPage() {
     }
   }
 
+  function startEditPixel(p: PixelRow) {
+    setEditingPixelId(p.id);
+    setForm({
+      platform: (p.platform || 'META').toUpperCase(),
+      name: p.name || '',
+      pixelId: p.pixelId || '',
+      accessToken: '',
+      testEventCode: p.testEventCode || '',
+      scope: (p.scope || 'GLOBAL').toUpperCase(),
+      storeId: p.storeId ? String(p.storeId) : '',
+      categoryIds: Array.isArray(p.categoryIds) ? p.categoryIds : [],
+      filterMode: 'ALL_CLICK_ID',
+      clickEventName: p.clickEventName || 'ViewContent',
+      conversionEventName: p.conversionEventName || 'Purchase',
+      active: true,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function cancelEditPixel() {
+    setEditingPixelId(null);
+    setForm({ ...form, name: '', pixelId: '', accessToken: '', testEventCode: '', storeId: '', categoryIds: [] });
+  }
+
+  async function testPostbackEndpoint(net: string, rawTemplateUrl: string) {
+    setTestingPostbackNet(net);
+    setPostbackTestResult(null);
+    try {
+      const normalized = normalizePublicUrl(rawTemplateUrl);
+      const urlObj = new URL(normalized, window.location.origin);
+      const relativeWithQuery = `${urlObj.pathname}${urlObj.search}${urlObj.search ? '&' : '?'}test=1`;
+      const res = await fetch(relativeWithQuery, { method: 'GET' });
+      const text = await res.text();
+      setPostbackTestResult({
+        net: net.toUpperCase(),
+        ok: res.ok,
+        status: res.status,
+        detail: text.slice(0, 260),
+      });
+      notify(
+        res.ok
+          ? (isVi ? `Test Postback ${net.toUpperCase()} thành công (HTTP ${res.status})!` : `Postback ${net.toUpperCase()} OK (HTTP ${res.status})`)
+          : (isVi ? `Test Postback ${net.toUpperCase()} lỗi HTTP ${res.status}` : `Postback ${net.toUpperCase()} failed HTTP ${res.status}`),
+        res.ok ? 'ok' : 'err'
+      );
+    } catch {
+      setPostbackTestResult({ net: net.toUpperCase(), ok: false, status: 0, detail: 'Network error' });
+      notify(isVi ? 'Không gọi được endpoint Postback.' : 'Postback request failed.', 'err');
+    } finally {
+      setTestingPostbackNet(null);
+    }
+  }
+
   async function testPixel(p: PixelRow) {
     setTestingId(p.id);
     try {
-      const res = await apiClient.post(`/api/v1/admin/tracking/test-flow/${p.id}`);
+      const res = await apiClient.post(API_ENDPOINTS.ADMIN.TRACKING_TEST_FLOW(p.id));
       const d = res.data?.data;
       setLastTestResult({
         pixelName: `${p.name} (${p.platform})`,
@@ -324,7 +490,7 @@ export default function AdminTrackingHubPage() {
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ['overview', isVi ? `1. Đơn hàng & Link Ads (${conversions.length})` : `1. Conversions & Ads Links (${conversions.length})`, Activity],
+              ['overview', isVi ? `1. Đơn hàng & Link Ads (${convTotal || conversions.length})` : `1. Conversions & Ads Links (${convTotal || conversions.length})`, Activity],
               ['pixels', isVi ? `2. Cấu hình Pixel (${pixels.length})` : `2. Pixel Setup (${pixels.length})`, SlidersHorizontal],
               ['guide', isVi ? '3. Hướng dẫn Postback' : '3. Postback Guide', Code2],
             ] as const
@@ -386,13 +552,6 @@ export default function AdminTrackingHubPage() {
           {pixels.length > 0
             ? isVi ? `✓ Đã cấu hình ${pixels.length} Pixel` : `✓ ${pixels.length} Pixel(s) Configured`
             : isVi ? '! Chưa có Pixel — Bấm để thêm' : '! No Pixel Yet — Click to Add'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('guide')}
-          className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer"
-        >
-          ? {isVi ? 'Hướng dẫn Postback & Webcake' : 'Postback & Webcake Setup'}
         </button>
       </div>
 
@@ -456,30 +615,57 @@ export default function AdminTrackingHubPage() {
             </div>
           </div>
 
-          {/* Sub-tab switcher: Postback Conversions vs Recent Clicks */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setOverviewSubTab('conversions')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                overviewSubTab === 'conversions'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              {isVi ? `Đơn hàng Postback (${conversions.length})` : `Postback Conversions (${conversions.length})`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setOverviewSubTab('clicks')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                overviewSubTab === 'clicks'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              {isVi ? `Click ghi nhận gần đây (${recentClicks.length})` : `Recent Clicks (${recentClicks.length})`}
-            </button>
+          {/* Sub-tab switcher: Postback Conversions vs Recent Clicks + Server Search */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOverviewSubTab('conversions')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                  overviewSubTab === 'conversions'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {isVi ? `Đơn hàng Postback (${convTotal || conversions.length})` : `Postback Conversions (${convTotal || conversions.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOverviewSubTab('clicks')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                  overviewSubTab === 'clicks'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {isVi ? `Click ghi nhận gần đây (${clickTotal || recentClicks.length})` : `Recent Clicks (${clickTotal || recentClicks.length})`}
+              </button>
+            </div>
+            {overviewSubTab === 'conversions' ? (
+              <input
+                value={convSearch}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setConvSearch(v);
+                  setConvPage(1);
+                  loadConversionsPage(1, convPageSize, v);
+                }}
+                placeholder={isVi ? 'Tìm theo mã đơn, network...' : 'Search order ID, network...'}
+                className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 w-56"
+              />
+            ) : (
+              <input
+                value={clickSearch}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setClickSearch(v);
+                  setClickPage(1);
+                  loadClicksPage(1, clickPageSize, v);
+                }}
+                placeholder={isVi ? 'Tìm Click ID, UTM, URL...' : 'Search Click ID, UTM, URL...'}
+                className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 w-56"
+              />
+            )}
           </div>
 
           {overviewSubTab === 'conversions' ? (
@@ -493,31 +679,104 @@ export default function AdminTrackingHubPage() {
               ]}
               isEmpty={conversions.length === 0}
               emptyMessage={isVi ? 'Chưa có đơn hàng Postback nào được ghi nhận.' : 'No postback conversions recorded yet.'}
+              footer={
+                convTotal > 0 ? (
+                  <Pagination
+                    currentPage={convPage}
+                    totalPages={convTotalPages}
+                    totalItems={convTotal}
+                    pageSize={convPageSize}
+                    onPageChange={(p) => {
+                      setConvPage(p);
+                      loadConversionsPage(p, convPageSize, convSearch);
+                    }}
+                    onPageSizeChange={(sz) => {
+                      setConvPageSize(sz);
+                      setConvPage(1);
+                      loadConversionsPage(1, sz, convSearch);
+                    }}
+                    itemName={isVi ? 'đơn hàng' : 'orders'}
+                  />
+                ) : undefined
+              }
             >
-              {conversions.map((c) => (
+              {conversions.map((c) => {
+                const orderUpper = (c.orderStatus || '').toUpperCase();
+                const orderBadge =
+                  orderUpper === ConversionOrderStatus.APPROVED || orderUpper === ConversionOrderStatus.PAID
+                    ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: isVi ? 'Đã duyệt' : 'Approved' }
+                    : orderUpper === ConversionOrderStatus.REJECTED || orderUpper === ConversionOrderStatus.REVERSED || orderUpper === ConversionOrderStatus.DECLINED
+                      ? { cls: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500', label: isVi ? 'Từ chối' : 'Rejected' }
+                      : { cls: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500', label: isVi ? 'Chờ duyệt' : orderUpper || 'Pending' };
+
+                const capiUpper = (c.capiStatus || '').toUpperCase();
+                const capiBadge =
+                  capiUpper === CapiStatus.SENT
+                    ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: isVi ? 'Đã bắn' : 'Sent' }
+                    : capiUpper === CapiStatus.FAILED
+                      ? { cls: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500', label: isVi ? 'Lỗi CAPI' : 'Failed' }
+                      : capiUpper === CapiStatus.SKIPPED
+                        ? { cls: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400', label: isVi ? 'Bỏ qua' : 'Skipped' }
+                        : { cls: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500', label: isVi ? 'Chờ bắn' : capiUpper || 'Pending' };
+
+                return (
                 <tr key={c.id} className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-4 font-mono font-bold">
-                    {c.network.toUpperCase()} · {c.orderId}
+                  <td className="py-2.5 px-4">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black uppercase">
+                        {c.network.toUpperCase()}
+                      </span>
+                      <span className="font-mono text-xs font-bold">{c.orderId}</span>
+                    </div>
                   </td>
-                  <td className="py-2.5 px-4 font-bold">{c.orderStatus}</td>
-                  <td className="py-2.5 px-4 font-bold text-emerald-700">${Number(c.payout).toFixed(2)}</td>
-                  <td className="py-2.5 px-4 font-bold">{c.capiStatus}</td>
+                  <td className="py-2.5 px-4">
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${orderBadge.cls}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${orderBadge.dot}`} />
+                      {orderBadge.label}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-4 font-bold text-emerald-600">${Number(c.payout).toFixed(2)}</td>
+                  <td className="py-2.5 px-4" title={c.capiResponse || ''}>
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${capiBadge.cls}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${capiBadge.dot}`} />
+                      {capiBadge.label}
+                    </span>
+                  </td>
                   <td className="py-2.5 px-4 text-right">
-                    {c.capiStatus !== 'SENT' && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiClient.post(`/api/v1/admin/tracking/conversions/${c.id}/retry`);
-                          await loadAll();
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 cursor-pointer"
-                      >
-                        <RotateCcw size={12} /> {isVi ? 'Bắn lại' : 'Retry'}
-                      </button>
-                    )}
+                    {c.capiStatus !== 'SENT' && (() => {
+                      const isRejected = ['REJECTED', 'REVERSED', 'DECLINED'].includes((c.orderStatus || '').toUpperCase());
+                      return (
+                        <button
+                          type="button"
+                          disabled={isRejected}
+                          title={
+                            isRejected
+                              ? isVi
+                                ? 'Không bắn CAPI Purchase cho đơn đã bị từ chối/hủy'
+                                : 'Cannot send CAPI Purchase for rejected/cancelled orders'
+                              : isVi
+                                ? 'Thử gửi lại sự kiện CAPI cho đơn này'
+                                : 'Retry CAPI dispatch for this order'
+                          }
+                          onClick={async () => {
+                            if (isRejected) return;
+                            await apiClient.post(API_ENDPOINTS.ADMIN.TRACKING_CONVERSION_RETRY(c.id));
+                            await loadAll();
+                          }}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                            isRejected
+                              ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60'
+                              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 cursor-pointer'
+                          }`}
+                        >
+                          <RotateCcw size={12} /> {isVi ? 'Bắn lại' : 'Retry'}
+                        </button>
+                      );
+                    })()}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </AdminTableShell>
           ) : (
             <AdminTableShell
@@ -530,6 +789,26 @@ export default function AdminTrackingHubPage() {
               ]}
               isEmpty={recentClicks.length === 0}
               emptyMessage={isVi ? 'Chưa có lượt click tracking nào được ghi nhận.' : 'No tracking clicks recorded yet.'}
+              footer={
+                clickTotal > 0 ? (
+                  <Pagination
+                    currentPage={clickPage}
+                    totalPages={clickTotalPages}
+                    totalItems={clickTotal}
+                    pageSize={clickPageSize}
+                    onPageChange={(p) => {
+                      setClickPage(p);
+                      loadClicksPage(p, clickPageSize, clickSearch);
+                    }}
+                    onPageSizeChange={(sz) => {
+                      setClickPageSize(sz);
+                      setClickPage(1);
+                      loadClicksPage(1, sz, clickSearch);
+                    }}
+                    itemName="clicks"
+                  />
+                ) : undefined
+              }
             >
               {recentClicks.map((clk) => (
                 <tr key={clk.id} className="hover:bg-slate-50/70">
@@ -571,23 +850,23 @@ export default function AdminTrackingHubPage() {
                   {isVi ? 'Chọn nền tảng Ads' : 'Select Ad Platform'}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      ['META', 'META (FB / IG / Threads)', 'bg-[#1877F2] border-[#1877F2]'],
-                      ['TIKTOK', 'TIKTOK ADS (EAPI)', 'bg-cyan-700 border-cyan-700'],
-                    ] as const
-                  ).map(([val, label, activeCls]) => (
+                  {TRACKING_PIXEL_PLATFORM_OPTIONS.map((opt) => (
                     <button
-                      key={val}
+                      key={opt.value}
                       type="button"
-                      onClick={() => setForm({ ...form, platform: val })}
-                      className={`h-9 rounded-xl text-[11px] font-black border cursor-pointer transition ${
-                        form.platform === val
-                          ? `${activeCls} text-white shadow-xs`
+                      onClick={() => setForm({ ...form, platform: opt.value })}
+                      className={`h-9 rounded-xl text-[11px] font-black border cursor-pointer transition inline-flex items-center justify-center gap-1.5 ${
+                        form.platform === opt.value
+                          ? `${opt.activeCls} text-white shadow-xs`
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      {label}
+                      <SocialBrandLogo
+                        platform={opt.value === 'TIKTOK' ? 'tiktok' : 'facebook'}
+                        size={13}
+                        colored={form.platform !== opt.value}
+                      />
+                      {opt.label}
                     </button>
                   ))}
                 </div>
@@ -644,24 +923,18 @@ export default function AdminTrackingHubPage() {
                     {isVi ? 'Phạm vi bắn Pixel & CAPI (Ưu tiên: Brand → Danh mục → Toàn site)' : 'Pixel & CAPI Scope (Priority: Store → Category → Global)'}
                   </label>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {(
-                      [
-                        ['GLOBAL', isVi ? 'Toàn site (Dự phòng)' : 'Global (Fallback)'],
-                        ['CATEGORY', isVi ? 'Theo Danh mục (Khuyên dùng)' : 'By Category'],
-                        ['STORE', isVi ? 'Theo 1 Brand' : 'By Brand'],
-                      ] as const
-                    ).map(([val, label]) => (
+                    {TRACKING_PIXEL_SCOPE_OPTIONS.map((opt) => (
                       <button
-                        key={val}
+                        key={opt.value}
                         type="button"
-                        onClick={() => setForm({ ...form, scope: val })}
+                        onClick={() => setForm({ ...form, scope: opt.value })}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                          form.scope === val
+                          form.scope === opt.value
                             ? 'bg-slate-900 text-white border-slate-900'
                             : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
-                        {label}
+                        {isVi ? opt.labelVi : opt.labelEn}
                       </button>
                     ))}
                   </div>
@@ -731,11 +1004,7 @@ export default function AdminTrackingHubPage() {
                     value={form.clickEventName}
                     onChange={(val) => setForm({ ...form, clickEventName: val })}
                     searchable={false}
-                    options={[
-                      { value: 'ViewContent', label: 'ViewContent (Khuyên dùng)' },
-                      { value: 'PageView', label: 'PageView (Xem trang)' },
-                      { value: 'InitiateCheckout', label: 'InitiateCheckout (Bấm mua)' },
-                    ]}
+                    options={[...TRACKING_CLICK_EVENT_OPTIONS]}
                   />
                 </div>
                 <div>
@@ -746,10 +1015,7 @@ export default function AdminTrackingHubPage() {
                     value={form.conversionEventName}
                     onChange={(val) => setForm({ ...form, conversionEventName: val })}
                     searchable={false}
-                    options={[
-                      { value: 'Purchase', label: 'Purchase (Mua hàng)' },
-                      { value: 'Lead', label: 'Lead (Khách tiềm năng)' },
-                    ]}
+                    options={[...TRACKING_CONVERSION_EVENT_OPTIONS]}
                   />
                 </div>
               </div>
@@ -757,26 +1023,47 @@ export default function AdminTrackingHubPage() {
               <div className="flex flex-col sm:flex-row gap-3 items-end">
                 <div className="flex-1 w-full">
                   <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                    {form.platform === 'TIKTOK' ? 'TikTok Events API Access Token *' : 'Meta CAPI Access Token *'}
+                    {form.platform === 'TIKTOK' ? 'TikTok Events API Access Token' : 'Meta CAPI Access Token'}
+                    {editingPixelId ? (isVi ? ' (để trống = giữ nguyên Token cũ)' : ' (blank = keep existing)') : ' *'}
                   </label>
                   <input
-                    required
+                    required={!editingPixelId}
                     type="password"
                     name="ad_pixel_access_token"
                     autoComplete="new-password"
                     value={form.accessToken}
                     onChange={(e) => setForm({ ...form, accessToken: e.target.value.trim() })}
-                    placeholder={form.platform === 'TIKTOK' ? 'Dán TikTok Access Token...' : 'EAA...'}
+                    placeholder={
+                      editingPixelId
+                        ? (isVi ? 'Để trống nếu không đổi Token...' : 'Leave blank to keep existing token...')
+                        : (form.platform === 'TIKTOK' ? 'Dán TikTok Access Token...' : 'EAA...')
+                    }
                     className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono"
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Plus size={14} /> {busy ? (isVi ? 'Đang lưu...' : 'Saving...') : isVi ? 'Thêm Pixel' : 'Add Pixel'}
-                </button>
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  {editingPixelId && (
+                    <button
+                      type="button"
+                      onClick={cancelEditPixel}
+                      className="inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer whitespace-nowrap"
+                    >
+                      <X size={13} /> {isVi ? 'Hủy' : 'Cancel'}
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-brand-primary text-white hover:opacity-90 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {editingPixelId ? <Pencil size={13} /> : <Plus size={14} />}
+                    {busy
+                      ? (isVi ? 'Đang lưu...' : 'Saving...')
+                      : editingPixelId
+                        ? (isVi ? 'Lưu cập nhật' : 'Save Changes')
+                        : (isVi ? 'Thêm Pixel' : 'Add Pixel')}
+                  </button>
+                </div>
               </div>
             </form>
 
@@ -809,8 +1096,24 @@ export default function AdminTrackingHubPage() {
             ]}
             isEmpty={pixels.length === 0}
             emptyMessage={isVi ? 'Chưa cấu hình Pixel nào.' : 'No pixels configured yet.'}
+            footer={
+              pixels.length > 0 ? (
+                <Pagination
+                  currentPage={pixelPage}
+                  totalPages={Math.max(1, Math.ceil(pixels.length / pixelPageSize))}
+                  totalItems={pixels.length}
+                  pageSize={pixelPageSize}
+                  onPageChange={setPixelPage}
+                  onPageSizeChange={(sz) => {
+                    setPixelPageSize(sz);
+                    setPixelPage(1);
+                  }}
+                  itemName="pixels"
+                />
+              ) : undefined
+            }
           >
-            {pixels.map((p) => {
+            {pixels.slice((pixelPage - 1) * pixelPageSize, pixelPage * pixelPageSize).map((p) => {
               const scope = (p.scope || 'GLOBAL').toUpperCase();
               const catNames = (p.categoryIds || [])
                 .map((cid) => categories.find((c) => c.id === cid)?.name || `#${cid}`);
@@ -843,30 +1146,38 @@ export default function AdminTrackingHubPage() {
                 </td>
                 <td className="py-2.5 px-4 font-mono">{p.pixelId}</td>
                 <td className="py-2.5 px-4">
-                  <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold mr-1">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold mr-1">
                     {p.clickEventName || 'ViewContent'}
                   </span>
-                  →
-                  <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold ml-1">
+                  <span className="text-slate-400">→</span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold ml-1">
                     {p.conversionEventName || 'Purchase'}
                   </span>
                 </td>
                 <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
                   <button
                     type="button"
+                    onClick={() => startEditPixel(p)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer transition-colors"
+                  >
+                    <Pencil size={12} /> {isVi ? 'Sửa' : 'Edit'}
+                  </button>
+                  <button
+                    type="button"
                     disabled={testingId === p.id}
                     onClick={() => testPixel(p)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-50 text-sky-700 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 cursor-pointer disabled:opacity-50 transition-colors"
                   >
                     <Zap size={12} /> {testingId === p.id ? (isVi ? 'Đang test...' : 'Testing...') : '1-Click Test'}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiClient.delete(`/api/v1/admin/tracking/pixels/${p.id}`);
+                      await apiClient.delete(API_ENDPOINTS.ADMIN.TRACKING_PIXEL_BY_ID(p.id));
+                      if (editingPixelId === p.id) cancelEditPixel();
                       await loadAll();
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer transition-colors"
                   >
                     <Trash2 size={12} /> {isVi ? 'Xóa' : 'Delete'}
                   </button>
@@ -1011,18 +1322,15 @@ export default function AdminTrackingHubPage() {
                   <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
                     {isVi ? 'Danh mục bắn Pixel CAPI (tùy chọn)' : 'Category for Pixel CAPI (optional)'}
                   </label>
-                  <select
+                  <AdminSearchableSelect
                     value={redirectCategoryId}
-                    onChange={(e) => setRedirectCategoryId(e.target.value)}
-                    className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
-                  >
-                    <option value="">{isVi ? '-- Tự động / Pixel Toàn site --' : '-- Auto / Global Pixel --'}</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setRedirectCategoryId}
+                    placeholder={isVi ? '-- Tự động / Pixel Toàn site --' : '-- Auto / Global Pixel --'}
+                    options={[
+                      { value: '', label: isVi ? '-- Tự động / Pixel Toàn site --' : '-- Auto / Global Pixel --' },
+                      ...categories.map((c) => ({ value: String(c.id), label: c.name })),
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -1052,16 +1360,27 @@ export default function AdminTrackingHubPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-end pt-1">
+              <div className="flex items-center justify-end gap-2 pt-1">
+                {editingRedirectId && (
+                  <button
+                    type="button"
+                    onClick={cancelEditRedirectLink}
+                    className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    <X size={14} /> {isVi ? 'Hủy sửa' : 'Cancel'}
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={creatingRedirect}
                   className="inline-flex items-center gap-2 px-5 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  <Plus size={15} />
+                  {editingRedirectId ? <Pencil size={14} /> : <Plus size={15} />}
                   {creatingRedirect
-                    ? isVi ? 'Đang tạo...' : 'Creating...'
-                    : isVi ? 'Tạo Link Redirect' : 'Create Redirect Link'}
+                    ? (isVi ? 'Đang lưu...' : 'Saving...')
+                    : editingRedirectId
+                      ? (isVi ? 'Lưu cập nhật Link' : 'Update Redirect Link')
+                      : (isVi ? 'Tạo Link Redirect' : 'Create Redirect Link')}
                 </button>
               </div>
             </form>
@@ -1088,8 +1407,24 @@ export default function AdminTrackingHubPage() {
                     ? 'Chưa có link nào. Nhập Link Brand ở trên và bấm "Tạo Link Redirect" để bắt đầu.'
                     : 'No redirect links yet. Paste a Brand URL above and click "Create Redirect Link".'
                 }
+                footer={
+                  redirectLinks.length > 0 ? (
+                    <Pagination
+                      currentPage={redirectPage}
+                      totalPages={Math.max(1, Math.ceil(redirectLinks.length / redirectPageSize))}
+                      totalItems={redirectLinks.length}
+                      pageSize={redirectPageSize}
+                      onPageChange={setRedirectPage}
+                      onPageSizeChange={(sz) => {
+                        setRedirectPageSize(sz);
+                        setRedirectPage(1);
+                      }}
+                      itemName="links"
+                    />
+                  ) : undefined
+                }
               >
-                {redirectLinks.map((item) => {
+                {redirectLinks.slice((redirectPage - 1) * redirectPageSize, redirectPage * redirectPageSize).map((item) => {
                   const fullUrl = buildSiteUrl(item);
                   return (
                     <tr key={item.id}>
@@ -1122,7 +1457,7 @@ export default function AdminTrackingHubPage() {
                         </div>
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span className="inline-flex items-center justify-center min-w-[32px] px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 text-xs font-black">
+                        <span className="inline-flex items-center justify-center min-w-[32px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-black">
                           {item.clicks ?? 0}
                         </span>
                       </td>
@@ -1130,6 +1465,13 @@ export default function AdminTrackingHubPage() {
                         {item.createdAt ? new Date(item.createdAt).toLocaleString(isVi ? 'vi-VN' : 'en-US') : '—'}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditRedirectLink(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                        >
+                          <Pencil size={12} /> {isVi ? 'Sửa' : 'Edit'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => copyText(fullUrl)}
@@ -1162,84 +1504,145 @@ export default function AdminTrackingHubPage() {
         );
       })()}
 
-      {/* TAB 4: GUIDE & SNIPPETS */}
+      {/* TAB 4: GUIDE & SNIPPETS (Split-View: Left URLs & Self-Test · Right Step-by-Step Guide) */}
       {tab === 'guide' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 text-xs max-w-4xl">
-          {/* Clear FAQ Callout: 1 Postback serves ALL Pixels */}
-          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 text-emerald-950 flex items-start gap-2.5">
-            <Info size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="font-black">
-                {isVi
-                  ? '1 link Postback dùng chung cho cả Website (không cần tạo riêng cho từng Pixel)'
-                  : '1 Shared Postback URL serves all Pixels automatically'}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start text-xs">
+          <div className="lg:col-span-7 space-y-5">
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 text-emerald-950 flex items-start gap-2.5">
+              <Info size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-black">
+                  {isVi
+                    ? '1 link Postback dùng chung cho cả Website (không cần tạo riêng cho từng Pixel)'
+                    : '1 Shared Postback URL serves all Pixels automatically'}
+                </div>
+                <div className="text-[11px] leading-relaxed">
+                  {isVi
+                    ? 'Hệ thống tự động gắn click_id kèm nguồn (fbclid → META, ttclid → TIKTOK). Khi Affiliate Network gửi Postback (hỗ trợ cả GET & POST, tự trả HTTP 200 OK cho nút Kiểm tra Postback của Impact), hệ thống tự tra ngược click_id và bắn Purchase về đúng Pixel.'
+                    : 'Every ad visit gets a unique click_id tagged with META or TIKTOK. S2S postbacks (GET/POST, HTTP 200 OK on Test Ping) automatically route Purchase events to the matching Pixel.'}
+                </div>
               </div>
-              <div className="text-[11px] leading-relaxed">
-                {isVi
-                  ? 'Hệ thống tự động gắn mã click_id kèm nguồn quảng cáo (fbclid → META, ttclid → TIKTOK). Khi khách click từ Ads, CAPI tự bắn sự kiện ViewContent; khi Affiliate Network gửi Postback đơn APPROVED về, hệ thống tự tra ngược click_id và bắn Purchase về đúng Pixel của nền tảng đó.'
-                  : 'Every ad visit gets a unique click_id tagged with META (fbclid) or TIKTOK (ttclid). Clicks fire ViewContent asynchronously, and APPROVED S2S postbacks automatically route Purchase events to the matching platform Pixel.'}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-bold text-slate-800">
+                {isVi ? 'Bước 1: Script cho Landing Page rời (Webcake / LadiPage)' : 'Step 1: External Landing Page Script (Webcake / LadiPage)'}
+              </div>
+              <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] flex items-center justify-between gap-2">
+                <span className="truncate">{trackSnippet}</span>
+                <button type="button" onClick={() => copyText(trackSnippet)} className="p-1.5 rounded-lg bg-slate-800 text-white cursor-pointer shrink-0">
+                  <Copy size={13} />
+                </button>
               </div>
             </div>
-          </div>
 
-          <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-xl p-4 text-indigo-950 space-y-1.5">
-            <div className="font-black flex items-center gap-1.5">
-              <HelpCircle size={15} className="text-indigo-600" />
-              {isVi ? 'Quy trình cài đặt 3 bước đơn giản:' : '3-Step Tracking Setup (Beginner-Friendly):'}
-            </div>
-            <div>
-              • <strong>{isVi ? 'Website chính:' : 'Main Website:'}</strong>{' '}
-              {isVi
-                ? 'Đã tích hợp sẵn tự động bắt fbclid/ttclid & gắn subId1=clk_... khi chuyển hướng /go/... — không cần gắn thêm script.'
-                : 'Built-in tracker already captures ad IDs & appends subId1=clk_... on /go/... — no extra script required.'}
-            </div>
-            <div>
-              • <strong>{isVi ? 'Landing Page rời (Webcake / LadiPage):' : 'External Landing Pages (Webcake / LadiPage):'}</strong>{' '}
-              {isVi ? 'Copy đoạn script track.js 1 dòng bên dưới dán vào thẻ <head>.' : 'Copy the 1-line track.js snippet below into <head>.'}
-            </div>
-            <div>
-              • <strong>{isVi ? 'Mạng Affiliate (Impact / CJ / ShareASale):' : 'Affiliate Networks (Impact / CJ / ShareASale):'}</strong>{' '}
-              {isVi
-                ? 'Dán link Postback tương ứng bên dưới vào mục Event Notifications / Postback của Network. Vòng đời: PENDING (lưu chờ) → APPROVED (bắn Purchase CAPI + cộng doanh thu MXH) → REJECTED (tự hoàn trừ).'
-                : 'Paste the Postback URL below into your network settings. Lifecycle: PENDING → APPROVED (fires Purchase CAPI + Social revenue) → REJECTED (reverts refund).'}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="font-bold text-slate-800">
-              {isVi ? 'Bước 1: Script cho Landing Page rời (Webcake / LadiPage)' : 'Step 1: External Landing Page Script (Webcake / LadiPage)'}
-            </div>
-            <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] flex items-center justify-between gap-2">
-              <span className="truncate">{trackSnippet}</span>
-              <button type="button" onClick={() => copyText(trackSnippet)} className="p-1.5 rounded-lg bg-slate-800 text-white cursor-pointer shrink-0">
-                <Copy size={13} />
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="font-bold text-slate-800">
-              {isVi ? 'Bước 2: Dán link S2S Postback vào Affiliate Network' : 'Step 2: Paste S2S Postback URLs into Affiliate Networks'}
-            </div>
-            {postbackCfg.postbackTemplates &&
-              Object.entries(postbackCfg.postbackTemplates).map(([net, url]) => {
-                const displayUrl = normalizePublicUrl(url);
-                return (
-                  <div key={net}>
-                    <div className="font-bold uppercase text-[10px] text-slate-500 mb-1">Postback {net}</div>
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] flex items-center justify-between gap-2">
-                      <span className="break-all">{displayUrl}</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(displayUrl)}
-                        className="p-1.5 rounded-lg bg-white border border-slate-200 cursor-pointer shrink-0"
-                      >
-                        <Copy size={13} />
-                      </button>
+            <div className="space-y-3">
+              <div className="font-bold text-slate-800">
+                {isVi ? 'Bước 2: Copy & Test thử Link S2S Postback trước khi dán lên Network' : 'Step 2: Copy & Self-Test S2S Postback URLs'}
+              </div>
+              {postbackCfg.postbackTemplates &&
+                Object.entries(postbackCfg.postbackTemplates).map(([net, url]) => {
+                  const displayUrl = normalizePublicUrl(url);
+                  return (
+                    <div key={net} className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black uppercase text-[10px] text-slate-500">Postback {net}</span>
+                        <button
+                          type="button"
+                          disabled={testingPostbackNet === net}
+                          onClick={() => testPostbackEndpoint(net, displayUrl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          <Zap size={11} />
+                          {testingPostbackNet === net
+                            ? (isVi ? 'Đang kiểm tra...' : 'Testing...')
+                            : (isVi ? 'Test thử Postback ngay (200 OK)' : 'Self-Test Postback')}
+                        </button>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] flex items-center justify-between gap-2">
+                        <span className="break-all">{displayUrl}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyText(displayUrl)}
+                          className="p-1.5 rounded-lg bg-white border border-slate-200 cursor-pointer shrink-0"
+                        >
+                          <Copy size={13} />
+                        </button>
+                      </div>
                     </div>
+                  );
+                })}
+
+              {postbackTestResult && (
+                <div
+                  className={`p-3 rounded-xl border text-[11px] space-y-1 ${
+                    postbackTestResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
+                  }`}
+                >
+                  <div className="font-black">
+                    {postbackTestResult.ok ? '✓' : '✕'} Postback {postbackTestResult.net} — HTTP {postbackTestResult.status}
                   </div>
-                );
-              })}
+                  <div className="font-mono text-[10px] opacity-85 break-all">{postbackTestResult.detail}</div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: Fixed Step-by-Step Attachment Guide */}
+          <div className="lg:col-span-5 rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-3">
+            <div className="font-black text-indigo-950 flex items-center gap-1.5">
+              <HelpCircle size={15} className="text-indigo-600" />
+              {isVi ? 'Hướng dẫn gắn chi tiết từng nền tảng' : 'Step-by-Step Platform Setup Guide'}
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(['impact', 'cj', 'shareasale', 'webcake'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setGuidePlatform(k)}
+                  className={`py-1.5 rounded-lg text-[10px] font-black uppercase border cursor-pointer transition ${
+                    guidePlatform === k
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-indigo-50'
+                  }`}
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
+
+            {guidePlatform === 'impact' && (
+              <ol className="space-y-2 text-[11px] text-slate-700 leading-relaxed list-decimal list-inside">
+                <li>Đăng nhập <strong>Impact.com</strong> → bấm biểu tượng <strong>Cài đặt (⚙️)</strong> góc dưới trái → chọn <strong>Event Notifications (Thông báo sự kiện / Postback)</strong>.</li>
+                <li>Tạo 2 thông báo (hoặc bật cả 2 sự kiện): <strong>Action Created (PENDING)</strong> và <strong>Action Updated / Approved</strong>.</li>
+                <li>Copy nguyên đường dẫn <strong>Postback IMPACT</strong> ở cột bên trái dán vào ô <strong>URL</strong> (không cần sửa tham số <code>{'{SubId1}'}</code>, <code>{'{ActionId}'}</code>, <code>{'{Amount}'}</code>, <code>{'{Payout}'}</code>).</li>
+                <li>Chọn phương thức <strong>GET</strong> (hoặc POST đều hỗ trợ) → bấm <strong>Bắt đầu kiểm tra (Test Postback)</strong> → thấy hiện <strong>Mã HTTP: 200</strong> là thành công 100%!</li>
+                <li>Bấm <strong>Lưu (Save)</strong>. Từ giờ mọi đơn phát sinh từ link <code>/r/</code> hoặc <code>/go/</code> trên web/Webcake sẽ tự động trả về đây và bắn <strong>Purchase</strong> lên Pixel.</li>
+              </ol>
+            )}
+            {guidePlatform === 'cj' && (
+              <ol className="space-y-2 text-[11px] text-slate-700 leading-relaxed list-decimal list-inside">
+                <li>Đăng nhập <strong>CJ Affiliate</strong> → <strong>Account → Webhooks / Event Notifications</strong> (hoặc cấu hình Server-to-Server Tracking).</li>
+                <li>Copy đường dẫn <strong>Postback CJ</strong> ở cột bên trái dán vào ô Webhook URL.</li>
+                <li>Đảm bảo các link affiliate CJ trên web đi qua <code>/r/</code> hoặc <code>/go/</code> để hệ thống tự gắn <code>sid=clk_...</code>.</li>
+                <li>Bấm Test → nhận <strong>HTTP 200 OK</strong> → Lưu.</li>
+              </ol>
+            )}
+            {guidePlatform === 'shareasale' && (
+              <ol className="space-y-2 text-[11px] text-slate-700 leading-relaxed list-decimal list-inside">
+                <li>Đăng nhập <strong>ShareASale</strong> → <strong>Tools → Affiliate API / Transaction Callback (Postback)</strong>.</li>
+                <li>Dán đường dẫn <strong>Postback SHAREASALE</strong> ở cột bên trái vào ô Callback URL.</li>
+                <li>Hệ thống tự gắn <code>afftrack=clk_...</code> khi khách bấm link Affiliate trên web → bấm Test ra <strong>HTTP 200 OK</strong> → Lưu.</li>
+              </ol>
+            )}
+            {guidePlatform === 'webcake' && (
+              <ol className="space-y-2 text-[11px] text-slate-700 leading-relaxed list-decimal list-inside">
+                <li>Mở trang chỉnh sửa trên <strong>Webcake</strong> → bấm menu <strong>☰ góc trên trái → Cài đặt → HTML/JavaScript</strong>.</li>
+                <li>Dán dòng script <code>track.js</code> ở Bước 1 (dùng domain HTTPS thật của web) vào ô <strong>Trước &lt;/head&gt;</strong> (chọn <em>Tất cả trang</em>) → bấm <strong>Lưu</strong>.</li>
+                <li>Trên các nút <strong>Mua ngay / Shop Now</strong>: chọn tab <strong>Sự kiện (👆)</strong> → <strong>Mở liên kết</strong> → dán link <code>https://domain/r/ten-brand</code> (tạo ở Tab 1 → <em>Link Redirect /r/</em>).</li>
+                <li>Bấm <strong>Xuất bản (Publish)</strong> là xong!</li>
+              </ol>
+            )}
           </div>
         </div>
       )}

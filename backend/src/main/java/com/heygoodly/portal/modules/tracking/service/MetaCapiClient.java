@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.tracking.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -27,7 +29,7 @@ public class MetaCapiClient {
     @Inject
     public MetaCapiClient(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     public CapiResult sendEvent(

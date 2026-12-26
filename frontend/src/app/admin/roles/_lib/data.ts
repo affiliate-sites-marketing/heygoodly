@@ -161,20 +161,20 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
     ],
   },
   {
-    module: 'AI Assistant & Automation',
+    module: 'AI Assistant & Content Automation',
     permissions: [
-      { code: 'ai.chat', label: 'Use AI Assistant Chat', description: 'Chat with Core Hub AI Assistant using site AI Credits' },
-      { code: 'ai.automation', label: 'Run AI Content Automation', description: 'Create AI Brand Reviews, Rewrite US News, run Excel Batch jobs, and manage AI queue' },
-      { code: 'ai.billing', label: 'AI Credit Wallet & Billing', description: 'View AI Credit balance, usage ledger, and create top-up orders' },
-      { code: 'ai.settings', label: 'AI Voice & Publishing Rules', description: 'Configure AI persona, writing tone, custom instructions, and auto-publish policies' },
+      { code: 'ai.chat', label: 'Use AI Assistant Chat', description: 'Chat with Core Hub AI Assistant & Cowork Pro using site AI Credits' },
+      { code: 'ai.automation', label: 'Create & Publish AI Reviews', description: 'Create AI Brand Reviews, run Excel/CSV/Sheet batch jobs, and approve AI drafts' },
+      { code: 'ai.billing', label: 'AI Credit Wallet & Billing', description: 'View AI Credit balance, usage ledger, and create VietQR / USDT top-up orders' },
+      { code: 'ai.settings', label: 'AI Voice, Rules & Knowledge Base', description: 'Configure AI persona, writing tone, per-site Knowledge Base, and auto-publish policies' },
     ],
   },
   {
-    module: 'Social Publishing (Postiz Hub)',
+    module: 'Social Media Publishing & Channels',
     permissions: [
-      { code: 'social.view', label: 'View Social Hub & Analytics', description: 'Inspect social overview, scheduled posts, and Postiz analytics' },
-      { code: 'social.publish', label: 'Compose & Publish Social Posts', description: 'Draft AI captions, attach media, schedule or publish posts to social channels' },
-      { code: 'social.channels', label: 'Manage Postiz Channels & Slots', description: 'Connect, sync, pause, or disconnect Postiz social channels and peak time slots' },
+      { code: 'social.view', label: 'View Social Timeline & Analytics', description: 'Inspect social overview, scheduled timeline, and engagement analytics' },
+      { code: 'social.publish', label: 'Compose & Publish Social Posts', description: 'Draft AI captions, attach images/posters/videos, schedule or publish to FB, IG, Threads & TikTok' },
+      { code: 'social.channels', label: 'Manage Social Channels & Peak Slots', description: 'Connect (No-BM / BM), sync, pause, or disconnect FB/IG/Threads/TikTok channels, Auto-Comment & peak time slots' },
     ],
   },
   {

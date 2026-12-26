@@ -1,10 +1,13 @@
 package com.heygoodly.portal.modules.social.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.social.config.SocialApiProperties;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
+import com.heygoodly.portal.modules.social.enums.SocialChannelStatus;
 import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostTargetEntity;
 import com.heygoodly.portal.modules.social.repository.SocialChannelRepository;
@@ -101,7 +104,7 @@ public class SocialCommentService {
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl;
         this.siteApiKey = siteApiKey.orElse("");
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     public List<SocialCommentDto> listComments(Long targetId) {
@@ -232,7 +235,7 @@ public class SocialCommentService {
 
         for (SocialChannelEntity ch : channels) {
             if (totalRepliesSent >= MAX_AUTO_REPLIES_PER_CYCLE) break;
-            if (!ch.active || !"ACTIVE".equalsIgnoreCase(ch.status) || !metaPublisher.isDirectChannel(ch)) continue;
+            if (!ch.active || !SocialChannelStatus.ACTIVE.matches(ch.status) || !metaPublisher.isDirectChannel(ch)) continue;
             if (ch.platformSettings == null || !Boolean.TRUE.equals(ch.platformSettings.get("autoReplyEnabled"))) continue;
 
             String token = metaPublisher.decryptChannelToken(ch);

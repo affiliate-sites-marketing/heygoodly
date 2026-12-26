@@ -2,6 +2,7 @@ package com.heygoodly.portal.modules.tracking.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.offer.entity.OfferEntity;
 import com.heygoodly.portal.modules.offer.repository.OfferRepository;
@@ -13,6 +14,9 @@ import com.heygoodly.portal.modules.store.repository.StoreRepository;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateTrackingClickEntity;
+import com.heygoodly.portal.modules.tracking.enums.CapiStatus;
+import com.heygoodly.portal.modules.tracking.enums.ConversionOrderStatus;
+import com.heygoodly.portal.modules.social.enums.SocialDefaults;
 import com.heygoodly.portal.modules.tracking.repository.AdPixelRepository;
 import com.heygoodly.portal.modules.tracking.repository.AffiliateConversionRepository;
 import com.heygoodly.portal.modules.tracking.repository.AffiliateTrackingClickRepository;
@@ -198,6 +202,13 @@ public class TrackingService {
      * PENDING/NEW -> APPROVED: fire Purchase CAPI once + attribute social_post revenue
      * APPROVED -> REJECTED: revert social_post revenue (never re-fire CAPI)
      */
+    public void verifyPostbackSecretForTest(String providedSecret) {
+        if (postbackSecret != null && !postbackSecret.isBlank()
+                && (providedSecret == null || !postbackSecret.equals(providedSecret))) {
+            throw new AppException(Response.Status.UNAUTHORIZED, "INVALID_POSTBACK_SECRET", "Invalid postback secret");
+        }
+    }
+
     @Transactional
     public AffiliateConversionEntity handlePostback(
             String network,
@@ -235,14 +246,14 @@ public class TrackingService {
         conv.currency = (currency != null && !currency.isBlank()) ? currency.toUpperCase() : "USD";
         conv.rawQuery = rawQuery;
 
-        if ("PENDING".equals(normStatus)) {
-            conv.capiStatus = "SKIPPED";
-        } else if ("APPROVED".equals(normStatus) && !"APPROVED".equals(previousStatus)) {
+        if (ConversionOrderStatus.PENDING.matches(normStatus)) {
+            conv.capiStatus = CapiStatus.SKIPPED.name();
+        } else if (ConversionOrderStatus.APPROVED.matches(normStatus) && !ConversionOrderStatus.APPROVED.matches(previousStatus)) {
             dispatchConversionCapi(conv, click);
             if (conv.socialPostId != null && socialAttribution.isResolvable()) {
                 socialAttribution.get().applyApprovedConversion(conv.socialPostId, conv.payout);
             }
-        } else if ("REJECTED".equals(normStatus) && "APPROVED".equals(previousStatus)) {
+        } else if (ConversionOrderStatus.REJECTED.matches(normStatus) && ConversionOrderStatus.APPROVED.matches(previousStatus)) {
             if (conv.socialPostId != null && socialAttribution.isResolvable()) {
                 socialAttribution.get().revertRejectedConversion(conv.socialPostId, conv.payout);
             }
@@ -288,8 +299,8 @@ public class TrackingService {
                 clickRepo.count(),
                 conversionRepo.count(),
                 conversionRepo.sumApprovedPayout(),
-                conversionRepo.countByCapiStatus("SENT"),
-                conversionRepo.countByCapiStatus("FAILED"),
+                conversionRepo.countByCapiStatus(CapiStatus.SENT.name()),
+                conversionRepo.countByCapiStatus(CapiStatus.FAILED.name()),
                 lpTotal,
                 lpBroken,
                 alert
@@ -333,23 +344,57 @@ public class TrackingService {
         savePixelCategoryIds(id, List.of());
     }
 
-    public List<AffiliateTrackingClickEntity> listClicks(int page, int size) {
-        return clickRepo.listRecent(page, Math.min(size, 100));
+    public PageResponse<AffiliateTrackingClickEntity> listClicksPage(int page, int size, String search) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        if (search != null && !search.isBlank()) {
+            String q = "%" + search.trim().toLowerCase(java.util.Locale.ROOT) + "%";
+            var query = clickRepo.find(
+                    "LOWER(clickId) LIKE ?1 OR LOWER(COALESCE(landingUrl, '')) LIKE ?1 OR LOWER(COALESCE(utmSource, '')) LIKE ?1 OR LOWER(COALESCE(platform, '')) LIKE ?1",
+                    io.quarkus.panache.common.Sort.descending("createdAt"),
+                    q
+            );
+            long total = query.count();
+            List<AffiliateTrackingClickEntity> rows = query.page(io.quarkus.panache.common.Page.of(safePage, safeSize)).list();
+            return PageResponse.of(rows, safePage, safeSize, total);
+        }
+        long total = clickRepo.count();
+        List<AffiliateTrackingClickEntity> rows = clickRepo.listRecent(safePage, safeSize);
+        return PageResponse.of(rows, safePage, safeSize, total);
     }
 
-    public List<AffiliateConversionEntity> listConversions(int page, int size) {
-        return conversionRepo.listRecent(page, Math.min(size, 100));
+    public PageResponse<AffiliateConversionEntity> listConversionsPage(int page, int size, String status, String search) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        StringBuilder where = new StringBuilder("1 = 1");
+        io.quarkus.panache.common.Parameters params = new io.quarkus.panache.common.Parameters();
+        if (status != null && !status.isBlank() && !SocialDefaults.FILTER_ALL.equalsIgnoreCase(status)) {
+            where.append(" and UPPER(orderStatus) = :st");
+            params.and("st", status.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (search != null && !search.isBlank()) {
+            where.append(" and (LOWER(orderId) LIKE :q OR LOWER(network) LIKE :q)");
+            params.and("q", "%" + search.trim().toLowerCase(java.util.Locale.ROOT) + "%");
+        }
+        var query = conversionRepo.find(where.toString(), io.quarkus.panache.common.Sort.descending("createdAt"), params);
+        long total = query.count();
+        List<AffiliateConversionEntity> rows = query.page(io.quarkus.panache.common.Page.of(safePage, safeSize)).list();
+        return PageResponse.of(rows, safePage, safeSize, total);
     }
 
     public Map<String, Object> getPostbackConfig() {
         String base = siteUrl.endsWith("/") ? siteUrl.substring(0, siteUrl.length() - 1) : siteUrl;
+        String secretPart = (postbackSecret != null && !postbackSecret.isBlank())
+                ? "secret=" + postbackSecret + "&"
+                : "";
         return Map.of(
                 "siteUrl", base,
                 "trackJsUrl", base + "/track.js",
+                "secretConfigured", postbackSecret != null && !postbackSecret.isBlank(),
                 "postbackTemplates", Map.of(
-                        "impact", base + "/api/v1/postback/impact?secret=YOUR_SECRET&click_id={SubId1}&order_id={ActionId}&status={Status}&amount={Amount}&payout={Payout}&currency={Currency}",
-                        "cj", base + "/api/v1/postback/cj?secret=YOUR_SECRET&click_id={sid}&order_id={orderId}&status={actionStatus}&amount={saleAmount}&payout={commissionAmount}",
-                        "shareasale", base + "/api/v1/postback/shareasale?secret=YOUR_SECRET&click_id={afftrack}&order_id={transid}&status=approved&amount={amount}&payout={commission}"
+                        "impact", base + "/api/v1/postback/impact?" + secretPart + "click_id={SubId1}&order_id={ActionId}&status={Status}&amount={Amount}&payout={Payout}&currency={Currency}&campaign={CampaignName}",
+                        "cj", base + "/api/v1/postback/cj?" + secretPart + "click_id={sid}&order_id={orderId}&status={actionStatus}&amount={saleAmount}&payout={commissionAmount}",
+                        "shareasale", base + "/api/v1/postback/shareasale?" + secretPart + "click_id={afftrack}&order_id={transid}&status=approved&amount={amount}&payout={commission}"
                 )
         );
     }
@@ -418,7 +463,7 @@ public class TrackingService {
         Long categoryId = resolveCategoryId(storeId, offerId, null, click != null ? click.landingUrl : null);
         AdPixelEntity pixel = resolveBestPixel(platform, storeId, categoryId);
         if (pixel == null) {
-            conv.capiStatus = "SKIPPED";
+            conv.capiStatus = CapiStatus.SKIPPED.name();
             conv.capiResponse = "No matching " + platform + " pixel for store=" + storeId + ", category=" + categoryId;
             return;
         }
@@ -431,7 +476,7 @@ public class TrackingService {
                 ? tikTokEapiClient.sendEvent(pixel, pixel.conversionEventName, eventId, url, ip, ua, click != null ? click.ttclid : null, conv.payout, conv.currency)
                 : metaCapiClient.sendEvent(pixel, pixel.conversionEventName, eventId, url, ip, ua, click != null ? click.fbc : null, click != null ? click.fbp : null, conv.payout, conv.currency);
 
-        conv.capiStatus = res.ok() ? "SENT" : "FAILED";
+        conv.capiStatus = res.ok() ? CapiStatus.SENT.name() : CapiStatus.FAILED.name();
         String bodyText = res.body() != null ? res.body() : "HTTP " + res.httpStatus();
         String tagged = "[Pixel: " + pixel.name + " (" + pixel.scope + ")] " + bodyText;
         conv.capiResponse = tagged.substring(0, Math.min(500, tagged.length()));
@@ -504,11 +549,11 @@ public class TrackingService {
     }
 
     private String normalizeOrderStatus(String raw) {
-        if (raw == null || raw.isBlank()) return "APPROVED";
+        if (raw == null || raw.isBlank()) return ConversionOrderStatus.APPROVED.name();
         String low = raw.trim().toLowerCase();
-        if (low.contains("pend") || low.contains("new") || low.contains("hold")) return "PENDING";
-        if (low.contains("rej") || low.contains("cancel") || low.contains("rev") || low.contains("void")) return "REJECTED";
-        return "APPROVED";
+        if (low.contains("pend") || low.contains("new") || low.contains("hold")) return ConversionOrderStatus.PENDING.name();
+        if (low.contains("rej") || low.contains("cancel") || low.contains("rev") || low.contains("void")) return ConversionOrderStatus.REJECTED.name();
+        return ConversionOrderStatus.APPROVED.name();
     }
 
     private PixelDto toPixelDto(AdPixelEntity p) {

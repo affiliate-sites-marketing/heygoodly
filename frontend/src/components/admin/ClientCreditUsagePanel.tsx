@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { BarChart3, Coins, RefreshCw, ExternalLink, Clock } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import AdminTableShell from '@/components/admin/AdminTableShell';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
@@ -136,9 +137,9 @@ export default function ClientCreditUsagePanel({ onOpenJob }: Props) {
         ? `?page=${apiPage}&size=${targetSize}&actionTag=${encodeURIComponent(filterTag)}`
         : `?page=${apiPage}&size=${targetSize}`;
       const [sumRes, logRes] = await Promise.all([
-        apiClient.get('/api/v1/admin/ai-billing/usage-summary').catch(() => ({ data: { data: [] } })),
+        apiClient.get(API_ENDPOINTS.ADMIN.AI_BILLING_USAGE_SUMMARY).catch(() => ({ data: { data: [] } })),
         apiClient
-          .get(`/api/v1/admin/ai-billing/usage${qs}`)
+          .get(`${API_ENDPOINTS.ADMIN.AI_BILLING_USAGE}${qs}`)
           .catch(() => ({ data: { data: { items: [], totalElements: 0, totalPages: 1 } } })),
       ]);
       const sumData = sumRes.data?.data;

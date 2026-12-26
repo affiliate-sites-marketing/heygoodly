@@ -119,6 +119,63 @@ public class AdsRedirectLinkService {
     }
 
     @Transactional
+    public AdsRedirectLinkDto updateLink(String id, CreateRedirectLinkRequest req) {
+        if (id == null || id.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_ID", "Link ID is required");
+        }
+        if (req == null || req.targetUrl() == null || req.targetUrl().isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_TARGET_URL", "Please enter a Brand / Affiliate URL");
+        }
+        String normalizedUrl = UrlUtils.normalizeExternalUrl(req.targetUrl().trim());
+        if (normalizedUrl == null || normalizedUrl.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_TARGET_URL", "Invalid destination URL");
+        }
+
+        List<AdsRedirectLinkDto> links = new ArrayList<>(readLinks());
+        int idx = -1;
+        for (int i = 0; i < links.size(); i++) {
+            if (id.equals(links.get(i).id())) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) {
+            throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Redirect link not found");
+        }
+
+        AdsRedirectLinkDto existing = links.get(idx);
+        String hostLabel = extractHostLabel(normalizedUrl);
+        String name = (req.name() != null && !req.name().isBlank()) ? req.name().trim() : hostLabel;
+        String requestedSlug = (req.slug() != null && !req.slug().isBlank()) ? slugify(req.slug()) : existing.slug();
+        String finalSlug = requestedSlug.equalsIgnoreCase(existing.slug())
+                ? existing.slug()
+                : ensureUniqueSlug(requestedSlug.isBlank() ? "deal" : requestedSlug, links);
+
+        String mode = "instant".equalsIgnoreCase(req.mode()) ? "instant" : "bridge";
+        String platform = normalizePlatform(req.platform());
+        String utmCampaign = req.utmCampaign() != null ? req.utmCampaign().trim() : "";
+        String utmContent = req.utmContent() != null ? req.utmContent().trim() : "";
+
+        AdsRedirectLinkDto updated = new AdsRedirectLinkDto(
+                existing.id(),
+                finalSlug,
+                name,
+                normalizedUrl,
+                mode,
+                platform,
+                utmCampaign,
+                utmContent,
+                req.categoryId(),
+                req.categoryName() != null ? req.categoryName().trim() : "",
+                existing.clicks(),
+                existing.createdAt()
+        );
+        links.set(idx, updated);
+        saveLinks(links);
+        return updated;
+    }
+
+    @Transactional
     public void deleteLink(String id) {
         if (id == null || id.isBlank()) return;
         List<AdsRedirectLinkDto> links = new ArrayList<>(readLinks());

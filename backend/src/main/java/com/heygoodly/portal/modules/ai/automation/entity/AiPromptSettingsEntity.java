@@ -66,6 +66,10 @@ public class AiPromptSettingsEntity {
     @Column(name = "social_voice_overrides", nullable = false, columnDefinition = "jsonb")
     public Map<String, String> socialVoiceOverrides = new HashMap<>();
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "pipeline_config", nullable = false, columnDefinition = "jsonb")
+    public Map<String, Object> pipelineConfig = new HashMap<>();
+
     @Column(name = "updated_at", nullable = false)
     public Instant updatedAt;
 

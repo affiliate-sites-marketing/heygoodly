@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { usePathname } from 'next/navigation';
 
 function getCookieDomain(): string {
@@ -82,9 +83,9 @@ export default function AdAttributionTracker() {
       });
       try {
         if (navigator.sendBeacon) {
-          navigator.sendBeacon('/api/v1/tracking/view', new Blob([payload], { type: 'application/json' }));
+          navigator.sendBeacon(API_ENDPOINTS.PUBLIC.TRACKING_VIEW, new Blob([payload], { type: 'application/json' }));
         } else {
-          fetch('/api/v1/tracking/view', {
+          fetch(API_ENDPOINTS.PUBLIC.TRACKING_VIEW, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: payload,

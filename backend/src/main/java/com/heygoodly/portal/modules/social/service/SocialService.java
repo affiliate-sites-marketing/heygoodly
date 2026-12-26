@@ -1,8 +1,12 @@
 package com.heygoodly.portal.modules.social.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.ai.service.AiImageService;
 import com.heygoodly.portal.modules.post.entity.PostEntity;
 import com.heygoodly.portal.modules.post.repository.PostRepository;
 import com.heygoodly.portal.modules.setting.service.TelegramNotificationService;
@@ -14,7 +18,9 @@ import com.heygoodly.portal.modules.social.entity.SocialPostEntity;
 import com.heygoodly.portal.modules.social.entity.SocialPostTargetEntity;
 import com.heygoodly.portal.modules.social.entity.SocialShareRuleEntity;
 import com.heygoodly.portal.modules.social.enums.SocialChannelStatus;
+import com.heygoodly.portal.modules.social.enums.SocialDefaults;
 import com.heygoodly.portal.modules.social.enums.SocialMediaType;
+import com.heygoodly.portal.modules.social.enums.SocialPlatform;
 import com.heygoodly.portal.modules.social.enums.SocialPostStatus;
 import com.heygoodly.portal.modules.social.enums.SocialPublishMode;
 import com.heygoodly.portal.modules.social.enums.SocialSourceType;
@@ -25,6 +31,7 @@ import com.heygoodly.portal.modules.social.repository.SocialPostRepository;
 import com.heygoodly.portal.modules.social.repository.SocialPostTargetRepository;
 import com.heygoodly.portal.modules.social.repository.SocialShareRuleRepository;
 import com.heygoodly.portal.modules.tracking.service.SocialAttributionPort;
+import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -42,6 +49,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 
@@ -123,6 +131,25 @@ public class SocialService implements SocialAttributionPort {
             String dashboardUrl
     ) {}
 
+    @RegisterForReflection
+    public record FeedbackReviseRequest(
+            String scope,            // SINGLE_PLATFORM | ALL_PLATFORMS
+            List<String> platforms,
+            String reviseTarget,     // CONTENT | IMAGE | BOTH
+            String feedbackText,
+            List<String> reasonTags,
+            Map<String, String> currentCaptions,
+            String title,
+            String summary,
+            String linkUrl,
+            String tonePreset,
+            String language,
+            String hookStyle,
+            String currentImagePrompt,
+            String imageSize,
+            String imageStyle
+    ) {}
+
     private final SocialConnectionRepository connRepo;
     private final SocialChannelRepository channelRepo;
     private final SocialShareRuleRepository ruleRepo;
@@ -133,6 +160,7 @@ public class SocialService implements SocialAttributionPort {
     private final PostizClient postizClient;
     private final DirectMetaPublisher directMetaPublisher;
     private final SocialImageAdapterService imageAdapter;
+    private final AiImageService aiImageService;
     private final TelegramNotificationService telegramService;
     private final ObjectMapper objectMapper;
     private final String coreHubUrl;
@@ -156,6 +184,7 @@ public class SocialService implements SocialAttributionPort {
             PostizClient postizClient,
             DirectMetaPublisher directMetaPublisher,
             SocialImageAdapterService imageAdapter,
+            AiImageService aiImageService,
             TelegramNotificationService telegramService,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.corehub.base-url") String coreHubUrl,
@@ -176,6 +205,7 @@ public class SocialService implements SocialAttributionPort {
         this.postizClient = postizClient;
         this.directMetaPublisher = directMetaPublisher;
         this.imageAdapter = imageAdapter;
+        this.aiImageService = aiImageService;
         this.telegramService = telegramService;
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl;
@@ -185,10 +215,33 @@ public class SocialService implements SocialAttributionPort {
         this.aiCaptionModel = aiCaptionModel;
         this.defaultEvergreenDays = Math.max(3, defaultEvergreenDays);
         this.defaultFirstCommentDelayMinutes = Math.max(0, defaultFirstCommentDelayMinutes);
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     // ---- SocialAttributionPort (called by modules/tracking) ----
+
+    /**
+     * Batch-summarizes linked social posts per Web Post ID:
+     * returns Map<postId, int[]{total, published, scheduled, draft}>.
+     */
+    public Map<Long, int[]> summarizeSocialStatusByPostIds(List<Long> postIds) {
+        if (postIds == null || postIds.isEmpty()) return Map.of();
+        Map<Long, int[]> result = new LinkedHashMap<>();
+        for (SocialPostEntity sp : postRepo.findBySourceIds(postIds)) {
+            if (sp.sourceId == null) continue;
+            int[] counts = result.computeIfAbsent(sp.sourceId, k -> new int[4]);
+            counts[0]++; // total
+            String st = sp.status != null ? sp.status.toUpperCase(java.util.Locale.ROOT) : "";
+            if (SocialPostStatus.PUBLISHED.matches(st) || SocialPostStatus.PARTIAL.matches(st)) {
+                counts[1]++;
+            } else if (SocialPostStatus.SCHEDULED.matches(st)) {
+                counts[2]++;
+            } else if (SocialPostStatus.DRAFT.matches(st)) {
+                counts[3]++;
+            }
+        }
+        return result;
+    }
 
     public PostizAutoConnectResult autoConnectPostizFromCoreHub() {
         if (siteApiKey == null || siteApiKey.isBlank()) {
@@ -606,7 +659,7 @@ public class SocialService implements SocialAttributionPort {
             }
         }
         if (targetPlatforms.isEmpty()) {
-            targetPlatforms = List.of("facebook", "instagram", "threads", "tiktok", "x", "pinterest");
+            targetPlatforms = SocialDefaults.CORE_PLATFORMS;
         }
 
         if (siteApiKey == null || siteApiKey.isBlank()) {
@@ -630,22 +683,15 @@ public class SocialService implements SocialAttributionPort {
                 platformSpec.append("- \"").append(p).append("\": ").append(platformPlaybookRule(p)).append("\n");
             }
 
-            String hookGuidance = switch (hookStyle) {
-                case "PAIN_POINT" -> "Open line 1 by calling out a frustrating buyer problem or mistake people make before buying.";
-                case "SURPRISE" -> "Open line 1 with a counterintuitive fact, unexpected test result, or honest catch.";
-                case "VERDICT" -> "Open line 1 with a clear, punchy bottom-line verdict (who should buy vs skip).";
-                case "DEAL_URGENCY" -> "Open line 1 with the concrete savings/promo value and why waiting costs more.";
-                case "DEBATE" -> "Open line 1 with a bold, relatable opinion that naturally invites people to agree or disagree in comments.";
-                default -> "Pick the sharpest scroll-stopping hook for this product (pain point, surprising test detail, or honest verdict).";
-            };
+            String hookGuidance = SocialDefaults.HOOK_INSTRUCTIONS.getOrDefault(
+                    hookStyle,
+                    "Pick the sharpest scroll-stopping hook for this product (pain point, surprising test detail, or honest verdict)."
+            );
 
-            String toneGuidance = switch (tone) {
-                case "DEAL_ALERT" -> "High-energy verified deal hunter: lead with exact value/savings, clear urgency without fake hype.";
-                case "LISTICLE" -> "Ultra-scannable breakdown: 3 crisp takeaways with clean spacing and checkmarks.";
-                case "QUESTION" -> "Conversational community-first voice: spark real replies and buyer discussion.";
-                case "TIPS" -> "Savvy insider buyer guide: practical advice people want to bookmark/save.";
-                default -> "Authentic first-person storyteller: warm, relatable, honest pros + 1 subtle caveat for credibility.";
-            };
+            String toneGuidance = SocialDefaults.TONE_INSTRUCTIONS.getOrDefault(
+                    tone,
+                    "Authentic first-person storyteller: warm, relatable, honest pros + 1 subtle caveat for credibility."
+            );
 
             String systemPrompt = """
                     You are an elite US social media growth strategist & affiliate copywriter (2026 algorithm specialist).
@@ -748,6 +794,94 @@ public class SocialService implements SocialAttributionPort {
         }
     }
 
+    public Map<String, Object> reviseWithFeedback(FeedbackReviseRequest req) {
+        if (req == null) {
+            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_REQUEST", "Feedback request is required.");
+        }
+        String feedback = req.feedbackText() != null ? req.feedbackText().trim() : "";
+        List<String> tags = req.reasonTags() != null ? req.reasonTags() : List.of();
+        if (feedback.isBlank() && tags.isEmpty()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "FEEDBACK_REQUIRED", "Vui lòng chọn lý do hoặc nhập yêu cầu chỉnh sửa cho AI.");
+        }
+
+        String reviseTarget = req.reviseTarget() != null ? req.reviseTarget().trim().toUpperCase(Locale.ROOT) : SocialDefaults.REVISE_CONTENT;
+        List<String> targetPlatforms = (req.platforms() != null && !req.platforms().isEmpty())
+                ? req.platforms().stream().map(p -> p.trim().toLowerCase(Locale.ROOT)).filter(s -> !s.isBlank()).distinct().toList()
+                : SocialDefaults.DEFAULT_TEXT_PLATFORMS;
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scope", req.scope() != null ? req.scope() : (targetPlatforms.size() == 1 ? "SINGLE_PLATFORM" : "ALL_PLATFORMS"));
+        out.put("platforms", targetPlatforms);
+        out.put("reviseTarget", reviseTarget);
+
+        StringBuilder fbContext = new StringBuilder();
+        fbContext.append("CLIENT REVISION FEEDBACK (MUST FOLLOW STRICTLY): ");
+        if (!tags.isEmpty()) {
+            fbContext.append("[Issues: ").append(String.join(", ", tags)).append("] ");
+        }
+        if (!feedback.isBlank()) {
+            fbContext.append(feedback);
+        }
+        if (req.currentCaptions() != null && !req.currentCaptions().isEmpty()) {
+            fbContext.append("\nPREVIOUS DRAFT TO IMPROVE:");
+            for (String p : targetPlatforms) {
+                String prev = req.currentCaptions().get(p);
+                if (prev != null && !prev.isBlank()) {
+                    fbContext.append("\n- ").append(p).append(": ").append(prev.length() > 350 ? prev.substring(0, 350) : prev);
+                }
+            }
+        }
+
+        int totalCredits = 0;
+        if (SocialDefaults.REVISE_CONTENT.equals(reviseTarget) || SocialDefaults.REVISE_BOTH.equals(reviseTarget)) {
+            GenerateCaptionsRequest capReq = new GenerateCaptionsRequest(
+                    req.title(),
+                    req.summary(),
+                    req.linkUrl(),
+                    req.tonePreset() != null && !req.tonePreset().isBlank() ? req.tonePreset() : "AIDA_CONCISE",
+                    req.language(),
+                    req.hookStyle(),
+                    fbContext.toString(),
+                    targetPlatforms
+            );
+            Map<String, Object> capRes = generateFourTones(capReq);
+            out.put("captions", capRes);
+            try {
+                totalCredits += Integer.parseInt(String.valueOf(capRes.getOrDefault("creditsCharged", "0")));
+            } catch (Exception ignored) {}
+        }
+
+        if (SocialDefaults.REVISE_IMAGE.equals(reviseTarget) || SocialDefaults.REVISE_BOTH.equals(reviseTarget)) {
+            String baseImgPrompt = (req.currentImagePrompt() != null && !req.currentImagePrompt().isBlank())
+                    ? req.currentImagePrompt().trim()
+                    : (req.title() != null ? req.title().trim() : "Product promotion visual");
+            String revisedImgPrompt = baseImgPrompt + ". Revision instructions: "
+                    + (!tags.isEmpty() ? String.join(", ", tags) + ". " : "")
+                    + feedback;
+            String defaultSize = (targetPlatforms.size() == 1 && (targetPlatforms.contains("tiktok") || targetPlatforms.contains("pinterest")))
+                    ? "1024x1536"
+                    : "1024x1024";
+            String imgSize = (req.imageSize() != null && !req.imageSize().isBlank()) ? req.imageSize() : defaultSize;
+            String imgStyle = (req.imageStyle() != null && !req.imageStyle().isBlank()) ? req.imageStyle() : "AD_DESIGN";
+
+            AiImageService.GenerateImageResponse imgRes = aiImageService.generateAndStoreImage(
+                    new AiImageService.GenerateImageRequest(
+                            revisedImgPrompt,
+                            imgSize,
+                            imgStyle,
+                            "BRIGHT",
+                            "",
+                            req.title()
+                    )
+            );
+            out.put("image", imgRes);
+            totalCredits += imgRes.creditsCharged();
+        }
+
+        out.put("creditsCharged", totalCredits);
+        return out;
+    }
+
     private String platformPlaybookRule(String platform) {
         String p = platform == null ? "" : platform.toLowerCase();
         if (p.contains("facebook")) {
@@ -836,6 +970,10 @@ public class SocialService implements SocialAttributionPort {
     // ---- Compose, Queue & Publish ----
     @Transactional
     public SocialPostEntity createPost(CreateSocialPostRequest req) {
+        if (req == null || req.baseCaption() == null || req.baseCaption().isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "CAPTION_REQUIRED",
+                    "Vui lòng nhập nội dung bài đăng Mạng Xã Hội.");
+        }
         SocialSourceType sourceType = SocialSourceType.fromString(req.sourceType(), SocialSourceType.MANUAL);
         SocialMediaType mediaType = SocialMediaType.fromString(req.mediaType(), SocialMediaType.IMAGE);
         SocialPublishMode publishMode = SocialPublishMode.fromString(req.publishMode(), SocialPublishMode.QUEUE);
@@ -979,7 +1117,7 @@ public class SocialService implements SocialAttributionPort {
         if (existingCount > 0) return;
 
         List<Long> activeChannelIds = channelRepo.listOrdered().stream()
-                .filter(c -> c.active && "ACTIVE".equalsIgnoreCase(c.status))
+                .filter(c -> c.active && SocialChannelStatus.ACTIVE.matches(c.status))
                 .filter(c -> allowedChannelIds == null || allowedChannelIds.contains(c.id))
                 .filter(c -> allowedPlatforms == null || allowedPlatforms.isEmpty()
                         || (c.platform != null && allowedPlatforms.stream().anyMatch(p -> c.platform.toLowerCase().contains(p))))
@@ -1059,7 +1197,7 @@ public class SocialService implements SocialAttributionPort {
 
         int safeCount = Math.min(5, Math.max(1, count));
         List<Long> activeChannelIds = channelRepo.listOrdered().stream()
-                .filter(c -> c.active && "ACTIVE".equalsIgnoreCase(c.status))
+                .filter(c -> c.active && SocialChannelStatus.ACTIVE.matches(c.status))
                 .filter(c -> allowedChannelIds == null || allowedChannelIds.contains(c.id))
                 .filter(c -> allowedPlatforms == null || allowedPlatforms.isEmpty()
                         || (c.platform != null && allowedPlatforms.stream().anyMatch(p -> c.platform.toLowerCase().contains(p))))
@@ -1073,7 +1211,7 @@ public class SocialService implements SocialAttributionPort {
         List<String> toneCycle = new ArrayList<>();
         String firstTone = (primaryTone != null && !primaryTone.isBlank()) ? primaryTone.trim().toUpperCase() : "STORY";
         toneCycle.add(firstTone);
-        for (String fallbackTone : List.of("STORY", "DEAL_ALERT", "LISTICLE", "QUESTION", "TIPS")) {
+        for (String fallbackTone : SocialDefaults.FALLBACK_TONE_CYCLE) {
             if (!toneCycle.contains(fallbackTone)) toneCycle.add(fallbackTone);
         }
 
@@ -1083,7 +1221,7 @@ public class SocialService implements SocialAttributionPort {
                 .distinct()
                 .toList();
         if (activePlatforms.isEmpty()) {
-            activePlatforms = List.of("facebook", "instagram", "threads", "tiktok", "x", "pinterest");
+            activePlatforms = SocialDefaults.CORE_PLATFORMS;
         }
 
         boolean hasInitialSnippets = customCaptionsByPlatform != null && !customCaptionsByPlatform.isEmpty();
@@ -1133,7 +1271,7 @@ public class SocialService implements SocialAttributionPort {
                 }
             }
 
-            if (activeChannelIds.isEmpty() || "DRAFT".equals(normalizedMode)) {
+            if (activeChannelIds.isEmpty() || SocialPublishMode.DRAFT.matches(normalizedMode)) {
                 SocialPostEntity draft = new SocialPostEntity();
                 draft.sourceType = SocialSourceType.POST.name();
                 draft.sourceId = postId;
@@ -1144,15 +1282,17 @@ public class SocialService implements SocialAttributionPort {
                 draft.mediaType = SocialMediaType.IMAGE.name();
                 draft.mediaUrls = new ArrayList<>(media);
                 draft.linkUrl = postUrl;
-                draft.publishMode = "DRAFT".equals(normalizedMode) ? "DRAFT" : "QUEUE";
-                draft.scheduledAt = "DRAFT".equals(normalizedMode) ? null : resolveNextFreeQueueSlot(conn);
-                draft.status = "DRAFT";
+                draft.publishMode = SocialPublishMode.DRAFT.matches(normalizedMode) ? SocialPublishMode.DRAFT.name() : SocialPublishMode.QUEUE.name();
+                draft.scheduledAt = SocialPublishMode.DRAFT.matches(normalizedMode) ? null : resolveNextFreeQueueSlot(conn);
+                draft.status = SocialPostStatus.DRAFT.name();
                 postRepo.persist(draft);
                 postRepo.flush();
                 created++;
             } else {
                 // First post can publish NOW if requested; subsequent posts in batch always QUEUE into next free slots
-                String itemMode = ("NOW".equals(normalizedMode) && i == 0) ? "NOW" : "QUEUE";
+                SocialPublishMode itemMode = (SocialPublishMode.NOW.matches(normalizedMode) && i == 0)
+                        ? SocialPublishMode.NOW
+                        : SocialPublishMode.QUEUE;
                 createPost(new CreateSocialPostRequest(
                         SocialSourceType.POST.name(),
                         postId,
@@ -1164,7 +1304,7 @@ public class SocialService implements SocialAttributionPort {
                         SocialMediaType.IMAGE.name(),
                         media,
                         postUrl,
-                        SocialPublishMode.fromString(itemMode, SocialPublishMode.QUEUE).name(),
+                        itemMode.name(),
                         null,
                         true,
                         false,
@@ -1197,7 +1337,7 @@ public class SocialService implements SocialAttributionPort {
         List<Map<String, String>> out = new ArrayList<>();
         if (siteApiKey == null || siteApiKey.isBlank() || variantCount <= 0) return out;
         try {
-            List<String> hookCycle = List.of("PAIN_POINT", "DEAL_URGENCY", "VERDICT", "DEBATE", "SURPRISE");
+            List<String> hookCycle = SocialDefaults.DEFAULT_HOOK_CYCLE;
             StringBuilder variantSpec = new StringBuilder();
             for (int k = 0; k < variantCount; k++) {
                 int idx = startOffset + k;
@@ -1289,13 +1429,40 @@ public class SocialService implements SocialAttributionPort {
         return postRepo.listRecent(status, page, Math.min(size, 100));
     }
 
-    public List<SocialPostWithTargetsDto> listPostsWithTargets(String status, int page, int size) {
-        List<SocialPostEntity> posts = postRepo.listRecent(status, page, Math.min(size, 100));
-        List<SocialPostWithTargetsDto> out = new ArrayList<>();
-        for (SocialPostEntity p : posts) {
-            out.add(new SocialPostWithTargetsDto(p, targetRepo.listByPostId(p.id)));
+    public PageResponse<SocialPostWithTargetsDto> listPostsWithTargetsPage(String status, String search, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 200));
+        StringBuilder where = new StringBuilder("1 = 1");
+        io.quarkus.panache.common.Parameters params = new io.quarkus.panache.common.Parameters();
+        if (status != null && !status.isBlank() && !SocialDefaults.FILTER_ALL.equalsIgnoreCase(status)) {
+            where.append(" and UPPER(status) = :st");
+            params.and("st", status.trim().toUpperCase(java.util.Locale.ROOT));
         }
-        return out;
+        if (search != null && !search.isBlank()) {
+            where.append(" and (LOWER(COALESCE(baseCaption, '')) LIKE :q OR LOWER(COALESCE(linkUrl, '')) LIKE :q)");
+            params.and("q", "%" + search.trim().toLowerCase(java.util.Locale.ROOT) + "%");
+        }
+        var query = postRepo.find(where.toString(), io.quarkus.panache.common.Sort.descending("createdAt"), params);
+        long total = query.count();
+        List<SocialPostEntity> posts = query.page(io.quarkus.panache.common.Page.of(safePage, safeSize)).list();
+
+        // Batch-fetch all targets in 1 query (0 N+1)
+        Map<Long, List<SocialPostTargetEntity>> targetsByPostId = new LinkedHashMap<>();
+        if (!posts.isEmpty()) {
+            List<Long> postIds = posts.stream().map(p -> p.id).toList();
+            for (SocialPostTargetEntity t : targetRepo.list("socialPostId in ?1", postIds)) {
+                targetsByPostId.computeIfAbsent(t.socialPostId, k -> new ArrayList<>()).add(t);
+            }
+        }
+        List<SocialPostWithTargetsDto> out = new ArrayList<>(posts.size());
+        for (SocialPostEntity p : posts) {
+            out.add(new SocialPostWithTargetsDto(p, targetsByPostId.getOrDefault(p.id, List.of())));
+        }
+        return PageResponse.of(out, safePage, safeSize, total);
+    }
+
+    public List<SocialPostWithTargetsDto> listPostsWithTargets(String status, int page, int size) {
+        return listPostsWithTargetsPage(status, null, page, size).content();
     }
 
     @Transactional
@@ -1340,17 +1507,17 @@ public class SocialService implements SocialAttributionPort {
                         t.publishedUrl = r.releaseUrl();
                         postChanged = true;
                     }
-                    if ("PUBLISHED".equalsIgnoreCase(r.state())) {
-                        t.status = "PUBLISHED";
+                    if (SocialTargetStatus.PUBLISHED.matches(r.state())) {
+                        t.status = SocialTargetStatus.PUBLISHED.name();
                         if (t.publishedAt == null) t.publishedAt = now;
                         t.errorMessage = null;
                     } else if ("ERROR".equalsIgnoreCase(r.state())) {
-                        t.status = "FAILED";
+                        t.status = SocialTargetStatus.FAILED.name();
                         if (r.error() != null && !r.error().isBlank()) t.errorMessage = r.error();
                     }
                     syncedTargets++;
                 }
-                if ("PUBLISHED".equalsIgnoreCase(t.status)) {
+                if (SocialTargetStatus.PUBLISHED.matches(t.status)) {
                     pubCount++;
                     if (t.externalPostId != null && !t.externalPostId.isBlank()) {
                         Map<String, Long> metrics = postizClient.fetchPostAnalyticsSummary(conn.apiBaseUrl, conn.apiKey, t.externalPostId, 30);
@@ -1363,7 +1530,7 @@ public class SocialService implements SocialAttributionPort {
                             }
                         }
                     }
-                } else if ("FAILED".equalsIgnoreCase(t.status)) {
+                } else if (SocialTargetStatus.FAILED.matches(t.status)) {
                     failCount++;
                 }
             }
@@ -1374,11 +1541,14 @@ public class SocialService implements SocialAttributionPort {
                 postChanged = true;
             }
             if (!targets.isEmpty()) {
-                if (pubCount == targets.size() && !"PUBLISHED".equals(post.status)) {
-                    post.status = "PUBLISHED";
+                if (pubCount == targets.size() && !SocialPostStatus.PUBLISHED.matches(post.status)) {
+                    post.status = SocialPostStatus.PUBLISHED.name();
                     postChanged = true;
-                } else if (pubCount > 0 && failCount > 0 && !"PARTIAL".equals(post.status)) {
-                    post.status = "PARTIAL";
+                } else if (pubCount > 0 && failCount > 0 && !SocialPostStatus.PARTIAL.matches(post.status)) {
+                    post.status = SocialPostStatus.PARTIAL.name();
+                    postChanged = true;
+                } else if (failCount == targets.size() && !SocialPostStatus.FAILED.matches(post.status)) {
+                    post.status = SocialPostStatus.FAILED.name();
                     postChanged = true;
                 }
             }
@@ -1409,7 +1579,7 @@ public class SocialService implements SocialAttributionPort {
         List<Long> chIds = targets.stream().map(t -> t.channelId).distinct().toList();
         if (chIds.isEmpty()) {
             chIds = channelRepo.listOrdered().stream()
-                    .filter(c -> c.active && "ACTIVE".equalsIgnoreCase(c.status))
+                    .filter(c -> c.active && SocialChannelStatus.ACTIVE.matches(c.status))
                     .map(c -> c.id).toList();
         }
         String freshCaption = rewriteEvergreenCaption(orig.baseCaption, orig.tonePreset);
@@ -1496,6 +1666,38 @@ public class SocialService implements SocialAttributionPort {
     public SocialPostEntity retryPost(Long id) {
         SocialPostEntity post = postRepo.findById(id);
         if (post == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Social post not found");
+
+        List<SocialPostTargetEntity> targets = targetRepo.listByPostId(post.id);
+        // Self-heal legacy/draft posts that were saved without target channels: attach all currently active channels
+        if (targets.isEmpty()) {
+            List<SocialChannelEntity> activeChannels = channelRepo.list("active = true");
+            if (activeChannels.isEmpty()) {
+                throw new AppException(Response.Status.BAD_REQUEST, "NO_ACTIVE_SOCIAL_CHANNEL",
+                        "Bài viết chưa có kênh MXH đích và website chưa có kênh MXH nào đang bật. Vào Kênh MXH & Auto-Comment để kết nối trước.");
+            }
+            for (SocialChannelEntity ch : activeChannels) {
+                SocialPostTargetEntity t = new SocialPostTargetEntity();
+                t.socialPostId = post.id;
+                t.channelId = ch.id;
+                t.platform = ch.platform;
+                t.customCaption = post.baseCaption;
+                t.customFirstComment = post.firstComment;
+                t.platformMediaUrls = post.mediaUrls != null ? new ArrayList<>(post.mediaUrls) : new ArrayList<>();
+                t.status = SocialTargetStatus.PENDING.name();
+                targetRepo.persist(t);
+            }
+            targetRepo.flush();
+        } else {
+            // Manual "Đăng" on a SCHEDULED or FAILED post must publish immediately instead of skipping SCHEDULED targets
+            for (SocialPostTargetEntity t : targets) {
+                if (!SocialTargetStatus.PUBLISHED.matches(t.status)) {
+                    t.status = SocialTargetStatus.PENDING.name();
+                    t.errorMessage = null;
+                }
+            }
+        }
+
+        post.publishMode = SocialPublishMode.NOW.name();
         dispatchPostTargets(post);
         return post;
     }
@@ -1504,12 +1706,13 @@ public class SocialService implements SocialAttributionPort {
         SocialConnectionEntity conn = connRepo.findActive().orElse(null);
         List<SocialPostTargetEntity> targets = targetRepo.listByPostId(post.id);
         if (targets.isEmpty()) {
-            post.status = "FAILED";
+            post.status = SocialPostStatus.FAILED.name();
             return;
         }
 
         int okCount = 0;
         int failCount = 0;
+        Map<String, Integer> dispatchedPerPlatform = new LinkedHashMap<>();
         for (SocialPostTargetEntity t : targets) {
             if (SocialTargetStatus.PUBLISHED.matches(t.status) || SocialTargetStatus.SCHEDULED.matches(t.status)) {
                 okCount++;
@@ -1518,6 +1721,18 @@ public class SocialService implements SocialAttributionPort {
             SocialChannelEntity ch = channelRepo.findById(t.channelId);
             if (ch == null) continue;
 
+            String platBucket = normalizePlatformBucket(ch.platform);
+            int samePlatformIdx = dispatchedPerPlatform.getOrDefault(platBucket, 0);
+            dispatchedPerPlatform.put(platBucket, samePlatformIdx + 1);
+            if (samePlatformIdx > 0) {
+                // Safe anti-burst stagger between multiple accounts on the same platform
+                try {
+                    Thread.sleep(3000L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
             if ((t.platformMediaUrls == null || t.platformMediaUrls.isEmpty()) && imageAdapter.requiresMedia(ch.platform)) {
                 String fallbackCard = imageAdapter.generateTextCardForPlatform(ch.platform, post.baseCaption);
                 if (fallbackCard != null && !fallbackCard.isBlank()) {
@@ -1525,12 +1740,14 @@ public class SocialService implements SocialAttributionPort {
                 }
             }
 
+            String captionToSend = varyCaptionForMultiAccount(t.customCaption, samePlatformIdx);
+
             String scheduledIso = null;
             PostizClient.PublishResult res;
             if (directMetaPublisher.isDirectChannel(ch)) {
                 res = directMetaPublisher.publishPost(
                         ch,
-                        t.customCaption,
+                        captionToSend,
                         t.customFirstComment,
                         t.platformMediaUrls
                 );
@@ -1553,7 +1770,7 @@ public class SocialService implements SocialAttributionPort {
                             mergedSettings.putIfAbsent("title", firstLine.length() > 95 ? firstLine.substring(0, 92) + "..." : firstLine);
                         }
                     }
-                    if (post.usePostizSlot && !"NOW".equalsIgnoreCase(post.publishMode)) {
+                    if (post.usePostizSlot && !SocialPublishMode.NOW.matches(post.publishMode)) {
                         Instant slot = postizClient.findNextSlot(conn.apiBaseUrl, conn.apiKey, ch.externalId);
                         if (slot != null) scheduledIso = slot.toString();
                     }
@@ -1664,8 +1881,8 @@ public class SocialService implements SocialAttributionPort {
     private Instant resolveNextFreeQueueSlot(SocialConnectionEntity conn) {
         List<String> slots = (conn != null && conn.queueTimeSlots != null && !conn.queueTimeSlots.isEmpty())
                 ? conn.queueTimeSlots.stream().filter(s -> s != null && s.matches("^\\d{2}:\\d{2}$")).sorted().toList()
-                : List.of("09:00", "13:00", "20:00");
-        if (slots.isEmpty()) slots = List.of("09:00", "13:00", "20:00");
+                : SocialDefaults.DEFAULT_QUEUE_SLOTS;
+        if (slots.isEmpty()) slots = SocialDefaults.DEFAULT_QUEUE_SLOTS;
 
         java.time.ZoneId zone;
         try {
@@ -1731,5 +1948,26 @@ public class SocialService implements SocialAttributionPort {
         if (url == null || url.isBlank()) return null;
         String sep = url.contains("?") ? "&" : "?";
         return url + sep + "utm_source=" + platform + "&utm_medium=social&sp_id=" + socialPostId;
+    }
+
+    private String normalizePlatformBucket(String platform) {
+        return SocialPlatform.normalizeBucket(platform);
+    }
+
+    /**
+     * Zero-token subtle variation for 2nd/3rd/4th account on the same platform so Meta/TikTok
+     * do not receive 100% byte-identical captions in the same dispatch burst.
+     */
+    private String varyCaptionForMultiAccount(String caption, int samePlatformIdx) {
+        if (samePlatformIdx <= 0 || caption == null || caption.isBlank()) {
+            return caption;
+        }
+        String trimmed = caption.trim();
+        String[] prefixes = { "✨ ", "📌 ", "🔥 ", "💡 " };
+        String prefix = prefixes[(samePlatformIdx - 1) % prefixes.length];
+        if (trimmed.startsWith(prefix.trim())) {
+            return trimmed + "\n.";
+        }
+        return prefix + trimmed;
     }
 }

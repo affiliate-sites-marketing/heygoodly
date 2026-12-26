@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.social.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.heygoodly.portal.modules.media.service.MinioStorageService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -47,10 +49,7 @@ public class SocialImageNormalizer {
     @Inject
     public SocialImageNormalizer(MinioStorageService minioStorage) {
         this.minioStorage = minioStorage;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
+        this.httpClient = SharedHttpClient.redirectClient();
     }
 
     /**
@@ -58,6 +57,60 @@ public class SocialImageNormalizer {
      */
     public NormalizedImage compressHighQualityJpeg(byte[] rawBytes) {
         return normalizeForBlog(rawBytes, "image/jpeg", 0.90f);
+    }
+
+    /**
+     * Enforces an exact target pixel size (e.g. 1024x1024 for 1:1, 1536x1024 for 3:2, 1024x1536 for 2:3)
+     * using Smart Center-Crop (never stretches/distorts) + high-quality BICUBIC scale + 90% JPEG compression.
+     */
+    public NormalizedImage normalizeToExactSize(byte[] rawBytes, int targetW, int targetH, float jpegQuality) {
+        if (rawBytes == null || rawBytes.length == 0 || targetW <= 0 || targetH <= 0) {
+            return compressHighQualityJpeg(rawBytes);
+        }
+        try {
+            BufferedImage src = ImageIO.read(new ByteArrayInputStream(rawBytes));
+            if (src == null) {
+                return compressHighQualityJpeg(rawBytes);
+            }
+            int srcW = src.getWidth();
+            int srcH = src.getHeight();
+            if (srcW <= 0 || srcH <= 0) {
+                return compressHighQualityJpeg(rawBytes);
+            }
+
+            double srcRatio = (double) srcW / (double) srcH;
+            double targetRatio = (double) targetW / (double) targetH;
+
+            int cropX = 0;
+            int cropY = 0;
+            int cropW = srcW;
+            int cropH = srcH;
+
+            if (Math.abs(srcRatio - targetRatio) / targetRatio > 0.02) {
+                if (srcRatio > targetRatio) {
+                    // Too wide -> center-crop horizontally
+                    cropW = Math.max(1, (int) Math.round(srcH * targetRatio));
+                    cropX = Math.max(0, (srcW - cropW) / 2);
+                } else {
+                    // Too tall -> center-crop vertically (slightly bias top-center 40% to keep headlines/faces)
+                    cropH = Math.max(1, (int) Math.round(srcW / targetRatio));
+                    cropY = Math.max(0, (int) Math.round((srcH - cropH) * 0.40));
+                }
+            }
+
+            BufferedImage cropped = src.getSubimage(
+                    cropX,
+                    cropY,
+                    Math.min(cropW, srcW - cropX),
+                    Math.min(cropH, srcH - cropY)
+            );
+            BufferedImage resized = renderRgb(cropped, targetW, targetH, Color.WHITE);
+            byte[] jpeg = encodeJpeg(resized, jpegQuality);
+            return new NormalizedImage(jpeg, "image/jpeg", targetW, targetH);
+        } catch (Exception e) {
+            LOG.debugf("normalizeToExactSize fallback to compressHighQualityJpeg: %s", e.getMessage());
+            return compressHighQualityJpeg(rawBytes);
+        }
     }
 
     /**

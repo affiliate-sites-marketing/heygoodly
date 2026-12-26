@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.ai.service.AiAdminService;
 import com.heygoodly.portal.modules.ai.service.AiImageService;
+import com.heygoodly.portal.modules.ai.service.VideoRenderService;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatMessageDto;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatRequest;
 import com.heygoodly.portal.modules.ai.service.AiAdminService.ChatResponse;
@@ -36,13 +37,15 @@ public class AiAdminResource {
 
     private final AiAdminService aiAdminService;
     private final AiImageService aiImageService;
+    private final VideoRenderService videoRenderService;
     private final AuthContext authContext;
     private final ObjectMapper objectMapper;
 
     @Inject
-    public AiAdminResource(AiAdminService aiAdminService, AiImageService aiImageService, AuthContext authContext, ObjectMapper objectMapper) {
+    public AiAdminResource(AiAdminService aiAdminService, AiImageService aiImageService, VideoRenderService videoRenderService, AuthContext authContext, ObjectMapper objectMapper) {
         this.aiAdminService = aiAdminService;
         this.aiImageService = aiImageService;
+        this.videoRenderService = videoRenderService;
         this.authContext = authContext;
         this.objectMapper = objectMapper;
     }
@@ -110,6 +113,11 @@ public class AiAdminResource {
         return ApiResponse.ok(aiAdminService.generatePostDraft(authContext.getEmail(), body));
     }
 
+    @POST @Path("/posts/{id}/rewrite")
+    public ApiResponse<Map<String, Object>> rewritePost(@PathParam("id") Long id, Map<String, Object> body) {
+        return ApiResponse.ok(aiAdminService.rewritePostWithFeedback(id, authContext.getEmail(), body));
+    }
+
     @POST @Path("/enhance-image-prompt")
     public ApiResponse<AiImageService.EnhancePromptResponse> enhanceImagePrompt(AiImageService.EnhancePromptRequest req) {
         return ApiResponse.ok(aiImageService.enhanceImagePrompt(req));
@@ -118,6 +126,30 @@ public class AiAdminResource {
     @POST @Path("/generate-image")
     public ApiResponse<AiImageService.GenerateImageResponse> generateImage(AiImageService.GenerateImageRequest req) {
         return ApiResponse.ok(aiImageService.generateAndStoreImage(req));
+    }
+
+    @POST @Path("/extract-ad-blueprint")
+    public ApiResponse<AiImageService.AdBlueprintResponse> extractAdBlueprint(AiImageService.ExtractAdBlueprintRequest req) {
+        return ApiResponse.ok(aiImageService.extractAdBlueprint(req));
+    }
+
+    @GET @Path("/image-proxy")
+    @Produces(MediaType.WILDCARD)
+    public jakarta.ws.rs.core.Response proxyImage(@jakarta.ws.rs.QueryParam("url") String url) {
+        AiImageService.ProxiedImage img = aiImageService.proxyExternalImage(url);
+        return jakarta.ws.rs.core.Response.ok(img.bytes(), img.contentType())
+                .header("Cache-Control", "private, max-age=600")
+                .build();
+    }
+
+    @POST @Path("/video/render")
+    public ApiResponse<VideoRenderService.VideoRenderJobDto> renderVideo(VideoRenderService.VideoRenderRequest req) {
+        return ApiResponse.created(videoRenderService.startRenderJob(req));
+    }
+
+    @GET @Path("/video/jobs/{jobId}")
+    public ApiResponse<VideoRenderService.VideoRenderJobDto> getVideoRenderJob(@PathParam("jobId") String jobId) {
+        return ApiResponse.ok(videoRenderService.getJob(jobId));
     }
 
     @POST @Path("/auto-publish/run")

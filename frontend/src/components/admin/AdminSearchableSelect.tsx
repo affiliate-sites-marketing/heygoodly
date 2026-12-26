@@ -102,14 +102,17 @@ export default function AdminSearchableSelect({
     const openUpward =
       placement === 'top' || (spaceBelow < Math.min(estimatedHeight, 220) && spaceAbove > spaceBelow);
 
-    const width = Math.max(rect.width, 170);
-    const left = Math.min(Math.max(8, rect.left), Math.max(8, viewportW - width - 8));
+    const maxOptionChars = options.reduce((max, o) => Math.max(max, t(o.label).length), 0);
+    const desiredWidth = Math.min(viewportW - 16, Math.max(rect.width, Math.min(360, Math.max(220, maxOptionChars * 7.5 + 48))));
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, viewportW - desiredWidth - 8));
 
     if (openUpward) {
       setMenuStyle({
         position: 'fixed',
         left,
-        width,
+        minWidth: rect.width,
+        width: desiredWidth,
+        maxWidth: viewportW - 16,
         bottom: viewportH - rect.top + 6,
         zIndex: 9999,
       });
@@ -117,12 +120,14 @@ export default function AdminSearchableSelect({
       setMenuStyle({
         position: 'fixed',
         left,
-        width,
+        minWidth: rect.width,
+        width: desiredWidth,
+        maxWidth: viewportW - 16,
         top: rect.bottom + 6,
         zIndex: 9999,
       });
     }
-  }, [placement, searchable]);
+  }, [placement, searchable, options, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -303,9 +308,9 @@ export default function AdminSearchableSelect({
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <span className="block truncate">{t(opt.label)}</span>
+                        <span className="block whitespace-normal leading-snug">{t(opt.label)}</span>
                         {opt.sublabel && (
-                          <span className="block truncate text-[10px] text-slate-400 font-normal">
+                          <span className="block whitespace-normal text-[10px] text-slate-400 font-normal leading-snug">
                             {opt.sublabel}
                           </span>
                         )}

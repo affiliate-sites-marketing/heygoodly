@@ -49,6 +49,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import {
   aiService,
   type AiAgentArtifact,
@@ -60,6 +61,7 @@ import {
 } from '@/services/aiService';
 import storeService from '@/services/storeService';
 import AdminSearchableSelect, { type SelectOption } from '@/components/admin/AdminSearchableSelect';
+import { VisualCodeCanvas, VisualArtifactExtra } from '@/components/admin/ChatArtifactPreview';
 import { useToast } from '@/context/ToastContext';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import { ROUTES } from '@/constants/routes';
@@ -399,6 +401,19 @@ function MarkdownMessage({ content }: { content: string }) {
     <div className="space-y-2 text-[13.5px] leading-relaxed text-slate-800 break-words">
       {segments.map((seg, idx) => {
         if (seg.type === 'code') {
+          const lowerLang = (seg.lang || '').toLowerCase();
+          const trimmedBody = (seg.body || '').trim();
+          if (
+            lowerLang === 'video-canvas' ||
+            lowerLang === 'videocanvas' ||
+            lowerLang === 'svg' ||
+            trimmedBody.startsWith('<svg') ||
+            lowerLang === 'html' ||
+            trimmedBody.startsWith('<!doctype html') ||
+            trimmedBody.startsWith('<html')
+          ) {
+            return <VisualCodeCanvas key={idx} lang={seg.lang || 'svg'} body={seg.body} />;
+          }
           return (
             <div key={idx} className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950 text-slate-100 my-2">
               <div className="flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px] font-mono text-slate-400">
@@ -619,7 +634,7 @@ export default function AdminAiChatPage() {
 
   const refreshQuota = () => {
     apiClient
-      .get('/api/v1/admin/ai-billing/quota')
+      .get(API_ENDPOINTS.ADMIN.AI_BILLING_QUOTA)
       .then((res) => {
         if (res.data?.data) setQuota(res.data.data);
       })
@@ -2609,8 +2624,8 @@ export default function AdminAiChatPage() {
         </div>
       </div>
 
-      {/* Right Panel: Cowork Live Artifacts & Connected CMS Tools */}
-      {workspaceTab === 'cowork' && artifactsPanelOpen && (
+      {/* Right Panel: Visual Canvas & Live Artifacts (Chat AI + Cowork Pro) */}
+      {artifactsPanelOpen && (
         <aside className="hidden lg:flex w-80 shrink-0 border-l border-slate-200 bg-slate-50/70 flex-col">
           <div className="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -2694,12 +2709,29 @@ export default function AdminAiChatPage() {
                                   ? isVi ? 'Mã giảm giá' : 'Offer / Coupon'
                                   : art.type === 'SEO_ISSUE'
                                     ? isVi ? 'Cần sửa SEO' : 'SEO Issue'
-                                    : isVi ? 'Thương hiệu' : 'Store'}
+                                    : art.type === 'IMAGE'
+                                      ? isVi ? 'Ảnh AI Canvas' : 'AI Image'
+                                      : art.type === 'VIDEO_CANVAS'
+                                        ? isVi ? 'Video Canvas' : 'Video Canvas'
+                                        : art.type === 'WEB_SOURCE'
+                                        ? isVi ? 'Nguồn dẫn chứng' : 'Web Source'
+                                        : art.type === 'NAVIGATE'
+                                          ? isVi ? 'Điều hướng CMS' : 'Navigate'
+                                          : art.type === 'REDIRECT_LINK'
+                                            ? isVi ? 'Link /r/' : 'Redirect'
+                                            : art.type === 'KNOWLEDGE'
+                                              ? isVi ? 'Kho Kiến Thức' : 'Knowledge'
+                                              : art.type === 'AI_JOB'
+                                                ? 'AI Job'
+                                                : isVi ? 'Thương hiệu' : 'Store'}
                       </span>
-                      <span className="font-mono text-[10px] font-bold text-slate-400">#{art.id}</span>
+                      {art.id != null && <span className="font-mono text-[10px] font-bold text-slate-400">#{art.id}</span>}
                     </div>
                     <div className="text-xs font-black text-slate-900 line-clamp-2">{art.title}</div>
-                    {art.subtitle && <div className="text-[11px] text-slate-500 line-clamp-2">{art.subtitle}</div>}
+                    {art.subtitle && art.type !== 'VIDEO_CANVAS' && (
+                      <div className="text-[11px] text-slate-500 line-clamp-2">{art.subtitle}</div>
+                    )}
+                    <VisualArtifactExtra art={art} />
                     <div className="flex items-center gap-1.5 pt-1">
                       {art.editUrl && (
                         <Link

@@ -5,6 +5,7 @@ import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.common.util.JsonUtils;
 import com.heygoodly.portal.common.util.SlugUtils;
 import com.heygoodly.portal.modules.post.entity.PostEntity;
+import com.heygoodly.portal.modules.post.enums.PostStatus;
 import com.heygoodly.portal.modules.post.repository.PostRepository;
 import com.heygoodly.portal.modules.post.service.PostPublicService.PostDetailResponse;
 import com.heygoodly.portal.modules.post.service.PostPublicService.PostSummaryResponse;
@@ -109,7 +110,7 @@ public class PostAdminService {
         if (req == null || req.socialShare() == null || !Boolean.TRUE.equals(req.socialShare().enabled())) {
             return;
         }
-        if (!"PUBLISHED".equalsIgnoreCase(p.status)) {
+        if (!PostStatus.PUBLISHED.matches(p.status)) {
             return;
         }
         socialService.autoSharePostIfNotExists(
@@ -134,7 +135,7 @@ public class PostAdminService {
         copy.content = src.content;
         copy.readTime = src.readTime;
         copy.rating = src.rating;
-        copy.status = "DRAFT";
+        copy.status = PostStatus.DRAFT.name();
         copy.isActive = false;
         copy.publishedAt = Instant.now();
         copy.tags = src.tags;

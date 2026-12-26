@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
@@ -11,7 +11,7 @@ export interface NavItem {
   href: string;
   count?: string;
   badge?: string;
-  permission?: string;
+  permission?: string | string[];
 }
 
 export interface NavGroup {
@@ -37,7 +37,23 @@ const DEFAULT_OPEN_INDICES: Record<number, boolean> = {
 /** Renders collapsible navigation groups and items in the sidebar. */
 export default function SidebarNav({ navGroups, collapsed, hasPermission }: SidebarNavProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeTabParam = searchParams?.get('tab') || '';
   const [openGroups, setOpenGroups] = useState<Record<number, boolean>>(DEFAULT_OPEN_INDICES);
+
+  const isItemActive = (href: string) => {
+    const [basePath, queryStr] = href.split('?');
+    if (queryStr) {
+      if (pathname !== basePath) return false;
+      const targetTab = new URLSearchParams(queryStr).get('tab') || '';
+      const currentTab = activeTabParam || 'create';
+      if (targetTab === 'billing') {
+        return currentTab === 'billing' || currentTab === 'settings' || currentTab === 'knowledge';
+      }
+      return currentTab === targetTab;
+    }
+    return pathname === basePath || pathname.startsWith(`${basePath}/`);
+  };
 
   // Restore saved accordion state once on mount
   useEffect(() => {
@@ -57,12 +73,12 @@ export default function SidebarNav({ navGroups, collapsed, hasPermission }: Side
   // Always auto-expand the group containing the active route
   useEffect(() => {
     const activeIdx = navGroups.findIndex((g) =>
-      g.items.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
+      g.items.some((item) => isItemActive(item.href))
     );
     if (activeIdx >= 0) {
       setOpenGroups((prev) => (prev[activeIdx] ? prev : { ...prev, [activeIdx]: true }));
     }
-  }, [pathname, navGroups]);
+  }, [pathname, activeTabParam, navGroups]);
 
   const toggleGroup = (idx: number) => {
     setOpenGroups((prev) => {
@@ -76,15 +92,19 @@ export default function SidebarNav({ navGroups, collapsed, hasPermission }: Side
     });
   };
 
+  const canViewItem = (perm?: string | string[]) => {
+    if (!perm) return true;
+    if (Array.isArray(perm)) return perm.some((p) => hasPermission(p));
+    return hasPermission(perm);
+  };
+
   return (
     <nav className={`flex-1 py-3 space-y-3 overflow-y-auto ${collapsed ? 'px-2' : 'px-3'}`}>
       {navGroups.map((group, gIdx) => {
-        const visibleItems = group.items.filter((item) => hasPermission(item.permission));
+        const visibleItems = group.items.filter((item) => canViewItem(item.permission));
         if (visibleItems.length === 0) return null;
 
-        const hasActiveChild = visibleItems.some(
-          (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
-        );
+        const hasActiveChild = visibleItems.some((item) => isItemActive(item.href));
         const isOpen = collapsed || hasActiveChild || (openGroups[gIdx] ?? true);
 
         return (
@@ -112,7 +132,7 @@ export default function SidebarNav({ navGroups, collapsed, hasPermission }: Side
 
             {isOpen &&
               visibleItems.map((item) => {
-                const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const isActive = isItemActive(item.href);
                 const Icon = item.icon;
 
                 return (

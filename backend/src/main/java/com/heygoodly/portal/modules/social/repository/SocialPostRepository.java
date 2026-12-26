@@ -29,6 +29,11 @@ public class SocialPostRepository implements PanacheRepository<SocialPostEntity>
         return list("evergreenEnabled = true and status = 'PUBLISHED' and evergreenNextAt is not null and evergreenNextAt <= ?1", now);
     }
 
+    public List<SocialPostEntity> findBySourceIds(List<Long> sourceIds) {
+        if (sourceIds == null || sourceIds.isEmpty()) return List.of();
+        return list("sourceId in ?1", sourceIds);
+    }
+
     public long sumImpressions() {
         Object res = getEntityManager()
                 .createQuery("SELECT COALESCE(SUM(p.impressionsCount), 0) FROM SocialPostEntity p")

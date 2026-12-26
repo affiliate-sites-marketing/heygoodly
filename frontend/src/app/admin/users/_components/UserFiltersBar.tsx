@@ -1,5 +1,6 @@
 import { Search, Filter, ArrowUpDown, RotateCcw } from 'lucide-react';
 import AdminSearchableSelect from '@/components/admin/AdminSearchableSelect';
+import { useAdminI18n } from '@/context/AdminI18nContext';
 
 type TwoFactorFilter = 'all' | 'enabled' | 'disabled';
 type StatusFilter = 'all' | 'active' | 'inactive';
@@ -47,6 +48,8 @@ export default function UserFiltersBar({
   onSortByChange,
   onResetFilters,
 }: UserFiltersBarProps) {
+  const { locale } = useAdminI18n();
+  const isVi = locale === 'vi';
   const hasActiveFilters =
     search.trim() !== '' ||
     roleFilter !== 'all' ||
@@ -71,7 +74,7 @@ export default function UserFiltersBar({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            All Staff ({totalCount})
+            {isVi ? `Tất cả (${totalCount})` : `All Staff (${totalCount})`}
           </button>
 
           {/* Active pill */}
@@ -83,7 +86,7 @@ export default function UserFiltersBar({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Active ({activeCount})
+            {isVi ? `Đang hoạt động (${activeCount})` : `Active (${activeCount})`}
           </button>
 
           {/* 2FA Protected pill */}
@@ -95,7 +98,7 @@ export default function UserFiltersBar({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            2FA Protected ({twoFactorCount})
+            {isVi ? `Đã bật 2FA (${twoFactorCount})` : `2FA Protected (${twoFactorCount})`}
           </button>
         </div>
 

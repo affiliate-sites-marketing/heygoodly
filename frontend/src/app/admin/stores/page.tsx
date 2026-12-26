@@ -160,7 +160,11 @@ export default function AdminStoresPage() {
       maxDiscount: s.maxOffer ? `Up to ${s.maxOffer}% OFF` : '20%',
       affiliateUrl: s.afWebsite || `/go/${s.slug}`,
       rawAffiliateUrl: s.afWebsite ? String(s.afWebsite).trim() : '',
-      description: s.aboutStore || s.description || `${s.name} promo codes`,
+      description: (() => {
+        const raw = s.description || s.aboutStore || `${s.name} promo codes`;
+        const clean = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        return clean.length > 160 ? `${clean.slice(0, 157).trim()}...` : clean;
+      })(),
       isFeatured: Boolean(s.isFeatured || s.featured),
       isActive: s.isActive !== false,
       clicks: Number(s.afVisitCount ?? 0),

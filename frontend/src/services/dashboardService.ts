@@ -1,4 +1,5 @@
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { STORAGE_KEYS } from '@/constants/ui-constants';
 
 export interface DashboardStats {
@@ -138,7 +139,7 @@ class DashboardService {
     }
 
     try {
-      const res = await apiClient.get('/api/v1/admin/dashboard/stats', { timeout: 8000 });
+      const res = await apiClient.get(API_ENDPOINTS.ADMIN.DASHBOARD_STATS, { timeout: 8000 });
       if (res.data?.success && res.data?.data) {
         return this.updateCache(res.data.data as DashboardStats);
       }

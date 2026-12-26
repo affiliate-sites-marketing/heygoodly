@@ -31,6 +31,7 @@ import { useAdminI18n } from '@/context/AdminI18nContext';
 import { useTheme } from '@/context/ThemeContext';
 import { dashboardService, type DashboardStats } from '@/services/dashboardService';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import {
   AreaChart,
   Area,
@@ -76,7 +77,7 @@ export default function AdminDashboardPage() {
     });
 
     apiClient
-      .get('/api/v1/admin/ai-billing/quota')
+      .get(API_ENDPOINTS.ADMIN.AI_BILLING_QUOTA)
       .then((res) => {
         if (res.data?.data) setQuota(res.data.data);
       })

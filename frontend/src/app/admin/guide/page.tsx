@@ -437,7 +437,7 @@ export default function AdminUserGuidePage() {
                     {isVi ? '3. Tự động tạo bài Social & Chọn kênh MXH' : '3. Auto-Social & Channel Picker'}
                   </div>
                   <ul className="space-y-1.5 text-[11.5px] text-slate-700">
-                    <li>• {isVi ? 'Tích chọn "Tự động tạo bài Social luôn" (áp dụng cho cả bài lẻ, Xào tin & lô Excel) và bấm chọn trực tiếp các kênh MXH cần đăng.' : 'Enable "Auto-create Social posts" and toggle exact social channels per job or Excel batch.'}</li>
+                    <li>• {isVi ? 'Tích chọn "Tự động tạo bài Social luôn" (áp dụng cho cả bài lẻ & lô Excel) và bấm chọn trực tiếp các kênh MXH cần đăng.' : 'Enable "Auto-create Social posts" and toggle exact social channels per job or Excel batch.'}</li>
                     <li>• {isVi ? 'Chọn số bài Social / 1 Review (1 · 2 · 3 · 5 bài) + Văn phong + Lịch đăng.' : 'Pick 1/2/3/5 Social posts per review + angle + schedule mode.'}</li>
                     <li>• {isVi ? 'AI gộp 1 lần gọi duy nhất (tiết kiệm 40–50% Credit) để sinh N biến thể Hook hoàn toàn khác nhau, lồng từ khóa SEO và tự rải khung giờ trống!' : 'Single-shot batch AI (40-50% fewer credits) creates N distinct hooks with Social Search SEO in collision-free slots.'}</li>
                   </ul>

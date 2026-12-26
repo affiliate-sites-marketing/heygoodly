@@ -38,6 +38,7 @@ import {
   Send,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import {
   validateCustomHeadHtml,
   type CustomHeadValidationResult,
@@ -404,7 +405,7 @@ export default function AdminSettingsPage() {
   async function handleTestTelegram() {
     setTestingTelegram(true);
     try {
-      const res = await apiClient.post('/api/v1/admin/settings/telegram/test', {
+      const res = await apiClient.post(API_ENDPOINTS.ADMIN.SETTINGS_TELEGRAM_TEST, {
         botToken: settings.telegram_bot_token || '',
         chatId: settings.telegram_chat_id || '',
       });

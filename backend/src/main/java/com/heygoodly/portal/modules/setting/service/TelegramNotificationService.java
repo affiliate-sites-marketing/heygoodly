@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.setting.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
@@ -56,9 +58,7 @@ public class TelegramNotificationService {
         this.objectMapper = objectMapper;
         this.siteUrl = siteUrl != null ? siteUrl.replaceAll("/+$", "") : "";
         this.siteSlug = siteSlug != null ? siteSlug : "portal";
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(6))
-                .build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     private record TelegramConfig(
@@ -132,8 +132,10 @@ public class TelegramNotificationService {
 
     public void notifySocialChannelExpired(Long channelId, String channelName, String platform) {
         if (channelId != null) {
+            Instant cutoff = Instant.now().minusSeconds(EXPIRED_ALERT_COOLDOWN_SEC);
+            expiredChannelNotifiedAt.entrySet().removeIf(e -> e.getValue().isBefore(cutoff));
             Instant last = expiredChannelNotifiedAt.get(channelId);
-            if (last != null && Instant.now().minusSeconds(EXPIRED_ALERT_COOLDOWN_SEC).isBefore(last)) {
+            if (last != null && cutoff.isBefore(last)) {
                 return;
             }
             expiredChannelNotifiedAt.put(channelId, Instant.now());

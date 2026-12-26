@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 
 interface CommentReplyItem {
   id: string;
@@ -57,7 +58,7 @@ export function SocialCommentsModal({
     setLoading(true);
     setErrorText(null);
     try {
-      const res = await apiClient.get(`/api/v1/admin/social/targets/${targetId}/comments`);
+      const res = await apiClient.get(API_ENDPOINTS.ADMIN.SOCIAL_TARGET_COMMENTS(targetId));
       setComments(Array.isArray(res.data?.data) ? res.data.data : []);
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -74,7 +75,7 @@ export function SocialCommentsModal({
   async function handleSuggestAi(cmt: SocialCommentRow) {
     setAiLoadingId(cmt.id);
     try {
-      const res = await apiClient.post(`/api/v1/admin/social/targets/${targetId}/comments/ai-suggest`, {
+      const res = await apiClient.post(API_ENDPOINTS.ADMIN.SOCIAL_TARGET_COMMENTS_AI_SUGGEST(targetId), {
         customerComment: cmt.message,
         lang: isVi ? 'vi' : 'en',
       });
@@ -94,7 +95,7 @@ export function SocialCommentsModal({
     if (!msg) return;
     setBusyId(cmtId);
     try {
-      await apiClient.post(`/api/v1/admin/social/targets/${targetId}/comments/${encodeURIComponent(cmtId)}/reply`, {
+      await apiClient.post(API_ENDPOINTS.ADMIN.SOCIAL_TARGET_COMMENT_REPLY(targetId, cmtId), {
         message: msg,
       });
       setReplyDrafts((prev) => ({ ...prev, [cmtId]: '' }));
@@ -111,7 +112,7 @@ export function SocialCommentsModal({
   async function handleToggleHide(cmt: SocialCommentRow) {
     setBusyId(cmt.id);
     try {
-      await apiClient.post(`/api/v1/admin/social/targets/${targetId}/comments/${encodeURIComponent(cmt.id)}/hide`, {
+      await apiClient.post(API_ENDPOINTS.ADMIN.SOCIAL_TARGET_COMMENT_HIDE(targetId, cmt.id), {
         hide: !cmt.hidden,
       });
       setComments((prev) => prev.map((c) => (c.id === cmt.id ? { ...c, hidden: !c.hidden } : c)));
@@ -285,7 +286,7 @@ export function ChannelAutoReplyModal({
     e.preventDefault();
     setSaving(true);
     try {
-      await apiClient.put(`/api/v1/admin/social/channels/${channelId}/auto-reply`, {
+      await apiClient.put(API_ENDPOINTS.ADMIN.SOCIAL_CHANNEL_AUTO_REPLY(channelId), {
         enabled,
         keywords,
         replyTemplates,

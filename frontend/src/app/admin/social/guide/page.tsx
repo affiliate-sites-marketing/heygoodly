@@ -18,6 +18,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { apiClient } from '@/lib/api/axios-client';
+import { API_ENDPOINTS } from '@/constants/api-endpoints';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import { POSTIZ_PUBLIC_URL } from '@/constants/site';
 import AdminPageHeader from '@/components/admin/AdminPageHeader';
@@ -744,7 +745,7 @@ export default function PostizCustomerGuidePage() {
   useEffect(() => {
     if (POSTIZ_PUBLIC_URL) return;
     apiClient
-      .get('/api/v1/admin/social/connection')
+      .get(API_ENDPOINTS.ADMIN.SOCIAL_CONNECTION)
       .then((res) => {
         const raw: string = res.data?.data?.apiBaseUrl || '';
         if (raw && !raw.includes('shared-postiz')) {

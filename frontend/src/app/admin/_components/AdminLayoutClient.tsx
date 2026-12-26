@@ -24,6 +24,8 @@ import {
   Share2,
   Rocket,
   BookOpen,
+  CalendarClock,
+  Wallet,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
@@ -31,6 +33,8 @@ import { STORAGE_KEYS } from '@/constants/ui-constants';
 import { apiClient } from '@/lib/api/axios-client';
 import { authService, isValidJwtFormat, isTokenExpired } from '@/services/authService';
 import { useAdminCounts } from '@/lib/admin/useAdminCounts';
+import AdminGlobalToastHost from '@/components/admin/AdminGlobalToastHost';
+import AdminProductTour from '@/components/admin/AdminProductTour';
 import { usePermission, type RoleType } from '@/lib/admin/usePermission';
 import { ToastProvider } from '@/context/ToastContext';
 import { AdminI18nProvider, useAdminI18n } from '@/context/AdminI18nContext';
@@ -179,8 +183,10 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
     {
       group: t('GROWTH & AI'),
       items: [
-        { label: t('AI Content & Credits'), icon: Rocket, href: '/admin/ai-automation', permission: 'ai.automation' },
-        { label: t('Social Publishing'), icon: Share2, href: '/admin/social', permission: 'social.view' },
+        { label: locale === 'vi' ? 'Tạo & Đăng bài' : 'Create & Publish', icon: Rocket, href: '/admin/ai-automation', permission: ['ai.automation', 'social.publish'] },
+        { label: locale === 'vi' ? 'Duyệt bài & Lịch đăng' : 'Review & Schedule', icon: CalendarClock, href: '/admin/schedule', permission: ['ai.automation', 'social.view'] },
+        { label: locale === 'vi' ? 'Kết nối Mạng Xã Hội' : 'Social Channels', icon: Share2, href: '/admin/channels', permission: ['social.channels', 'social.view'] },
+        { label: locale === 'vi' ? 'Cài đặt AI & Credit' : 'AI Settings & Credits', icon: Wallet, href: '/admin/credits', permission: ['ai.billing', 'ai.settings'] },
         { label: t('Ads & S2S Tracking'), icon: Activity, href: '/admin/tracking', permission: 'tracking.view' },
       ],
     },
@@ -214,6 +220,8 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
 
   return (
       <div className="h-screen w-full bg-zinc-50 flex flex-col md:flex-row antialiased text-zinc-900 font-sans overflow-hidden">
+        <AdminGlobalToastHost />
+        <AdminProductTour />
 
         {/* Sidebar */}
         <aside

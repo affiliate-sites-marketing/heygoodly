@@ -1,12 +1,19 @@
 package com.heygoodly.portal.modules.ai.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.ai.automation.service.AiAutomationService;
 import com.heygoodly.portal.modules.ai.entity.AiChatMessageEntity;
 import com.heygoodly.portal.modules.ai.entity.AiChatSessionEntity;
 import com.heygoodly.portal.modules.ai.entity.AiProviderConfigEntity;
+import com.heygoodly.portal.modules.ai.knowledge.entity.AiFeedbackLogEntity;
+import com.heygoodly.portal.modules.ai.knowledge.entity.AiKnowledgeDocEntity;
+import com.heygoodly.portal.modules.ai.knowledge.service.AiKnowledgeService;
+import com.heygoodly.portal.modules.ai.knowledge.service.AiQualityGateService;
 import com.heygoodly.portal.modules.ai.repository.AiChatMessageRepository;
 import com.heygoodly.portal.modules.ai.repository.AiChatSessionRepository;
 import com.heygoodly.portal.modules.ai.repository.AiProviderConfigRepository;
@@ -28,6 +35,7 @@ import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
 import com.heygoodly.portal.modules.tracking.repository.AdPixelRepository;
 import com.heygoodly.portal.modules.tracking.repository.AffiliateConversionRepository;
 import com.heygoodly.portal.modules.tracking.repository.AffiliateTrackingClickRepository;
+import com.heygoodly.portal.modules.tracking.service.AdsRedirectLinkService;
 import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -99,11 +107,13 @@ public class AiAdminService {
     private final AdPixelRepository adPixelRepo;
     private final CategoryRepository categoryRepo;
     private final MinioStorageService minioStorage;
+    private final AiImageService aiImageService;
+    private final AiKnowledgeService knowledgeService;
+    private final AiQualityGateService qualityGateService;
+    private final AiAutomationService aiAutomationService;
+    private final AdsRedirectLinkService redirectLinkService;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(15))
-            .build();
+    private final HttpClient httpClient = SharedHttpClient.defaultClient();
 
     @Inject
     public AiAdminService(
@@ -121,6 +131,11 @@ public class AiAdminService {
             AdPixelRepository adPixelRepo,
             CategoryRepository categoryRepo,
             MinioStorageService minioStorage,
+            AiImageService aiImageService,
+            AiKnowledgeService knowledgeService,
+            AiQualityGateService qualityGateService,
+            AiAutomationService aiAutomationService,
+            AdsRedirectLinkService redirectLinkService,
             ObjectMapper objectMapper
     ) {
         this.configRepo = configRepo;
@@ -137,6 +152,11 @@ public class AiAdminService {
         this.adPixelRepo = adPixelRepo;
         this.categoryRepo = categoryRepo;
         this.minioStorage = minioStorage;
+        this.aiImageService = aiImageService;
+        this.knowledgeService = knowledgeService;
+        this.qualityGateService = qualityGateService;
+        this.aiAutomationService = aiAutomationService;
+        this.redirectLinkService = redirectLinkService;
         this.objectMapper = objectMapper;
     }
 
@@ -290,6 +310,93 @@ public class AiAdminService {
         return res;
     }
 
+    @Transactional
+    public Map<String, Object> rewritePostWithFeedback(Long postId, String userEmail, Map<String, Object> req) {
+        PostEntity post = postRepo.findById(postId);
+        if (post == null || Boolean.TRUE.equals(post.isDeleted)) {
+            throw AppException.notFound("Không tìm thấy bài viết #" + postId);
+        }
+        String feedback = req != null && req.get("feedback") != null ? String.valueOf(req.get("feedback")).trim() : "";
+        String preset = req != null && req.get("structurePreset") != null ? String.valueOf(req.get("structurePreset")).trim().toUpperCase() : "AIDA_CONCISE";
+        boolean applyToPost = req == null || !Boolean.FALSE.equals(req.get("applyToPost"));
+        boolean saveAsRule = req != null && Boolean.TRUE.equals(req.get("saveAsRule"));
+
+        String kbContext = knowledgeService.buildPromptContext(post.title, null, null);
+        String structureGuide = "AIDA_CONCISE".equals(preset)
+                ? "Follow AIDA Concise (650-850 words, zero fluff): Attention (sharp 2-line hook), Interest (3 concrete bullet specs), Desire (honest Pros/Cons + who should buy), Action (clear verified deal CTA + 2 short FAQs)."
+                : "Follow clean SEO review HTML with <h2> sections, concise paragraphs, Pros/Cons, and clear CTA.";
+
+        String currentBody = post.content != null ? post.content : "";
+        if (currentBody.length() > 9000) currentBody = currentBody.substring(0, 9000);
+
+        String systemPrompt = "You are a senior affiliate editorial rewriter. Return ONLY valid JSON with keys: "
+                + "{\"title\": string, \"excerpt\": string, \"contentHtml\": string}. "
+                + "Keep all existing internal/affiliate links (/store/, /go/, /r/) and images intact. "
+                + structureGuide
+                + (kbContext.isBlank() ? "" : "\n\n" + kbContext);
+
+        String userPrompt = "Rewrite this article based on the editor's feedback.\n"
+                + "EDITOR FEEDBACK: " + (feedback.isBlank() ? "Make it tighter, more persuasive, remove fluff, keep AIDA structure." : feedback) + "\n\n"
+                + "CURRENT TITLE: " + (post.title != null ? post.title : "") + "\n"
+                + "CURRENT EXCERPT: " + (post.excerpt != null ? post.excerpt : "") + "\n"
+                + "CURRENT HTML:\n" + currentBody;
+
+        ChatResponse chatResp = chat(userEmail, new ChatRequest(
+                null, null, null, userPrompt, "editorial", systemPrompt, false, "chat", "auto",
+                null, null, null, null, null, false, null
+        ));
+
+        String raw = chatResp.reply() != null ? chatResp.reply().trim() : "";
+        String newTitle = post.title;
+        String newExcerpt = post.excerpt;
+        String newContent = raw;
+        try {
+            int firstBrace = raw.indexOf('{');
+            int lastBrace = raw.lastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace) {
+                JsonNode parsed = objectMapper.readTree(raw.substring(firstBrace, lastBrace + 1));
+                if (parsed.hasNonNull("title") && !parsed.get("title").asText("").isBlank()) {
+                    newTitle = parsed.get("title").asText().trim();
+                }
+                if (parsed.hasNonNull("excerpt") && !parsed.get("excerpt").asText("").isBlank()) {
+                    newExcerpt = parsed.get("excerpt").asText().trim();
+                }
+                if (parsed.hasNonNull("contentHtml") && !parsed.get("contentHtml").asText("").isBlank()) {
+                    newContent = parsed.get("contentHtml").asText().trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (applyToPost) {
+            post.title = newTitle;
+            post.excerpt = newExcerpt;
+            post.content = newContent;
+        }
+        if (!feedback.isBlank()) {
+            AiFeedbackLogEntity fb = new AiFeedbackLogEntity();
+            fb.targetType = "POST";
+            fb.targetId = post.id;
+            fb.rating = (short) -1;
+            fb.reasonCode = "REWRITE_FEEDBACK";
+            fb.comment = feedback;
+            fb.promotedRule = saveAsRule ? feedback : null;
+            knowledgeService.recordFeedback(fb, userEmail);
+        }
+
+        Map<String, Object> qg = qualityGateService.evaluatePost(newTitle, newContent, knowledgeService.getCachedPromptSettings());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("postId", post.id);
+        out.put("title", newTitle);
+        out.put("excerpt", newExcerpt);
+        out.put("content", newContent);
+        out.put("applied", applyToPost);
+        out.put("qualityGate", qg);
+        out.put("model", chatResp.model());
+        out.put("creditsCharged", chatResp.creditsCharged());
+        return out;
+    }
+
     public Map<String, Object> triggerAutoPublish() {
         return Map.of("status", "TRIGGERED", "message", "Auto-publish sweep executed.", "timestamp", Instant.now().toString());
     }
@@ -414,20 +521,44 @@ public class AiAdminService {
         List<AgentArtifactDto> generatedArtifacts = new ArrayList<>();
         List<Map<String, Object>> toolDefs = new ArrayList<>();
         if (coworkMode) toolDefs.addAll(buildCoworkToolDefinitions());
-        if (webSearchMode) toolDefs.addAll(buildWebSearchToolDefinitions());
+        if (webSearchMode) {
+            for (Map<String, Object> t : buildWebSearchToolDefinitions()) {
+                Object fnObj = t.get("function");
+                String fnName = fnObj instanceof Map<?, ?> m ? String.valueOf(m.get("name")) : "";
+                boolean dup = toolDefs.stream().anyMatch(x -> x.get("function") instanceof Map<?, ?> xm && fnName.equals(xm.get("name")));
+                if (!dup) toolDefs.add(t);
+            }
+        }
+        String lowerUserMsg = req.message() != null ? req.message().toLowerCase() : "";
+        boolean creativeCanvasHint = !coworkMode && (
+                lowerUserMsg.contains("video") || lowerUserMsg.contains("reel") || lowerUserMsg.contains("tiktok")
+                || lowerUserMsg.contains("clip") || lowerUserMsg.contains("tạo ảnh") || lowerUserMsg.contains("vẽ ảnh")
+                || lowerUserMsg.contains("poster") || lowerUserMsg.contains("banner")
+        );
+        if (creativeCanvasHint) {
+            for (Map<String, Object> t : buildWebSearchToolDefinitions()) {
+                Object fnObj = t.get("function");
+                String fnName = fnObj instanceof Map<?, ?> m ? String.valueOf(m.get("name")) : "";
+                if ("generate_canvas_video".equals(fnName) || "generate_image".equals(fnName)) {
+                    boolean dup = toolDefs.stream().anyMatch(x -> x.get("function") instanceof Map<?, ?> xm && fnName.equals(xm.get("name")));
+                    if (!dup) toolDefs.add(t);
+                }
+            }
+        }
+        boolean effectiveToolsActive = toolsActive || creativeCanvasHint;
 
         long start = System.currentTimeMillis();
         try {
             String reply = "";
             String resolvedModel = requestedModel;
             int totalCreditsCharged = 0;
-            int maxRounds = toolsActive ? 4 : 1;
+            int maxRounds = effectiveToolsActive ? 4 : 1;
 
             for (int round = 0; round < maxRounds; round++) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("model", requestedModel);
                 payload.put("messages", messages);
-                if (toolsActive && !toolDefs.isEmpty()) {
+                if (effectiveToolsActive && !toolDefs.isEmpty()) {
                     payload.put("tools", toolDefs);
                     payload.put("tool_choice", "auto");
                 }
@@ -465,7 +596,7 @@ public class AiAdminService {
                 JsonNode assistantNode = root.path("choices").path(0).path("message");
                 JsonNode toolCallsNode = assistantNode.path("tool_calls");
 
-                if (toolsActive && toolCallsNode.isArray() && !toolCallsNode.isEmpty() && round < maxRounds - 1) {
+                if (effectiveToolsActive && toolCallsNode.isArray() && !toolCallsNode.isEmpty() && round < maxRounds - 1) {
                     Map<String, Object> assistantToolMsg = new LinkedHashMap<>();
                     assistantToolMsg.put("role", "assistant");
                     assistantToolMsg.put("content", assistantNode.path("content").isTextual() ? assistantNode.path("content").asText() : null);
@@ -490,6 +621,12 @@ public class AiAdminService {
 
                 reply = assistantNode.path("content").asText("");
                 break;
+            }
+            // Guarantee inline Video Canvas Studio renders directly in chat whenever generate_canvas_video ran
+            for (AgentArtifactDto art : generatedArtifacts) {
+                if ("VIDEO_CANVAS".equals(art.type()) && art.subtitle() != null && !reply.contains("```video-canvas")) {
+                    reply = (reply == null ? "" : reply.trim()) + "\n\n```video-canvas\n" + art.subtitle() + "\n```";
+                }
             }
 
             long latency = System.currentTimeMillis() - start;
@@ -665,11 +802,151 @@ public class AiAdminService {
                         "required", List.of("topic")
                 )
         ));
+        tools.add(toolSpec(
+                "generate_image",
+                "Generate a real high-resolution AI image using Core Hub IMAGE model (stored permanently on MinIO) and display it in the Visual Canvas. Use this whenever the user asks to create/draw/design a photo, banner, ad poster, or illustration instead of outputting raw SVG code.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "prompt", Map.of("type", "string", "description", "Detailed visual description of the image to generate"),
+                                "aspectRatio", Map.of("type", "string", "description", "1:1 (square), 3:2 (landscape), or 2:3 (portrait)"),
+                                "style", Map.of("type", "string", "description", "EDITORIAL, STUDIO, BANNER, MINIMAL, or AD_DESIGN"),
+                                "overlayText", Map.of("type", "string", "description", "Optional short headline/badge text to render on image (leave empty for clean photo)")
+                        ),
+                        "required", List.of("prompt")
+                )
+        ));
+        tools.add(toolSpec(
+                "navigate_admin_page",
+                "Open or jump the admin user to a specific CMS page/module when they ask to open, go to, or perform work in another tab/module (e.g., posts, stores, offers, social, tracking, ai_automation, knowledge, media, settings, users, roles).",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "section", Map.of("type", "string", "description", "Target section key: dashboard, posts, stores, offers, social, tracking, ai_automation, knowledge, media, settings, users, roles, guide"),
+                                "reason", Map.of("type", "string", "description", "Short label explaining what to do on that page")
+                        ),
+                        "required", List.of("section")
+                )
+        ));
+        tools.add(toolSpec(
+                "save_knowledge_doc",
+                "Save a permanent brand voice guideline, editorial rule, or niche fact into this site's AI Knowledge Base so future AI articles and social captions automatically follow it.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "title", Map.of("type", "string", "description", "Short rule/document title"),
+                                "docType", Map.of("type", "string", "description", "BRAND_VOICE, EDITORIAL_POLICY, NICHE_FACT, WINNING_EXAMPLE, or PRODUCT_GUIDE"),
+                                "content", Map.of("type", "string", "description", "Full guideline or factual content"),
+                                "isPinned", Map.of("type", "boolean", "description", "Pin to always include in every AI prompt")
+                        ),
+                        "required", List.of("title", "content")
+                )
+        ));
+        tools.add(toolSpec(
+                "create_redirect_link",
+                "Create a clean Smart Bridge /r/{slug} redirect link for an affiliate URL so it can be shared safely on Facebook, Instagram, Threads, or Ads.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "slug", Map.of("type", "string", "description", "Short clean URL slug (e.g. bulletproof-deal)"),
+                                "targetUrl", Map.of("type", "string", "description", "Destination affiliate or partner URL"),
+                                "note", Map.of("type", "string", "description", "Optional campaign note")
+                        ),
+                        "required", List.of("slug", "targetUrl")
+                )
+        ));
+        tools.add(toolSpec(
+                "launch_ai_automation_job",
+                "Launch an automated AI Brand Review & Offer research job in the AI Automation Queue for a brand name and affiliate URL.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "storeName", Map.of("type", "string", "description", "Brand or store name"),
+                                "affiliateUrl", Map.of("type", "string", "description", "Official or affiliate website URL"),
+                                "targetKeyword", Map.of("type", "string", "description", "Primary SEO keyword (e.g. brand review)"),
+                                "publishMode", Map.of("type", "string", "description", "DRAFT (default), AUTO_PUBLISH, or AUTO_PUBLISH_AND_SOCIAL")
+                        ),
+                        "required", List.of("storeName", "affiliateUrl")
+                )
+        ));
+        tools.add(toolSpec(
+                "generate_canvas_video",
+                "Create a real playable & downloadable animated promo/review video rendered directly in the browser HTML5 Video Canvas Studio (0 Credit, 9:16 Reels/TikTok, 1:1 Square, or 16:9 YouTube). ALWAYS call this tool whenever the user asks to create/make a video, reel, short, or TikTok. Provide 3 to 5 punchy storyboard scenes.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "title", Map.of("type", "string", "description", "Short video title"),
+                                "brandName", Map.of("type", "string", "description", "Brand or site name shown on top bar"),
+                                "aspectRatio", Map.of("type", "string", "description", "9:16 (Reels/TikTok/Shorts), 1:1 (Square), or 16:9 (Landscape)"),
+                                "accentColor", Map.of("type", "string", "description", "Hex accent color e.g. #EA580C or #10B981"),
+                                "ctaText", Map.of("type", "string", "description", "Ending Call-To-Action button text"),
+                                "scenes", Map.of(
+                                        "type", "array",
+                                        "description", "3 to 5 storyboard scenes",
+                                        "items", Map.of(
+                                                "type", "object",
+                                                "properties", Map.of(
+                                                        "badge", Map.of("type", "string", "description", "Short uppercase pill label e.g. HOOK, PROS, DEAL"),
+                                                        "headline", Map.of("type", "string", "description", "Punchy headline (4-10 words)"),
+                                                        "subtext", Map.of("type", "string", "description", "Supporting 1-2 line caption"),
+                                                        "durationSec", Map.of("type", "number", "description", "Scene duration in seconds (2-6)"),
+                                                        "imageUrl", Map.of("type", "string", "description", "Optional product/background image URL")
+                                                ),
+                                                "required", List.of("headline")
+                                        )
+                                )
+                        ),
+                        "required", List.of("title", "scenes")
+                )
+        ));
         return tools;
     }
 
     private List<Map<String, Object>> buildWebSearchToolDefinitions() {
         List<Map<String, Object>> tools = new ArrayList<>();
+        tools.add(toolSpec(
+                "generate_canvas_video",
+                "Create a real playable & downloadable animated promo/review video rendered directly in the browser HTML5 Video Canvas Studio (9:16 Reels/TikTok, 1:1, or 16:9). ALWAYS use this when the user asks to make a video.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "title", Map.of("type", "string", "description", "Short video title"),
+                                "brandName", Map.of("type", "string", "description", "Brand or site name"),
+                                "aspectRatio", Map.of("type", "string", "description", "9:16, 1:1, or 16:9"),
+                                "accentColor", Map.of("type", "string", "description", "Hex accent color e.g. #EA580C"),
+                                "ctaText", Map.of("type", "string", "description", "Ending CTA text"),
+                                "scenes", Map.of(
+                                        "type", "array",
+                                        "items", Map.of(
+                                                "type", "object",
+                                                "properties", Map.of(
+                                                        "badge", Map.of("type", "string"),
+                                                        "headline", Map.of("type", "string"),
+                                                        "subtext", Map.of("type", "string"),
+                                                        "durationSec", Map.of("type", "number"),
+                                                        "imageUrl", Map.of("type", "string")
+                                                ),
+                                                "required", List.of("headline")
+                                        )
+                                )
+                        ),
+                        "required", List.of("title", "scenes")
+                )
+        ));
+        tools.add(toolSpec(
+                "generate_image",
+                "Generate a real high-resolution AI image using Core Hub IMAGE model (stored permanently on MinIO) and display it in the Visual Canvas.",
+                Map.of(
+                        "type", "object",
+                        "properties", Map.of(
+                                "prompt", Map.of("type", "string", "description", "Detailed visual description"),
+                                "aspectRatio", Map.of("type", "string", "description", "1:1, 3:2, or 2:3"),
+                                "style", Map.of("type", "string", "description", "EDITORIAL, STUDIO, BANNER, MINIMAL, or AD_DESIGN"),
+                                "overlayText", Map.of("type", "string", "description", "Optional short headline text")
+                        ),
+                        "required", List.of("prompt")
+                )
+        ));
         tools.add(toolSpec(
                 "search_web_live",
                 "Search the live Internet in real time (via SearXNG / DuckDuckGo) to find current product prices, specs, 2026 reviews, competitor comparisons, coupons, and breaking news. Returns top 6 results with title, URL, and snippet.",
@@ -1259,8 +1536,23 @@ public class AiAdminService {
                         yield objectMapper.writeValueAsString(Map.of("ok", false, "error", "Query is required"));
                     }
                     List<Map<String, String>> results = runLiveWebSearch(query);
+                    for (int i = 0; i < Math.min(5, results.size()); i++) {
+                        Map<String, String> r = results.get(i);
+                        String rUrl = r.getOrDefault("url", "");
+                        if (!rUrl.isBlank()) {
+                            artifacts.add(new AgentArtifactDto(
+                                    "WEB_SOURCE",
+                                    null,
+                                    r.getOrDefault("title", rUrl),
+                                    r.getOrDefault("snippet", ""),
+                                    "CITED",
+                                    null,
+                                    rUrl
+                            ));
+                        }
+                    }
                     steps.add(new AgentStepDto(fnName, "Tìm kiếm Internet: \"" + query + "\"", "done",
-                            "Tìm thấy " + results.size() + " kết quả mới nhất từ Web"));
+                            "Tìm thấy " + results.size() + " nguồn dẫn chứng mới nhất từ Web"));
                     yield objectMapper.writeValueAsString(Map.of("ok", true, "query", query, "results", results));
                 }
 
@@ -1270,9 +1562,147 @@ public class AiAdminService {
                         yield objectMapper.writeValueAsString(Map.of("ok", false, "error", "Invalid URL"));
                     }
                     String extracted = fetchCleanWebpageText(url);
+                    artifacts.add(new AgentArtifactDto("WEB_SOURCE", null, "Nguồn đã đọc chi tiết", url, "FETCHED", null, url));
                     steps.add(new AgentStepDto(fnName, "Đọc nội dung trang web", "done",
                             "Đã trích xuất " + extracted.length() + " ký tự từ " + url));
                     yield objectMapper.writeValueAsString(Map.of("ok", true, "url", url, "content", extracted));
+                }
+
+                case "generate_canvas_video" -> {
+                    String title = args.path("title").asText("AI Promo Video").trim();
+                    String brandName = args.path("brandName").asText(siteSlug != null ? siteSlug.toUpperCase() : "HeyGoodly").trim();
+                    String ratio = args.path("aspectRatio").asText("9:16").trim();
+                    String accentColor = args.path("accentColor").asText("#EA580C").trim();
+                    String ctaText = args.path("ctaText").asText("CHECK VERIFIED DEAL →").trim();
+                    List<Map<String, Object>> scenes = new ArrayList<>();
+                    if (args.has("scenes") && args.get("scenes").isArray()) {
+                        for (JsonNode sc : args.get("scenes")) {
+                            Map<String, Object> sm = new LinkedHashMap<>();
+                            sm.put("badge", sc.path("badge").asText(""));
+                            sm.put("headline", sc.path("headline").asText(""));
+                            sm.put("subtext", sc.path("subtext").asText(""));
+                            sm.put("durationSec", sc.path("durationSec").asDouble(3.0));
+                            if (sc.hasNonNull("imageUrl") && !sc.path("imageUrl").asText("").isBlank()) {
+                                sm.put("imageUrl", sc.path("imageUrl").asText("").trim());
+                            }
+                            scenes.add(sm);
+                        }
+                    }
+                    if (scenes.isEmpty()) {
+                        scenes.add(Map.of("badge", "HIGHLIGHT", "headline", title, "subtext", ctaText, "durationSec", 3));
+                    }
+                    Map<String, Object> spec = new LinkedHashMap<>();
+                    spec.put("title", title);
+                    spec.put("brandName", brandName);
+                    spec.put("aspectRatio", ratio);
+                    spec.put("accentColor", accentColor);
+                    spec.put("ctaText", ctaText);
+                    spec.put("scenes", scenes);
+                    String specJson = objectMapper.writeValueAsString(spec);
+                    artifacts.add(new AgentArtifactDto(
+                            "VIDEO_CANVAS",
+                            null,
+                            title,
+                            specJson,
+                            "READY",
+                            null,
+                            null
+                    ));
+                    steps.add(new AgentStepDto(fnName, "Tạo Video trên HTML5 Canvas (" + ratio + ")", "done",
+                            scenes.size() + " cảnh hoạt họa sẵn sàng phát & xuất file .webm"));
+                    yield objectMapper.writeValueAsString(Map.of(
+                            "ok", true,
+                            "instruction", "Video Canvas is ready! Also include this exact ```video-canvas fenced JSON block in your final reply so the interactive Video Canvas Studio renders directly in chat.",
+                            "videoCanvasSpec", spec
+                    ));
+                }
+
+                case "generate_image" -> {
+                    String imgPrompt = args.path("prompt").asText("").trim();
+                    String ratio = args.path("aspectRatio").asText("1:1").trim();
+                    String style = args.path("style").asText("EDITORIAL").trim();
+                    String overlayText = args.path("overlayText").asText("").trim();
+                    AiImageService.GenerateImageResponse imgRes = aiImageService.generateAndStoreImage(
+                            new AiImageService.GenerateImageRequest(imgPrompt, ratio, style, "NATURAL", overlayText, "CHAT_CANVAS")
+                    );
+                    artifacts.add(new AgentArtifactDto(
+                            "IMAGE",
+                            null,
+                            "Ảnh AI (" + ratio + " · " + style + ")",
+                            imgPrompt.length() > 90 ? imgPrompt.substring(0, 90) + "..." : imgPrompt,
+                            "GENERATED",
+                            null,
+                            imgRes.imageUrl()
+                    ));
+                    steps.add(new AgentStepDto(fnName, "Tạo ảnh AI (Core Hub IMAGE)", "done",
+                            "Đã tạo & lưu MinIO (" + imgRes.dimensions() + ", " + imgRes.creditsCharged() + " cr)"));
+                    yield objectMapper.writeValueAsString(Map.of(
+                            "ok", true,
+                            "imageUrl", imgRes.imageUrl(),
+                            "dimensions", imgRes.dimensions(),
+                            "creditsCharged", imgRes.creditsCharged()
+                    ));
+                }
+
+                case "navigate_admin_page" -> {
+                    String section = args.path("section").asText("dashboard").trim().toLowerCase();
+                    String reason = args.path("reason").asText("Mở trang quản trị").trim();
+                    String path = switch (section) {
+                        case "posts", "articles", "reviews" -> "/admin/posts";
+                        case "stores", "brands" -> "/admin/stores";
+                        case "offers", "coupons", "deals" -> "/admin/offers";
+                        case "social", "postiz" -> "/admin/social";
+                        case "tracking", "pixels", "postback" -> "/admin/tracking";
+                        case "ai_automation", "automation", "knowledge" -> "/admin/ai-automation";
+                        case "media", "images" -> "/admin/media";
+                        case "settings" -> "/admin/settings";
+                        case "users" -> "/admin/users";
+                        case "roles" -> "/admin/roles";
+                        case "guide" -> "/admin/guide";
+                        default -> "/admin";
+                    };
+                    artifacts.add(new AgentArtifactDto("NAVIGATE", null, "Mở mục: " + section.toUpperCase(), reason, "ACTION", path, null));
+                    steps.add(new AgentStepDto(fnName, "Điều hướng tới " + path, "done", reason));
+                    yield objectMapper.writeValueAsString(Map.of("ok", true, "path", path, "reason", reason));
+                }
+
+                case "save_knowledge_doc" -> {
+                    AiKnowledgeDocEntity doc = new AiKnowledgeDocEntity();
+                    doc.title = args.path("title").asText("AI Rule").trim();
+                    doc.docType = args.path("docType").asText("EDITORIAL_POLICY").trim().toUpperCase();
+                    doc.content = args.path("content").asText("").trim();
+                    doc.isPinned = args.path("isPinned").asBoolean(false);
+                    doc.isActive = true;
+                    AiKnowledgeDocEntity saved = knowledgeService.saveDoc(doc, "cowork");
+                    artifacts.add(new AgentArtifactDto("KNOWLEDGE", saved.id, saved.title, saved.docType, "SAVED", "/admin/ai-automation", null));
+                    steps.add(new AgentStepDto(fnName, "Lưu vào Kho Kiến Thức AI", "done", "Đã lưu tài liệu #" + saved.id));
+                    yield objectMapper.writeValueAsString(Map.of("ok", true, "id", saved.id, "title", saved.title));
+                }
+
+                case "create_redirect_link" -> {
+                    String slug = args.path("slug").asText("").trim();
+                    String targetUrl = args.path("targetUrl").asText("").trim();
+                    String note = args.path("note").asText("Created by Cowork Pro").trim();
+                    var created = redirectLinkService.createLink(new AdsRedirectLinkService.CreateRedirectLinkRequest(
+                            targetUrl, slug, slug, "DIRECT", "WEB", "cowork", note, null, null
+                    ));
+                    artifacts.add(new AgentArtifactDto("REDIRECT_LINK", null, "/r/" + created.slug(), targetUrl, "ACTIVE", "/admin/tracking", "/r/" + created.slug()));
+                    steps.add(new AgentStepDto(fnName, "Tạo link rút gọn /r/" + created.slug(), "done", targetUrl));
+                    yield objectMapper.writeValueAsString(Map.of("ok", true, "id", created.id(), "slug", created.slug(), "shortPath", "/r/" + created.slug()));
+                }
+
+                case "launch_ai_automation_job" -> {
+                    String storeName = args.path("storeName").asText("").trim();
+                    String affUrl = args.path("affiliateUrl").asText("").trim();
+                    String kw = args.path("targetKeyword").asText("").trim();
+                    String pubMode = args.path("publishMode").asText("DRAFT").trim().toUpperCase();
+                    var job = aiAutomationService.launchBrand(new AiAutomationService.BrandLaunchRequest(
+                            storeName, affUrl, kw, 3, 2, null, false, pubMode, "DRAFT",
+                            null, false, 1, "AIDA_CONCISE", true, null, null, null, null, null
+                    ), "COWORK");
+                    artifacts.add(new AgentArtifactDto("AI_JOB", job.id, "AI Job #" + job.id + " — " + storeName, "Status: " + job.status, job.status, "/admin/ai-automation", null));
+                    steps.add(new AgentStepDto(fnName, "Khởi chạy AI Automation Job #" + job.id, "done", storeName + " (" + pubMode + ")"));
+                    yield objectMapper.writeValueAsString(Map.of("ok", true, "jobId", job.id, "status", job.status));
                 }
 
                 default -> {
@@ -1354,8 +1784,8 @@ public class AiAdminService {
           .append("\n\nBẢN ĐỒ TOÀN BỘ 20 MODULE HỆ THỐNG CMS ").append(brand).append(" (Khách hỏi bất kỳ tính năng nào phải trả lời chính xác từng bước, đúng tên menu & đường dẫn — không bao giờ trả lời 'không biết'):\n")
           .append("1. **Bảng điều khiển** (`/admin/dashboard`): KPI tổng quan, biểu đồ Click/Chuyển đổi theo ngày, nguồn traffic & thiết bị.\n")
           .append("2. **Trợ lý AI — Chat AI & Cowork Pro** (`/admin/ai-chat`): Tab `Chat AI` (5 vai trò biên tập, hỏi đáp, dịch thuật); Tab `Cowork Pro` (Website DNA + 15 công cụ thao tác thật DB, chấm điểm web /100, tìm rò rỉ doanh thu, soi sâu Brand, tạo bài nháp, tự sửa SEO, xuất bản 1-click, dọn coupon hết hạn, lên lịch Social). Gõ `/` để tìm 19 lệnh nhanh (có `/help`), dán ảnh `Ctrl+V`/`Cmd+V` hoặc đính kèm file CSV/TXT, chọn ngôn ngữ đầu ra `🌐 Auto | VI | EN`.\n")
-          .append("3. **AI Viết bài & Ví Credit** (`/admin/ai-automation`): Tab 1 viết 1 Brand (mới/có sẵn), Xào Tin Mỹ 1 URL, Chạy Hàng Loạt Excel/CSV/Google Sheet (Google Sheet cần bật Anyone with the link → Viewer; tự gom nhiều Offer cùng Brand); có hộp tích **Tự động tạo bài Social luôn** (1/2/3/5 bài/Review, hẹn lịch tự động chống trùng giờ). Tab 2 theo dõi Hàng đợi & Lỗi. Tab 3 Ví Credit dùng chung & Nạp gói QR/chuyển khoản. Tab 4 Cài đặt giọng văn (ChatGPT/Claude) & số ảnh/bài.\n")
-          .append("4. **Mạng Xã Hội — Postiz Hub** (`/admin/social`): Tab 1 chọn Brand + Review + kho ảnh MinIO/Stock + AI Viết Nháp 4 Nền Tảng; hàng 2 xem trước 4 điện thoại thật (FB, IG, Threads, TikTok) đúng theo kênh Postiz đang bật; 3 chế độ `Đăng ngay | Hẹn lịch tự động (chống trùng ±30 phút tự đẩy ngày hôm sau) | Lưu nháp`. Tab 2 xem Lịch đăng dạng **Danh sách** hoặc **Timeline** gom theo ngày & nút Repost Evergreen. Tab 3 kết nối/đồng bộ kênh Postiz.\n")
+          .append("3. **Tạo & Đăng bài (Web · MXH)** (`/admin/ai-automation`): Tab 1 **Viết bài Website (SEO)** (viết 1 Brand mới/có sẵn hoặc Chạy Hàng Loạt Excel/CSV/Google Sheet; có công tắc **Tự động tạo bài MXH đi kèm** để tự sinh 1/2/3/5 bài Social chống trùng giờ). Tab 2 **Soạn & Đăng Mạng Xã Hội** (soạn bài riêng FB/IG/Threads/TikTok kèm Preview điện thoại & Poster/Video).\n")
+          .append("4. **Duyệt bài, Lịch đăng & Kết nối MXH** (`/admin/schedule`, `/admin/channels`, `/admin/credits`): `/admin/schedule` duyệt bài Web AI & xem Lịch đăng MXH dạng Danh sách/Timeline toàn màn hình + Repost Evergreen; `/admin/channels` kết nối trực tiếp 4 nền tảng cốt lõi (Facebook, Instagram, Threads, TikTok) theo 2 chế độ an toàn (Không BM / Có BM), cài Khung giờ vàng & bật Auto-Comment; `/admin/credits` quản lý Ví Credit (VietQR/USDT), Giọng Văn & Kho Kiến Thức AI riêng của site.\n")
           .append("5. **Quảng cáo, Meta CAPI / TikTok EAPI & Link Redirect** (`/admin/tracking`): Tab 1 KPI Clicks 24h, Đơn hàng Postback, Hoa hồng Approved, CAPI gửi/lỗi & nút Retry. Tab 2 thêm Meta Pixel ID + CAPI Token / TikTok Pixel + EAPI Token + nút Test CAPI (**lưu ý xóa trống Test Event Code khi chạy Ads thật**). Tab 3 tạo Link Redirect A/B Test: **Luồng A** Smart Bridge 0.3s `/r/{slug}` (nạp Browser Pixel `_fbp` + CAPI + Postback, EMQ cao) hoặc 302 Fast `/go/{slug}`, song song **Luồng B** trang Store `/stores/{slug}`. Luôn dùng sự kiện chuẩn `Purchase` mặc định (lọc theo Brand bằng Custom Conversion `/r/ten-brand`). Tab 4 copy Postback URL (Impact/CJ/ShareASale) & `track.js` cho Webcake/LadiPage.\n")
           .append("6. **Danh bạ Thương hiệu (Stores)** (`/admin/stores`): Tạo/sửa Brand, logo, mô tả SEO, đánh giá sao và **Affiliate Website URL** (bắt buộc để `/r/{slug}` & `/go/{slug}` chuyển hướng đúng).\n")
           .append("7. **Mã giảm giá & Ưu đãi (Offers)** (`/admin/offers`): Thêm mã giảm giá, mức giảm, link affiliate riêng, đánh dấu Verified/Exclusive, đặt ngày hết hạn (`expireAt`).\n")

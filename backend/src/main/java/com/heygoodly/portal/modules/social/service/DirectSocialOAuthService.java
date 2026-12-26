@@ -1,11 +1,14 @@
 package com.heygoodly.portal.modules.social.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.social.config.SocialApiProperties;
 import com.heygoodly.portal.modules.social.entity.SocialChannelEntity;
 import com.heygoodly.portal.modules.social.entity.SocialConnectionEntity;
+import com.heygoodly.portal.modules.social.enums.SocialChannelStatus;
 import com.heygoodly.portal.modules.social.repository.SocialChannelRepository;
 import com.heygoodly.portal.modules.social.repository.SocialConnectionRepository;
 import io.quarkus.runtime.annotations.RegisterForReflection;
@@ -29,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -102,7 +106,7 @@ public class DirectSocialOAuthService {
         this.channelRepo = channelRepo;
         this.apiProps = apiProps;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12)).build();
+        this.httpClient = SharedHttpClient.defaultClient();
     }
 
     public Map<String, Object> buildOAuthUrl(String directAppId, String siteOrigin) {
@@ -137,6 +141,7 @@ public class DirectSocialOAuthService {
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
                     + "&scope=" + enc(scopes)
+                    + "&force_reauth=true"
                     + "&state=" + enc(state);
         } else if ("threads".equals(platform)) {
             String scopes = "threads_basic,threads_content_publish,threads_manage_replies,threads_read_replies,threads_manage_insights";
@@ -145,6 +150,7 @@ public class DirectSocialOAuthService {
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
                     + "&scope=" + enc(scopes)
+                    + "&force_reauth=true"
                     + "&state=" + enc(state);
         } else if ("tiktok".equals(platform)) {
             String scopes = "user.info.basic,video.list,video.publish,video.upload";
@@ -153,6 +159,7 @@ public class DirectSocialOAuthService {
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
                     + "&scope=" + enc(scopes)
+                    + "&disable_auto_auth=1"
                     + "&state=" + enc(state);
         } else if ("x".equals(platform)) {
             String scopes = "tweet.read tweet.write users.read media.write offline.access";
@@ -194,14 +201,16 @@ public class DirectSocialOAuthService {
     public String handleOAuthCallbackHtml(String platform, String code, String state, String error, String errorDesc) {
         if (error != null && !error.isBlank()) {
             String msg = (errorDesc != null && !errorDesc.isBlank()) ? errorDesc : error;
-            return buildPopupResultHtml(false, null, "Facebook/Instagram từ chối kết nối: " + msg);
+            return buildPopupResultHtml(false, null, translateSocialError(platform, msg));
         }
         if (code == null || code.isBlank() || state == null || state.isBlank()) {
-            return buildPopupResultHtml(false, null, "Thiếu mã xác thực (code/state) từ Meta.");
+            return buildPopupResultHtml(false, null,
+                    "[Nguyên nhân] Thiếu mã xác thực (code/state) trả về từ Meta.\n[Cách khắc phục] Đóng cửa sổ này, kiểm tra lại Redirect URI đã dán đúng trong App Meta rồi bấm Kết nối lại.");
         }
         OAuthStateEntry entry = stateStore.remove(state);
         if (entry == null || entry.expiresAt().isBefore(Instant.now())) {
-            return buildPopupResultHtml(false, null, "Phiên kết nối đã hết hạn. Vui lòng đóng cửa sổ và thử lại.");
+            return buildPopupResultHtml(false, null,
+                    "[Nguyên nhân] Phiên kết nối OAuth đã hết hạn (quá 10 phút) hoặc đã được dùng trước đó.\n[Cách khắc phục] Đóng cửa sổ này và bấm nút Kết nối lại từ đầu.");
         }
 
         DirectSocialAppService.StoredDirectApp app = appService.findById(entry.directAppId()).orElse(null);
@@ -228,7 +237,7 @@ public class DirectSocialOAuthService {
 
             if (accounts.isEmpty()) {
                 return buildPopupResultHtml(false, null,
-                        "Không tìm thấy Fanpage hoặc tài khoản Instagram nào. Hãy đảm bảo nick Facebook của bạn là Admin Fanpage và đã tích chọn Page khi cấp quyền.");
+                        "[Nguyên nhân] Không tìm thấy Fanpage hoặc tài khoản Instagram nào được cấp quyền.\n[Cách khắc phục] Đảm bảo nick Facebook của bạn có Toàn quyền kiểm soát Fanpage và đã tích chọn đúng Fanpage ở hộp thoại xác thực của Meta.");
             }
 
             String sessionId = "ps_" + UUID.randomUUID().toString().replace("-", "");
@@ -236,7 +245,7 @@ public class DirectSocialOAuthService {
             return buildPopupResultHtml(true, sessionId, "Đã tìm thấy " + accounts.size() + " kênh!");
         } catch (Exception e) {
             LOG.warnf("Direct OAuth callback failed for %s: %s", entry.platform(), e.getMessage());
-            return buildPopupResultHtml(false, null, "Lỗi xác thực Meta API: " + e.getMessage());
+            return buildPopupResultHtml(false, null, translateSocialError(entry.platform(), e.getMessage()));
         }
     }
 
@@ -275,7 +284,7 @@ public class DirectSocialOAuthService {
             ch.name = acc.name();
             ch.handle = acc.handle();
             ch.avatarUrl = acc.avatarUrl();
-            ch.status = "ACTIVE";
+            ch.status = SocialChannelStatus.ACTIVE.name();
             ch.active = true;
 
             Map<String, Object> settings = ch.platformSettings != null
@@ -309,31 +318,28 @@ public class DirectSocialOAuthService {
      */
     @Transactional
     public List<SocialChannelEntity> connectInstagramByToken(String directAppId, String rawToken, String igAccountIdHint) {
+        return connectInstagramByToken(directAppId, rawToken, igAccountIdHint, null, null);
+    }
+
+    @Transactional
+    public List<SocialChannelEntity> connectInstagramByToken(
+            String directAppId,
+            String rawToken,
+            String igAccountIdHint,
+            String connectionMode,
+            String bmLabel
+    ) {
         if (rawToken == null || rawToken.isBlank()) {
             throw new AppException(Response.Status.BAD_REQUEST, "TOKEN_REQUIRED", "Vui lòng dán Mã truy cập (Access Token) Instagram.");
         }
         String token = rawToken.trim();
+        boolean isIgStandaloneToken = token.startsWith("IGAA") || token.startsWith("IGQ");
         List<PendingAccountInternal> discovered = new ArrayList<>();
 
         try {
-            // 1. Try direct IG Account ID if user pasted it
-            if (igAccountIdHint != null && !igAccountIdHint.isBlank()) {
-                String id = igAccountIdHint.trim();
-                JsonNode ig = getJson(apiProps.fbGraphVersioned() + "/" + enc(id)
-                        + "?fields=" + enc("id,username,name,profile_picture_url") + "&access_token=" + enc(token));
-                String resolvedId = ig.path("id").asText("");
-                if (!resolvedId.isBlank()) {
-                    String uname = ig.path("username").asText("");
-                    String name = ig.path("name").asText(uname.isBlank() ? "Instagram " + resolvedId : uname);
-                    discovered.add(new PendingAccountInternal(
-                            resolvedId, "instagram", name, uname.isBlank() ? null : "@" + uname,
-                            ig.path("profile_picture_url").asText(null), token, null, false
-                    ));
-                }
-            }
-
-            // 2. Try graph.instagram.com/me (IGAA... tokens)
-            if (discovered.isEmpty()) {
+            String lastErr = null;
+            // 1. If token is an IG Standalone token (IGAA.../IGQ...), always verify via graph.instagram.com/me first
+            if (isIgStandaloneToken) {
                 try {
                     JsonNode me = getJson(apiProps.igGraphVersioned() + "/me?fields="
                             + enc("id,user_id,username,name,profile_picture_url") + "&access_token=" + enc(token));
@@ -346,11 +352,51 @@ public class DirectSocialOAuthService {
                                 me.path("profile_picture_url").asText(null), token, null, true
                         ));
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    lastErr = ex.getMessage();
                 }
             }
 
-            // 3. Try graph.facebook.com debug_token granular_scopes (SUAT Unified Login tokens EAA...)
+            // 2. Try direct IG Account ID via graph.facebook.com if user pasted it (for EAA... tokens)
+            if (discovered.isEmpty() && !isIgStandaloneToken && igAccountIdHint != null && !igAccountIdHint.isBlank()) {
+                try {
+                    String id = igAccountIdHint.trim();
+                    JsonNode ig = getJson(apiProps.fbGraphVersioned() + "/" + enc(id)
+                            + "?fields=" + enc("id,username,name,profile_picture_url") + "&access_token=" + enc(token));
+                    String resolvedId = ig.path("id").asText("");
+                    if (!resolvedId.isBlank()) {
+                        String uname = ig.path("username").asText("");
+                        String name = ig.path("name").asText(uname.isBlank() ? "Instagram " + resolvedId : uname);
+                        discovered.add(new PendingAccountInternal(
+                                resolvedId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                                ig.path("profile_picture_url").asText(null), token, null, false
+                        ));
+                    }
+                } catch (Exception ex) {
+                    lastErr = ex.getMessage();
+                }
+            }
+
+            // 3. Fallback: try graph.instagram.com/me if not yet tried
+            if (discovered.isEmpty() && !isIgStandaloneToken) {
+                try {
+                    JsonNode me = getJson(apiProps.igGraphVersioned() + "/me?fields="
+                            + enc("id,user_id,username,name,profile_picture_url") + "&access_token=" + enc(token));
+                    String igId = me.path("user_id").asText(me.path("id").asText(""));
+                    if (!igId.isBlank()) {
+                        String uname = me.path("username").asText("");
+                        String name = me.path("name").asText(uname.isBlank() ? "Instagram" : uname);
+                        discovered.add(new PendingAccountInternal(
+                                igId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                                me.path("profile_picture_url").asText(null), token, null, true
+                        ));
+                    }
+                } catch (Exception ex) {
+                    if (lastErr == null) lastErr = ex.getMessage();
+                }
+            }
+
+            // 4. Try graph.facebook.com debug_token granular_scopes (SUAT Unified Login tokens EAA...)
             if (discovered.isEmpty() && directAppId != null && !directAppId.isBlank()) {
                 DirectSocialAppService.StoredDirectApp app = appService.findById(directAppId).orElse(null);
                 if (app != null) {
@@ -361,39 +407,50 @@ public class DirectSocialOAuthService {
                 }
             }
 
-            // 4. Fallback: graph.facebook.com/me/accounts -> linked instagram_business_account
+            // 5. Fallback: graph.facebook.com/me/accounts (with pagination) -> linked instagram_business_account
             if (discovered.isEmpty()) {
                 try {
-                    JsonNode pages = getJson(apiProps.fbGraphVersioned() + "/me/accounts?fields="
+                    String nextUrl = apiProps.fbGraphVersioned() + "/me/accounts?fields="
                             + enc("id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}")
-                            + "&limit=100&access_token=" + enc(token));
-                    JsonNode data = pages.path("data");
-                    if (data.isArray()) {
-                        for (JsonNode p : data) {
-                            JsonNode ig = p.path("instagram_business_account");
-                            String igId = ig.path("id").asText("");
-                            if (!igId.isBlank()) {
-                                String uname = ig.path("username").asText("");
-                                String name = ig.path("name").asText(uname.isBlank() ? p.path("name").asText("Instagram") : uname);
-                                String pageToken = p.path("access_token").asText(token);
-                                discovered.add(new PendingAccountInternal(
-                                        igId, "instagram", name, uname.isBlank() ? null : "@" + uname,
-                                        ig.path("profile_picture_url").asText(null), pageToken, null, false
-                                ));
+                            + "&limit=100&access_token=" + enc(token);
+                    java.util.Set<String> seenIg = new java.util.HashSet<>();
+                    int loops = 0;
+                    while (nextUrl != null && !nextUrl.isBlank() && loops < 5) {
+                        loops++;
+                        JsonNode pages = getJson(nextUrl);
+                        JsonNode data = pages.path("data");
+                        if (data.isArray()) {
+                            for (JsonNode p : data) {
+                                JsonNode ig = p.path("instagram_business_account");
+                                String igId = ig.path("id").asText("");
+                                if (!igId.isBlank() && seenIg.add(igId)) {
+                                    String uname = ig.path("username").asText("");
+                                    String name = ig.path("name").asText(uname.isBlank() ? p.path("name").asText("Instagram") : uname);
+                                    String pageToken = p.path("access_token").asText(token);
+                                    discovered.add(new PendingAccountInternal(
+                                            igId, "instagram", name, uname.isBlank() ? null : "@" + uname,
+                                            ig.path("profile_picture_url").asText(null), pageToken, null, false
+                                    ));
+                                }
                             }
                         }
+                        nextUrl = pages.path("paging").path("next").asText("");
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    if (lastErr == null) lastErr = ex.getMessage();
                 }
+            }
+            if (discovered.isEmpty() && lastErr != null && !lastErr.isBlank()) {
+                throw new IllegalStateException(lastErr);
             }
         } catch (Exception e) {
             throw new AppException(Response.Status.BAD_REQUEST, "IG_TOKEN_INVALID",
-                    "Không xác thực được Mã truy cập Instagram: " + e.getMessage());
+                    translateSocialError("instagram", e.getMessage()));
         }
 
         if (discovered.isEmpty()) {
             throw new AppException(Response.Status.BAD_REQUEST, "NO_IG_FOUND",
-                    "Không tìm thấy tài khoản Instagram nào từ Token này. Hãy thử điền thêm ID tài khoản Instagram (vd: 1784...) hoặc kiểm tra lại quyền token.");
+                    "[Nguyên nhân] Không tìm thấy tài khoản Instagram nào từ Token này.\n[Cách khắc phục] Nếu dùng luồng Không BM: mở mục '2. Tạo mã truy cập' copy số ID màu xanh (1784...) dán vào ô ID tài khoản. Nếu dùng BM: vào BM → Người dùng hệ thống → Thêm tài sản → gán Fanpage/IG với Toàn quyền kiểm soát.");
         }
 
         SocialConnectionEntity conn = ensureConnectionExists();
@@ -406,13 +463,19 @@ public class DirectSocialOAuthService {
             ch.name = acc.name();
             ch.handle = acc.handle();
             ch.avatarUrl = acc.avatarUrl();
-            ch.status = "ACTIVE";
+            ch.status = SocialChannelStatus.ACTIVE.name();
             ch.active = true;
 
             Map<String, Object> settings = ch.platformSettings != null
                     ? new LinkedHashMap<>(ch.platformSettings)
                     : new LinkedHashMap<>();
             settings.put("_provider", PROVIDER_DIRECT_META);
+            if (connectionMode != null && !connectionMode.isBlank()) {
+                settings.put("_connectionMode", connectionMode);
+            }
+            if (bmLabel != null && !bmLabel.isBlank()) {
+                settings.put("_bmLabel", bmLabel.trim());
+            }
             if (directAppId != null && !directAppId.isBlank()) {
                 settings.put("_directAppId", directAppId);
             }
@@ -427,6 +490,172 @@ public class DirectSocialOAuthService {
             saved.add(ch);
         }
         return saved;
+    }
+
+    /**
+     * BM / System User / Direct Token connection for Facebook Pages, Instagram Business (BM), and Threads.
+     * Gives users a clean second flow ("Có BM") alongside the independent "Không BM" OAuth flow.
+     */
+    @Transactional
+    public List<SocialChannelEntity> connectByBmToken(
+            String rawPlatform,
+            String directAppId,
+            String rawToken,
+            String accountIdHint,
+            String bmLabel
+    ) {
+        String plat = rawPlatform != null ? rawPlatform.trim().toLowerCase(Locale.ROOT) : "facebook";
+        if (plat.contains("instagram")) {
+            return connectInstagramByToken(directAppId, rawToken, accountIdHint, "BM_TOKEN", bmLabel);
+        }
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new AppException(Response.Status.BAD_REQUEST, "TOKEN_REQUIRED",
+                    "[Nguyên nhân] Bạn chưa nhập Mã truy cập (Access Token).\n[Cách khắc phục] Copy System User Token (EAA...) trong Business Manager hoặc Threads Token rồi dán vào ô Token.");
+        }
+
+        String token = rawToken.trim();
+        String hint = accountIdHint != null ? accountIdHint.trim() : "";
+        List<PendingAccountInternal> discovered = new ArrayList<>();
+
+        try {
+            if (plat.contains("thread")) {
+                String path = !hint.isBlank() ? "/" + enc(hint) : "/me";
+                JsonNode th = getJson(apiProps.threadsGraphV1() + path
+                        + "?fields=" + enc("id,username,name,threads_profile_picture_url")
+                        + "&access_token=" + enc(token));
+                String thId = th.path("id").asText("");
+                if (!thId.isBlank()) {
+                    String uname = th.path("username").asText("");
+                    String name = th.path("name").asText(uname.isBlank() ? "Threads " + thId : uname);
+                    discovered.add(new PendingAccountInternal(
+                            thId, "threads", name, uname.isBlank() ? null : "@" + uname,
+                            th.path("threads_profile_picture_url").asText(null), token, null, false
+                    ));
+                }
+            } else {
+                // Facebook Page via BM System User Token
+                if (!hint.isBlank()) {
+                    JsonNode p = getJson(apiProps.fbGraphVersioned() + "/" + enc(hint)
+                            + "?fields=" + enc("id,name,access_token,picture{url}")
+                            + "&access_token=" + enc(token));
+                    String pid = p.path("id").asText("");
+                    if (!pid.isBlank()) {
+                        String pageToken = p.path("access_token").asText(token);
+                        discovered.add(new PendingAccountInternal(
+                                pid, "facebook", p.path("name").asText("Facebook Page " + pid), null,
+                                p.path("picture").path("data").path("url").asText(null), pageToken, null, false
+                        ));
+                    }
+                }
+                if (discovered.isEmpty()) {
+                    String nextUrl = apiProps.fbGraphVersioned() + "/me/accounts?fields="
+                            + enc("id,name,access_token,picture{url}") + "&limit=100&access_token=" + enc(token);
+                    java.util.Set<String> seenPages = new java.util.HashSet<>();
+                    int loops = 0;
+                    while (nextUrl != null && !nextUrl.isBlank() && loops < 5) {
+                        loops++;
+                        JsonNode pages = getJson(nextUrl);
+                        JsonNode data = pages.path("data");
+                        if (data.isArray()) {
+                            for (JsonNode p : data) {
+                                String pid = p.path("id").asText("");
+                                if (pid.isBlank() || !seenPages.add(pid)) continue;
+                                String pageToken = p.path("access_token").asText(token);
+                                discovered.add(new PendingAccountInternal(
+                                        pid, "facebook", p.path("name").asText("Facebook Page " + pid), null,
+                                        p.path("picture").path("data").path("url").asText(null), pageToken, null, false
+                                ));
+                            }
+                        }
+                        nextUrl = pages.path("paging").path("next").asText("");
+                    }
+                }
+            }
+        } catch (Exception e) {
+            throw new AppException(Response.Status.BAD_REQUEST, "BM_TOKEN_INVALID",
+                    translateSocialError(plat, e.getMessage()));
+        }
+
+        if (discovered.isEmpty()) {
+            String msg = plat.contains("thread")
+                    ? "[Nguyên nhân] Không đọc được hồ sơ Threads từ Token này.\n[Cách khắc phục] Kiểm tra lại Token Threads còn hạn và đã cấp quyền threads_basic, threads_content_publish."
+                    : "[Nguyên nhân] System User Token trong BM chưa được gán Fanpage nào.\n[Cách khắc phục] Vào Business Manager → Người dùng hệ thống → Thêm tài sản → Chọn Trang Facebook → bật Toàn quyền kiểm soát (hoặc điền thêm Page ID).";
+            throw new AppException(Response.Status.BAD_REQUEST, "NO_BM_ACCOUNT_FOUND", msg);
+        }
+
+        SocialConnectionEntity conn = ensureConnectionExists();
+        List<SocialChannelEntity> saved = new ArrayList<>();
+        for (PendingAccountInternal acc : discovered) {
+            SocialChannelEntity ch = channelRepo.findByExternalId(conn.id, acc.externalId()).orElseGet(SocialChannelEntity::new);
+            ch.connectionId = conn.id;
+            ch.externalId = acc.externalId();
+            ch.platform = acc.platform();
+            ch.name = acc.name();
+            ch.handle = acc.handle();
+            ch.avatarUrl = acc.avatarUrl();
+            ch.status = SocialChannelStatus.ACTIVE.name();
+            ch.active = true;
+
+            Map<String, Object> settings = ch.platformSettings != null
+                    ? new LinkedHashMap<>(ch.platformSettings)
+                    : new LinkedHashMap<>();
+            settings.put("_provider", PROVIDER_DIRECT_META);
+            settings.put("_connectionMode", "BM_TOKEN");
+            if (bmLabel != null && !bmLabel.isBlank()) {
+                settings.put("_bmLabel", bmLabel.trim());
+            }
+            settings.put("_encToken", crypto.encrypt(acc.accessToken()));
+            settings.put("_tokenUpdatedAt", Instant.now().toString());
+            if (directAppId != null && !directAppId.isBlank()) {
+                settings.put("_directAppId", directAppId);
+            }
+            ch.platformSettings = settings;
+            if (ch.id == null) channelRepo.persist(ch);
+            saved.add(ch);
+        }
+        return saved;
+    }
+
+    public String translateSocialError(String platform, String rawError) {
+        String raw = rawError != null ? rawError : "";
+        String low = raw.toLowerCase(Locale.ROOT);
+        if (low.contains("4476002")) {
+            return "[Nguyên nhân] Dùng nhầm Meta App ID chính thay vì Threads App ID (mã 4476002).\n[Cách khắc phục] Vào App Meta → Trường hợp sử dụng → API Threads → Cài đặt → copy đúng ID ứng dụng Threads & Khóa bí mật Threads.";
+        }
+        if (low.contains("access_denied") || low.contains("user_denied") || low.contains("user cancelled") || low.contains("permissions error")) {
+            return "[Nguyên nhân] Bạn đã bấm Hủy hoặc chưa đồng ý cấp đủ quyền Fanpage/Instagram ở hộp thoại Meta.\n[Cách khắc phục] Bấm Kết nối lại và nhấn Tiếp tục → Chọn tất cả Fanpage cần đăng bài → Lưu.";
+        }
+        if (low.contains("client_secret") || low.contains("validating client") || low.contains("(#101)") || low.contains("invalid app id")) {
+            return "[Nguyên nhân] App ID hoặc App Secret bị sai (mã #101).\n[Cách khắc phục] Vào developers.facebook.com → Cài đặt ứng dụng → Cơ bản → copy lại chính xác ID ứng dụng và Khóa bí mật (không dư khoảng trắng).";
+        }
+        if (low.contains("app not setup") || low.contains("development mode") || low.contains("feature unavailable") || low.contains("not active")) {
+            return "[Nguyên nhân] Ứng dụng Meta đang ở chế độ Phát triển (Development) hoặc chưa bật chế độ Công khai (Live).\n[Cách khắc phục] Thêm nick Facebook của bạn vào Vai trò ứng dụng → Người thử nghiệm (Testers), hoặc chuyển công tắc App sang Live Mode.";
+        }
+        if (low.contains("invalid scopes") || low.contains("permission") || low.contains("(#200)") || low.contains("(#10)")) {
+            return "[Nguyên nhân] Token hoặc App đang thiếu quyền (Permission/Scope) từ Meta.\n[Cách khắc phục] Kiểm tra đã bật đủ quyền đăng bài & đọc tương tác cho " + platform.toUpperCase(Locale.ROOT) + " (FB: pages_show_list, pages_manage_posts, pages_read_engagement, pages_manage_engagement; IG: instagram_content_publish; Threads: threads_content_publish).";
+        }
+        if (low.contains("(#190)") || low.contains("expired") || low.contains("invalid oauth") || low.contains("malformed access token") || low.contains("failed to decode")) {
+            return "[Nguyên nhân] Mã truy cập (Access Token) bị sai định dạng, đã hết hạn hoặc bị thu hồi (#190).\n[Cách khắc phục] Tạo lại Access Token mới (nếu dùng BM hãy tạo System User Token thời hạn Không bao giờ) rồi dán lại.";
+        }
+        if (low.contains("localhost") || low.contains("redirect_uri") || low.contains("url blocked")) {
+            return "[Nguyên nhân] Redirect URI chưa khớp hoặc bị Meta/Threads chặn (Threads/TikTok yêu cầu https://).\n[Cách khắc phục] Copy đúng Redirect URI ở cột hướng dẫn dán vào App Meta, hoặc chuyển sang tab '🏢 Dùng BM / Direct Token' để dán Token trực tiếp.";
+        }
+        if (low.contains("unaudited_client_can_only_post_to_private_accounts")) {
+            return "[Nguyên nhân] Ứng dụng TikTok chưa qua kiểm duyệt (Audit) nên TikTok chỉ cho phép đăng chế độ Chỉ mình tôi (SELF_ONLY).\n[Cách khắc phục] Vào Kết nối Mạng Xã Hội → bấm 'Cấu hình' trên thẻ kênh TikTok → chọn chế độ 'Chỉ mình tôi (An toàn)' hoặc 'Gửi vào Nháp TikTok'.";
+        }
+        if (low.contains("url_ownership_unverified") || low.contains("domain_not_verified")) {
+            return "[Nguyên nhân] Tên miền chứa ảnh/video chưa được xác minh trên TikTok Developers (url_ownership_unverified).\n[Cách khắc phục] Vào TikTok Developers → Content Posting API → thêm & xác minh domain website HTTPS của bạn.";
+        }
+        if (low.contains("spam_risk_too_many_posts") || low.contains("rate_limit_exceeded")) {
+            return "[Nguyên nhân] Tài khoản vừa đăng quá nhiều bài trong thời gian ngắn nên bị nền tảng tạm giới hạn (Rate Limit).\n[Cách khắc phục] Giãn cách lịch đăng tối thiểu 30–60 phút giữa các bài và thử lại sau.";
+        }
+        if (low.contains("media_url") || low.contains("aspect_ratio") || low.contains("invalid image")) {
+            return "[Nguyên nhân] Ảnh/Video không phải URL HTTPS công khai hoặc sai tỷ lệ khung hình cho phép.\n[Cách khắc phục] Đảm bảo ảnh dùng link HTTPS công khai (không dùng localhost) và tỷ lệ 1:1 hoặc 4:5 cho Instagram.";
+        }
+        if (low.contains("unsupported get request") || low.contains("object with id")) {
+            return "[Nguyên nhân] ID tài khoản (Page ID / IG ID 1784... / Threads ID) không tồn tại hoặc Token không có quyền truy cập ID này.\n[Cách khắc phục] Kiểm tra lại đúng dãy số ID và đảm bảo đã gán tài sản (Trang + Ứng dụng) cho System User với Toàn quyền kiểm soát.";
+        }
+        return "[Nguyên nhân] Meta API báo lỗi: " + raw + "\n[Cách khắc phục] Kiểm tra lại Token/App Secret, quyền (Scopes) và đảm bảo đã tắt Brave Shields (nếu dùng trình duyệt Brave).";
     }
 
     private List<PendingAccountInternal> exchangeMetaUnifiedLogin(String appId, String appSecret, String redirectUri, String code) throws Exception {
@@ -555,37 +784,45 @@ public class DirectSocialOAuthService {
             // fallback to short token if exchange fails
         }
 
-        // 3. Fetch Facebook Pages (pure Facebook Pages API — decoupled from Instagram/BM)
-        String fields = "id,name,access_token,picture{url}";
-        String pagesUrl = apiProps.fbGraphVersioned() + "/me/accounts"
+        // 3. Fetch Facebook Pages with pagination (up to 5 pages = 500 Fanpages / linked IGs)
+        String fields = "id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}";
+        String nextUrl = apiProps.fbGraphVersioned() + "/me/accounts"
                 + "?fields=" + enc(fields)
                 + "&limit=100"
                 + "&access_token=" + enc(userToken);
-        JsonNode pagesJson = getJson(pagesUrl);
-        JsonNode data = pagesJson.path("data");
         List<PendingAccountInternal> out = new ArrayList<>();
-        if (data.isArray()) {
-            for (JsonNode p : data) {
-                String pageId = p.path("id").asText("");
-                String pageName = p.path("name").asText("Facebook Page");
-                String pageToken = p.path("access_token").asText("");
-                String pageAvatar = p.path("picture").path("data").path("url").asText("");
-                if (!pageId.isBlank() && !pageToken.isBlank()) {
-                    out.add(new PendingAccountInternal(
-                            pageId, "facebook", pageName, pageId, pageAvatar, pageToken, null, false
-                    ));
-                    JsonNode ig = p.path("instagram_business_account");
-                    if (ig != null && !ig.isMissingNode() && !ig.path("id").asText("").isBlank()) {
-                        String igId = ig.path("id").asText("");
-                        String igUser = ig.path("username").asText("");
-                        String igName = ig.path("name").asText(igUser.isBlank() ? pageName + " (IG)" : igUser);
-                        String igAvatar = ig.path("profile_picture_url").asText(pageAvatar);
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        int pageLoops = 0;
+        while (nextUrl != null && !nextUrl.isBlank() && pageLoops < 5) {
+            pageLoops++;
+            JsonNode pagesJson = getJson(nextUrl);
+            JsonNode data = pagesJson.path("data");
+            if (data.isArray()) {
+                for (JsonNode p : data) {
+                    String pageId = p.path("id").asText("");
+                    String pageName = p.path("name").asText("Facebook Page");
+                    String pageToken = p.path("access_token").asText("");
+                    String pageAvatar = p.path("picture").path("data").path("url").asText("");
+                    if (!pageId.isBlank() && !pageToken.isBlank() && seenIds.add("fb:" + pageId)) {
                         out.add(new PendingAccountInternal(
-                                igId, "instagram", igName, igUser.isBlank() ? igId : "@" + igUser, igAvatar, pageToken, null, false
+                                pageId, "facebook", pageName, pageId, pageAvatar, pageToken, null, false
                         ));
+                        JsonNode ig = p.path("instagram_business_account");
+                        if (ig != null && !ig.isMissingNode() && !ig.path("id").asText("").isBlank()) {
+                            String igId = ig.path("id").asText("");
+                            if (seenIds.add("ig:" + igId)) {
+                                String igUser = ig.path("username").asText("");
+                                String igName = ig.path("name").asText(igUser.isBlank() ? pageName + " (IG)" : igUser);
+                                String igAvatar = ig.path("profile_picture_url").asText(pageAvatar);
+                                out.add(new PendingAccountInternal(
+                                        igId, "instagram", igName, igUser.isBlank() ? igId : "@" + igUser, igAvatar, pageToken, null, false
+                                ));
+                            }
+                        }
                     }
                 }
             }
+            nextUrl = pagesJson.path("paging").path("next").asText("");
         }
         return out;
     }

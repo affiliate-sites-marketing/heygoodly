@@ -18,6 +18,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Path("/api/v1")
@@ -62,15 +63,60 @@ public class TrackingPublicResource {
             @PathParam("network") String network,
             @QueryParam("secret") String secret,
             @QueryParam("click_id") String clickId,
+            @QueryParam("SubId1") String impactSubId1,
+            @QueryParam("sid") String cjSid,
+            @QueryParam("afftrack") String sasAfftrack,
             @QueryParam("order_id") String orderId,
+            @QueryParam("ActionId") String impactActionId,
+            @QueryParam("orderId") String cjOrderId,
+            @QueryParam("transid") String sasTransId,
             @QueryParam("status") String status,
-            @QueryParam("amount") BigDecimal amount,
-            @QueryParam("payout") BigDecimal payout,
+            @QueryParam("Status") String impactStatus,
+            @QueryParam("actionStatus") String cjStatus,
+            @QueryParam("amount") String rawAmount,
+            @QueryParam("Amount") String impactAmount,
+            @QueryParam("saleAmount") String cjAmount,
+            @QueryParam("payout") String rawPayout,
+            @QueryParam("Payout") String impactPayout,
+            @QueryParam("commissionAmount") String cjPayout,
+            @QueryParam("commission") String sasPayout,
             @QueryParam("currency") String currency,
+            @QueryParam("Currency") String impactCurrency,
+            @QueryParam("test") String testFlag,
             @Context UriInfo uriInfo
     ) {
+        String effClickId = firstNonBlank(clickId, impactSubId1, cjSid, sasAfftrack);
+        String effOrderId = firstNonBlank(orderId, impactActionId, cjOrderId, sasTransId);
+        String effStatus = firstNonBlank(status, impactStatus, cjStatus);
+        String effAmountStr = firstNonBlank(rawAmount, impactAmount, cjAmount);
+        String effPayoutStr = firstNonBlank(rawPayout, impactPayout, cjPayout, sasPayout);
+        String effCurrency = firstNonBlank(currency, impactCurrency);
+
+        // Handle Impact / CJ / ShareASale "Test Postback" pings gracefully with HTTP 200 OK
+        boolean isTestPing = "1".equals(testFlag)
+                || "true".equalsIgnoreCase(testFlag)
+                || isPlaceholder(effOrderId)
+                || effOrderId == null
+                || effOrderId.isBlank();
+
+        if (isTestPing) {
+            trackingService.verifyPostbackSecretForTest(secret);
+            Map<String, Object> ping = new LinkedHashMap<>();
+            ping.put("test", true);
+            ping.put("network", network != null ? network.toLowerCase() : "unknown");
+            ping.put("status", "OK");
+            ping.put("message", "Postback endpoint verified (HTTP 200 OK). Ready to receive live conversions.");
+            return ApiResponse.ok(ping);
+        }
+
+        BigDecimal amount = parseDecimalSafe(effAmountStr);
+        BigDecimal payout = parseDecimalSafe(effPayoutStr);
+        String cleanClickId = isPlaceholder(effClickId) ? null : effClickId;
+        String cleanStatus = isPlaceholder(effStatus) ? "PENDING" : effStatus;
+        String cleanCurrency = isPlaceholder(effCurrency) ? "USD" : effCurrency;
+
         AffiliateConversionEntity conv = trackingService.handlePostback(
-                network, secret, clickId, orderId, status, amount, payout, currency,
+                network, secret, cleanClickId, effOrderId, cleanStatus, amount, payout, cleanCurrency,
                 uriInfo.getRequestUri().getRawQuery()
         );
         return ApiResponse.ok(Map.of(
@@ -86,13 +132,63 @@ public class TrackingPublicResource {
             @PathParam("network") String network,
             @QueryParam("secret") String secret,
             @QueryParam("click_id") String clickId,
+            @QueryParam("SubId1") String impactSubId1,
+            @QueryParam("sid") String cjSid,
+            @QueryParam("afftrack") String sasAfftrack,
             @QueryParam("order_id") String orderId,
+            @QueryParam("ActionId") String impactActionId,
+            @QueryParam("orderId") String cjOrderId,
+            @QueryParam("transid") String sasTransId,
             @QueryParam("status") String status,
-            @QueryParam("amount") BigDecimal amount,
-            @QueryParam("payout") BigDecimal payout,
+            @QueryParam("Status") String impactStatus,
+            @QueryParam("actionStatus") String cjStatus,
+            @QueryParam("amount") String rawAmount,
+            @QueryParam("Amount") String impactAmount,
+            @QueryParam("saleAmount") String cjAmount,
+            @QueryParam("payout") String rawPayout,
+            @QueryParam("Payout") String impactPayout,
+            @QueryParam("commissionAmount") String cjPayout,
+            @QueryParam("commission") String sasPayout,
             @QueryParam("currency") String currency,
+            @QueryParam("Currency") String impactCurrency,
+            @QueryParam("test") String testFlag,
             @Context UriInfo uriInfo
     ) {
-        return postbackGet(network, secret, clickId, orderId, status, amount, payout, currency, uriInfo);
+        return postbackGet(
+                network, secret, clickId, impactSubId1, cjSid, sasAfftrack,
+                orderId, impactActionId, cjOrderId, sasTransId,
+                status, impactStatus, cjStatus,
+                rawAmount, impactAmount, cjAmount,
+                rawPayout, impactPayout, cjPayout, sasPayout,
+                currency, impactCurrency, testFlag, uriInfo
+        );
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) return null;
+        for (String v : values) {
+            if (v != null && !v.isBlank()) return v.trim();
+        }
+        return null;
+    }
+
+    private static boolean isPlaceholder(String val) {
+        if (val == null) return false;
+        String t = val.trim();
+        return (t.startsWith("{") && t.endsWith("}"))
+                || (t.startsWith("{{") && t.endsWith("}}"))
+                || t.equalsIgnoreCase("null")
+                || t.equalsIgnoreCase("undefined");
+    }
+
+    private static BigDecimal parseDecimalSafe(String raw) {
+        if (raw == null || raw.isBlank() || isPlaceholder(raw)) return BigDecimal.ZERO;
+        try {
+            String cleaned = raw.trim().replaceAll("[^0-9.\\-]", "");
+            if (cleaned.isBlank() || "-".equals(cleaned) || ".".equals(cleaned)) return BigDecimal.ZERO;
+            return new BigDecimal(cleaned);
+        } catch (Exception e) {
+            return BigDecimal.ZERO;
+        }
     }
 }

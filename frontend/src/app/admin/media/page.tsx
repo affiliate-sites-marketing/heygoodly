@@ -370,6 +370,13 @@ export default function AdminMediaPage() {
     if (dropzoneInputRef.current) dropzoneInputRef.current.value = '';
   };
 
+  useEffect(() => {
+    if (!stagedPreview || !stagedPreview.startsWith('blob:')) return;
+    return () => {
+      URL.revokeObjectURL(stagedPreview);
+    };
+  }, [stagedPreview]);
+
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) handleStageFile(file);

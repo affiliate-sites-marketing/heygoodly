@@ -1,5 +1,6 @@
 package com.heygoodly.portal.modules.social.entity;
 
+import com.heygoodly.portal.modules.social.enums.SocialDefaults;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -34,7 +35,7 @@ public class SocialConnectionEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "queue_time_slots", nullable = false, columnDefinition = "jsonb")
-    public List<String> queueTimeSlots = new ArrayList<>(List.of("09:00", "13:00", "20:00"));
+    public List<String> queueTimeSlots = new ArrayList<>(SocialDefaults.DEFAULT_QUEUE_SLOTS);
 
     @Column(name = "is_active", nullable = false)
     public boolean active = true;

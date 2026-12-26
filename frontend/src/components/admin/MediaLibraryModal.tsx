@@ -337,6 +337,13 @@ export default function MediaLibraryModal({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  useEffect(() => {
+    if (!stagingPreview || !stagingPreview.startsWith('blob:')) return;
+    return () => {
+      URL.revokeObjectURL(stagingPreview);
+    };
+  }, [stagingPreview]);
+
   // Step 2: User confirms upload with mandatory tags to PostgreSQL & MinIO
   const handleConfirmUpload = async () => {
     if (!stagingFile) return;

@@ -1,5 +1,7 @@
 package com.heygoodly.portal.modules.media.service;
 
+
+import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.heygoodly.portal.common.exception.AppException;
 import jakarta.enterprise.context.ApplicationScoped;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -11,6 +13,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.ZoneOffset;
@@ -35,9 +39,7 @@ public class MinioStorageService {
     @ConfigProperty(name = "app.minio.secret-key", defaultValue = "minioadmin") String secretKey;
     @ConfigProperty(name = "app.minio.bucket-name", defaultValue = "heygoodly-media") String bucketName;
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
+    private final HttpClient httpClient = SharedHttpClient.defaultClient();
 
     public String getBucketName() {
         return bucketName;
@@ -60,6 +62,24 @@ public class MinioStorageService {
         }
     }
 
+    public String uploadFile(String objectKey, Path file, String contentType) {
+        try {
+            String mime = contentType != null ? contentType : "application/octet-stream";
+            String payloadHash = sha256HexFile(file);
+            HttpResponse<String> resp = sendSignedBody("PUT", "/" + bucketName + "/" + objectKey,
+                    HttpRequest.BodyPublishers.ofFile(file), mime, payloadHash, Duration.ofSeconds(120));
+            if (resp.statusCode() >= 400) {
+                throw AppException.badRequest("MinIO PUT failed (HTTP " + resp.statusCode() + "): " + resp.body());
+            }
+            String base = publicUrl.endsWith("/") ? publicUrl.substring(0, publicUrl.length() - 1) : publicUrl;
+            return base + "/" + bucketName + "/" + objectKey;
+        } catch (AppException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw AppException.badRequest("Failed to upload file to MinIO: " + ex.getMessage());
+        }
+    }
+
     public void deleteObject(String objectKey) {
         if (objectKey == null || objectKey.isBlank()) return;
         try {
@@ -70,6 +90,12 @@ public class MinioStorageService {
     }
 
     private HttpResponse<String> sendSigned(String method, String canonicalUri, byte[] body, String contentType, String payloadHash) throws Exception {
+        HttpRequest.BodyPublisher pub = "PUT".equals(method) ? HttpRequest.BodyPublishers.ofByteArray(body) : null;
+        return sendSignedBody(method, canonicalUri, pub, contentType, payloadHash, Duration.ofSeconds(20));
+    }
+
+    private HttpResponse<String> sendSignedBody(String method, String canonicalUri, HttpRequest.BodyPublisher publisher,
+                                                String contentType, String payloadHash, Duration timeout) throws Exception {
         URI base = URI.create(endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint);
         String host = base.getPort() > 0 ? base.getHost() + ":" + base.getPort() : base.getHost();
         ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
@@ -89,13 +115,13 @@ public class MinioStorageService {
 
         HttpRequest.Builder req = HttpRequest.newBuilder()
                 .uri(URI.create(base.toString() + canonicalUri))
-                .timeout(Duration.ofSeconds(20))
+                .timeout(timeout)
                 .header("x-amz-content-sha256", payloadHash)
                 .header("x-amz-date", amzDate)
                 .header("Authorization", authorization);
 
         if (contentType != null) req.header("Content-Type", contentType);
-        if ("PUT".equals(method)) req.PUT(HttpRequest.BodyPublishers.ofByteArray(body));
+        if ("PUT".equals(method)) req.PUT(publisher != null ? publisher : HttpRequest.BodyPublishers.noBody());
         else if ("DELETE".equals(method)) req.DELETE();
         else req.GET();
 
@@ -117,5 +143,17 @@ public class MinioStorageService {
 
     private String sha256Hex(byte[] data) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+    }
+
+    private String sha256HexFile(Path file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] buf = new byte[8192];
+        try (var in = Files.newInputStream(file)) {
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                md.update(buf, 0, n);
+            }
+        }
+        return HexFormat.of().formatHex(md.digest());
     }
 }
