@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   cacheMaxMemorySize: 10 * 1024 * 1024,
   experimental: {
+    proxyTimeout: 120_000,
     staleTimes: {
       dynamic: 300,
       static: 300,

@@ -208,6 +208,7 @@ public class VideoRenderService {
             String json = objectMapper.writeValueAsString(req);
             HttpRequest httpReq = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
+                    .version(HttpClient.Version.HTTP_1_1)
                     .timeout(Duration.ofSeconds(300))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))

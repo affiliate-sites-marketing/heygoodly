@@ -234,6 +234,9 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
     internalLinksPerPost: 3,
     defaultCta: 'Check Latest Price & Verified Deals',
     extraSystemInstructions: '',
+    pipelineConfig: {
+      autoImageFallback: true,
+    } as Record<string, unknown>,
     socialVoiceOverrides: {
       default_publish_mode: 'DRAFT',
       default_social_publish_mode: 'QUEUE',
@@ -277,7 +280,16 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
     setOrders(orderPageData.items ?? []);
     setOrderTotalItems(Number(orderPageData.totalElements ?? (orderPageData.items ?? []).length ?? 0));
     setOrderTotalPages(Math.max(1, Number(orderPageData.totalPages ?? 1)));
-    if (sRes.data?.data) setSettingsForm((prev) => ({ ...prev, ...sRes.data.data }));
+    if (sRes.data?.data) {
+      setSettingsForm((prev) => ({
+        ...prev,
+        ...sRes.data.data,
+        pipelineConfig: {
+          autoImageFallback: true,
+          ...(sRes.data.data.pipelineConfig || {}),
+        },
+      }));
+    }
     const loadedChannels = Array.isArray(chRes.data?.data) ? chRes.data.data : [];
     setSocialChannels(loadedChannels);
     const loadedSlots = connRes.data?.data?.queueTimeSlots;
@@ -1681,7 +1693,10 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                           {isVi ? 'Tự động chèn ảnh SEO:' : 'Auto SEO Images:'}{' '}
                           <strong className="text-emerald-700">
                             {settingsForm.imagesPerPost} {isVi ? 'ảnh/bài' : 'img/post'}
-                            {settingsForm.allowAiImageGen ? ' + AI Gen' : ''}
+                            {settingsForm.allowAiImageGen ? ' · AI Gen' : ''}
+                            {settingsForm.imagesPerPost > 0 && settingsForm.pipelineConfig?.autoImageFallback !== false
+                              ? isVi ? ' · Dự phòng MinIO' : ' · MinIO Fallback'
+                              : ''}
                           </strong>
                         </span>
                       </div>
@@ -3500,7 +3515,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Ảnh / bài</label>
-              <input type="number" value={settingsForm.imagesPerPost} onChange={(e) => setSettingsForm({ ...settingsForm, imagesPerPost: Number(e.target.value) })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+              <input type="number" min={0} max={5} value={settingsForm.imagesPerPost} onChange={(e) => setSettingsForm({ ...settingsForm, imagesPerPost: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })} className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Internal links</label>
@@ -3544,6 +3559,59 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
               />
             </span>
           </button>
+
+          {(() => {
+            const fallbackOn = settingsForm.pipelineConfig?.autoImageFallback !== false;
+            return (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={fallbackOn}
+                onClick={() =>
+                  setSettingsForm((prev) => ({
+                    ...prev,
+                    pipelineConfig: {
+                      ...(prev.pipelineConfig || {}),
+                      autoImageFallback: !fallbackOn,
+                    },
+                  }))
+                }
+                className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  fallbackOn
+                    ? 'bg-emerald-50/70 border-emerald-300'
+                    : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div>
+                  <div className="text-xs font-bold text-slate-800">
+                    {isVi
+                      ? 'Tự động dự phòng ảnh 4 tầng (AI lỗi / tắt AI → Link Affiliate → Bài nguồn → MinIO)'
+                      : '4-Tier Image Fallback (AI error / off → Affiliate → Source → MinIO)'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {fallbackOn
+                      ? isVi
+                        ? 'Đang BẬT — Khi hết credit hoặc tắt AI vẽ ảnh, tự lấy ảnh từ Link Affiliate → Bài nguồn → Kho MinIO (cùng Brand / Store / tag fallback).'
+                        : 'ON — Falls back to Affiliate Link → Source Review → MinIO Library (same Brand / Store / fallback tag) if AI image fails or is off.'
+                      : isVi
+                        ? 'Đang TẮT — Chạy theo luồng cũ (chỉ lấy ảnh crawl từ Link Affiliate / Bài nguồn, không lấy từ kho MinIO).'
+                        : 'OFF — Uses legacy crawl flow only (Affiliate / Source images, no MinIO library fallback).'}
+                  </div>
+                </div>
+                <span
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                    fallbackOn ? 'bg-emerald-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                      fallbackOn ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
+            );
+          })()}
           <div className="pt-2 border-t border-slate-100 flex items-center justify-end">
             <button type="submit" className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-brand-primary text-white hover:opacity-95 cursor-pointer shadow-xs">
               <Save size={14} /> Lưu Cài Đặt

@@ -5,6 +5,8 @@ import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.exception.AppException;
+import com.heygoodly.portal.modules.ai.automation.entity.AiPromptSettingsEntity;
+import com.heygoodly.portal.modules.ai.automation.repository.AiPromptSettingsRepository;
 import com.heygoodly.portal.modules.ai.enums.ImagePaletteStyle;
 import com.heygoodly.portal.modules.ai.enums.ImageVisualPreset;
 import com.heygoodly.portal.modules.media.service.MinioStorageService;
@@ -130,6 +132,7 @@ public class AiImageService {
     private final PostRepository postRepo;
     private final StoreRepository storeRepo;
     private final SystemSettingRepository settingRepo;
+    private final AiPromptSettingsRepository promptSettingsRepo;
     private final SocialImageNormalizer imageNormalizer;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -145,6 +148,7 @@ public class AiImageService {
             PostRepository postRepo,
             StoreRepository storeRepo,
             SystemSettingRepository settingRepo,
+            AiPromptSettingsRepository promptSettingsRepo,
             SocialImageNormalizer imageNormalizer,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.corehub.base-url", defaultValue = "http://core-hub-backend:8084/v1") String coreHubUrl,
@@ -157,6 +161,7 @@ public class AiImageService {
         this.postRepo = postRepo;
         this.storeRepo = storeRepo;
         this.settingRepo = settingRepo;
+        this.promptSettingsRepo = promptSettingsRepo;
         this.imageNormalizer = imageNormalizer;
         this.objectMapper = objectMapper;
         this.coreHubUrl = coreHubUrl.replaceAll("/+$", "");
@@ -251,14 +256,25 @@ public class AiImageService {
         return new EnhancePromptResponse(fallbackPrompt, fallbackAlt, false);
     }
 
+    public boolean isAutoImageFallbackEnabled() {
+        try {
+            AiPromptSettingsEntity ps = promptSettingsRepo.findFirst().orElse(null);
+            if (ps == null || ps.pipelineConfig == null) return true;
+            return !Boolean.FALSE.equals(ps.pipelineConfig.get("autoImageFallback"));
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
     @Transactional
     public GenerateImageResponse generateAndStoreImage(GenerateImageRequest req) {
+        return generateAndStoreImage(req, isAutoImageFallbackEnabled());
+    }
+
+    @Transactional
+    public GenerateImageResponse generateAndStoreImage(GenerateImageRequest req, boolean allowMinioFallback) {
         if (req == null || req.prompt() == null || req.prompt().isBlank()) {
             throw new AppException(Response.Status.BAD_REQUEST, "PROMPT_REQUIRED", "Vui lòng nhập mô tả ảnh cần tạo.");
-        }
-        if (siteApiKey.isBlank()) {
-            throw new AppException(Response.Status.SERVICE_UNAVAILABLE, "CORE_HUB_UNCONFIGURED",
-                    "Chưa cấu hình kết nối Core Hub (app.corehub.site-api-key).");
         }
 
         String size = sanitizeSize(req.size());
@@ -269,6 +285,15 @@ public class AiImageService {
         String overlayText = req.overlayText() != null ? req.overlayText().trim() : "";
 
         String finalPrompt = buildGuidedPrompt(req.prompt().trim(), style, mood, overlayText, aspectRatio);
+
+        if (siteApiKey.isBlank()) {
+            if (allowMinioFallback) {
+                GenerateImageResponse fb = tryFallbackImageFromSiteOrMinio(req, size, finalPrompt);
+                if (fb != null) return fb;
+            }
+            throw new AppException(Response.Status.SERVICE_UNAVAILABLE, "CORE_HUB_UNCONFIGURED",
+                    "Chưa cấu hình kết nối Core Hub (app.corehub.site-api-key).");
+        }
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("prompt", finalPrompt);
@@ -355,12 +380,102 @@ public class AiImageService {
                     altText
             );
         } catch (AppException e) {
+            if (allowMinioFallback) {
+                LOG.warnf("AI image generation failed (%s) — autoImageFallback is ON, falling back to site/MinIO library", e.getMessage());
+                GenerateImageResponse fb = tryFallbackImageFromSiteOrMinio(req, size, finalPrompt);
+                if (fb != null) return fb;
+            }
             throw e;
         } catch (Exception e) {
+            if (allowMinioFallback) {
+                LOG.warnf("AI image generation error (%s) — autoImageFallback is ON, falling back to site/MinIO library", e.getMessage());
+                GenerateImageResponse fb = tryFallbackImageFromSiteOrMinio(req, size, finalPrompt);
+                if (fb != null) return fb;
+            }
             LOG.errorf(e, "AI image generation failed");
             throw new AppException(Response.Status.BAD_GATEWAY, "AI_IMAGE_ERROR",
                     "Lỗi khi gọi dịch vụ tạo ảnh AI: " + e.getMessage());
         }
+    }
+
+    private GenerateImageResponse tryFallbackImageFromSiteOrMinio(GenerateImageRequest req, String size, String finalPrompt) {
+        try {
+            String hint = req.slugHint() != null && !req.slugHint().isBlank() ? req.slugHint().trim() : req.prompt().trim();
+            String slug = toSeoSlug(hint);
+            String firstKeyword = slug.contains("-") ? slug.substring(0, slug.indexOf('-')) : slug;
+            String pFull = "%" + slug + "%";
+            String pKey = (firstKeyword.length() >= 3) ? "%" + firstKeyword + "%" : pFull;
+
+            // 1. Match existing post hero image (from Affiliate link / Source review)
+            PostEntity postMatch = postRepo.find(
+                    "image IS NOT NULL AND image <> '' AND (LOWER(slug) LIKE ?1 OR LOWER(title) LIKE ?2) ORDER BY id DESC",
+                    pFull, pKey
+            ).firstResult();
+            if (postMatch != null && postMatch.image != null && !postMatch.image.isBlank()) {
+                return buildFallbackResponse(postMatch.image.trim(), "fallback/post", size, finalPrompt,
+                        "[Dự phòng bài viết — 0 credit] " + truncate(hint, 95));
+            }
+
+            // 2. Match existing MinIO Media Library image by slug/keyword
+            MediaItemEntity mediaMatch = mediaRepo.find(
+                    "isDeleted = false AND LOWER(COALESCE(mimeType, '')) LIKE 'image/%' "
+                            + "AND (LOWER(name) LIKE ?1 OR LOWER(objectKey) LIKE ?1 OR LOWER(name) LIKE ?2 OR LOWER(objectKey) LIKE ?2) "
+                            + "ORDER BY id DESC",
+                    pFull, pKey
+            ).firstResult();
+            if (mediaMatch != null && mediaMatch.url != null && !mediaMatch.url.isBlank()) {
+                return buildFallbackResponse(mediaMatch.url.trim(), mediaMatch.objectKey, size, finalPrompt,
+                        "[Dự phòng MinIO — 0 credit] " + truncate(hint, 95));
+            }
+
+            // 3. Match Store existing logo/image
+            StoreEntity storeMatch = storeRepo.find(
+                    "logo IS NOT NULL AND logo <> '' AND (LOWER(slug) LIKE ?1 OR LOWER(name) LIKE ?2) ORDER BY id DESC",
+                    pFull, pKey
+            ).firstResult();
+            if (storeMatch != null && storeMatch.logo != null && !storeMatch.logo.isBlank()) {
+                return buildFallbackResponse(storeMatch.logo.trim(), "fallback/store", size, finalPrompt,
+                        "[Dự phòng Store — 0 credit] " + truncate(hint, 95));
+            }
+
+            // 4. Explicit "fallback" tagged image or latest valid image in MinIO Media Library
+            List<MediaItemEntity> recent = mediaRepo.find(
+                    "isDeleted = false AND LOWER(COALESCE(mimeType, '')) LIKE 'image/%' ORDER BY id DESC"
+            ).page(0, 60).list();
+            for (MediaItemEntity item : recent) {
+                if (item.tags != null && item.url != null && !item.url.isBlank()) {
+                    for (String t : item.tags) {
+                        if (t != null && "fallback".equalsIgnoreCase(t.trim())) {
+                            return buildFallbackResponse(item.url.trim(), item.objectKey, size, finalPrompt,
+                                    "[Dự phòng MinIO (tag fallback) — 0 credit] " + truncate(hint, 80));
+                        }
+                    }
+                }
+            }
+            if (!recent.isEmpty() && recent.get(0).url != null && !recent.get(0).url.isBlank()) {
+                MediaItemEntity latest = recent.get(0);
+                return buildFallbackResponse(latest.url.trim(), latest.objectKey, size, finalPrompt,
+                        "[Dự phòng MinIO — 0 credit] " + truncate(hint, 95));
+            }
+        } catch (Exception ex) {
+            LOG.warnf("Fallback image lookup failed: %s", ex.getMessage());
+        }
+        return null;
+    }
+
+    private GenerateImageResponse buildFallbackResponse(String url, String objectKey, String size, String finalPrompt, String altText) {
+        return new GenerateImageResponse(
+                url,
+                objectKey != null ? objectKey : "fallback/minio",
+                size,
+                size,
+                0L,
+                0,
+                null,
+                null,
+                finalPrompt,
+                altText
+        );
     }
 
     private byte[] extractImageBytes(JsonNode first) throws Exception {

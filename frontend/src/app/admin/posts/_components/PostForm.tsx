@@ -1503,7 +1503,20 @@ function PostFormInner({ existing, initial }: { existing?: AdminArticle; initial
                 <AiImageGeneratorModal
                   open={aiCoverModalOpen}
                   onClose={() => setAiCoverModalOpen(false)}
-                  initialIdea={form.title.trim() || form.excerpt.trim()}
+                  initialIdea={[
+                    form.title.trim(),
+                    previewStoreName ? `Brand/Product: ${previewStoreName}` : '',
+                    form.excerpt.trim(),
+                    form.content
+                      ? form.content
+                          .replace(/<[^>]+>/g, ' ')
+                          .replace(/\s+/g, ' ')
+                          .trim()
+                          .slice(0, 260)
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' — ')}
                   slugHint={form.slug.trim() || form.title.trim()}
                   defaultSize="1536x1024"
                   title="Tạo ảnh bìa bài viết chuẩn Google Discover (3:2)"

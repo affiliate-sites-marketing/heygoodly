@@ -17,8 +17,11 @@ import com.heygoodly.portal.modules.ai.automation.repository.AiPromptSettingsRep
 import com.heygoodly.portal.modules.ai.automation.repository.AiWritingRuleRepository;
 import com.heygoodly.portal.modules.ai.knowledge.service.AiKnowledgeService;
 import com.heygoodly.portal.modules.ai.knowledge.service.AiQualityGateService;
+import com.heygoodly.portal.modules.ai.service.AiImageService;
 import com.heygoodly.portal.modules.category.entity.CategoryEntity;
 import com.heygoodly.portal.modules.category.repository.CategoryRepository;
+import com.heygoodly.portal.modules.media.entity.MediaItemEntity;
+import com.heygoodly.portal.modules.media.repository.MediaItemRepository;
 import com.heygoodly.portal.modules.offer.entity.OfferEntity;
 import com.heygoodly.portal.modules.offer.repository.OfferRepository;
 import com.heygoodly.portal.modules.post.entity.PostEntity;
@@ -37,6 +40,7 @@ import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.core.Response;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.logging.Logger;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -58,6 +62,8 @@ import java.util.regex.Pattern;
 
 @ApplicationScoped
 public class AiAutomationService {
+
+    private static final Logger LOG = Logger.getLogger(AiAutomationService.class);
 
     public record ManualOfferInput(
             String name,
@@ -129,6 +135,8 @@ public class AiAutomationService {
     private final MinioStorageService minioStorage;
     private final AiKnowledgeService knowledgeService;
     private final AiQualityGateService qualityGateService;
+    private final AiImageService aiImageService;
+    private final MediaItemRepository mediaItemRepo;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String siteSlug;
@@ -153,6 +161,8 @@ public class AiAutomationService {
             MinioStorageService minioStorage,
             AiKnowledgeService knowledgeService,
             AiQualityGateService qualityGateService,
+            AiImageService aiImageService,
+            MediaItemRepository mediaItemRepo,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.site.slug") String siteSlug,
             @ConfigProperty(name = "app.site.url") String siteUrl,
@@ -174,6 +184,8 @@ public class AiAutomationService {
         this.minioStorage = minioStorage;
         this.knowledgeService = knowledgeService;
         this.qualityGateService = qualityGateService;
+        this.aiImageService = aiImageService;
+        this.mediaItemRepo = mediaItemRepo;
         this.objectMapper = objectMapper;
         this.siteSlug = siteSlug;
         this.siteUrl = siteUrl.replaceAll("/+$", "");
@@ -1097,22 +1109,128 @@ public class AiAutomationService {
 
             String richHtml = markdownToRichHtml(md);
 
-            // Ingest Hero image + up to (imagesPerPost - 1) inline product images into MinIO and embed them cleanly in the body
-            int maxImagesTotal = ps.imagesPerPost > 0 ? Math.min(5, ps.imagesPerPost) : 3;
+            // Image resolution pipeline:
+            // - imagesPerPost <= 0 -> 0 images (respect user's explicit 0-image setting)
+            // - autoImageFallback == OFF -> legacy crawl flow (Affiliate / Source images only)
+            // - autoImageFallback == ON  -> 4-tier safe chain:
+            //   Tier 0: AI Gen (only if allowAiImageGen == ON; credit/API error falls through cleanly)
+            //   Tier 1 & 2: Link Affiliate -> Source Review articles (result.images -> MinIO)
+            //   Tier 3: Safe MinIO Media Library fallback (Brand/Slug match -> Store image -> "fallback" tag)
+            int maxImagesTotal = ps.imagesPerPost <= 0 ? 0 : Math.min(5, ps.imagesPerPost);
+            boolean autoImageFallback = ps.pipelineConfig == null
+                    || !Boolean.FALSE.equals(ps.pipelineConfig.get("autoImageFallback"));
+            String resolvedImageSource = "NONE";
             List<String> inlineMinioImages = new ArrayList<>();
-            if (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty()) {
-                String rawHero = result.get("images").get(0).asText("").trim();
-                if (!rawHero.isEmpty()) {
-                    String minioHero = ingestImageToMinio(rawHero, "posts", postSlug + "-hero");
-                    post.image = minioHero != null ? minioHero : rawHero;
-                }
-                int inlineLimit = Math.max(0, maxImagesTotal - 1);
-                for (int i = 1; i < result.get("images").size() && inlineMinioImages.size() < inlineLimit; i++) {
-                    String rawInline = result.get("images").get(i).asText("").trim();
-                    if (rawInline.isEmpty() || rawInline.equals(rawHero)) continue;
-                    String uploaded = ingestImageToMinio(rawInline, "posts", postSlug + "-img-" + (inlineMinioImages.size() + 1));
-                    if (uploaded != null) {
-                        inlineMinioImages.add(uploaded);
+
+            if (maxImagesTotal > 0) {
+                if (!autoImageFallback) {
+                    // Legacy flow: crawl from Affiliate / Source only
+                    if (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty()) {
+                        String rawHero = result.get("images").get(0).asText("").trim();
+                        if (!rawHero.isEmpty()) {
+                            String minioHero = ingestImageToMinio(rawHero, "posts", postSlug + "-hero");
+                            post.image = minioHero != null ? minioHero : rawHero;
+                            resolvedImageSource = "LEGACY_CRAWL";
+                        }
+                        int inlineLimit = Math.max(0, maxImagesTotal - 1);
+                        for (int i = 1; i < result.get("images").size() && inlineMinioImages.size() < inlineLimit; i++) {
+                            String rawInline = result.get("images").get(i).asText("").trim();
+                            if (rawInline.isEmpty() || rawInline.equals(rawHero)) continue;
+                            String uploaded = ingestImageToMinio(rawInline, "posts", postSlug + "-img-" + (inlineMinioImages.size() + 1));
+                            if (uploaded != null) {
+                                inlineMinioImages.add(uploaded);
+                            }
+                        }
+                    }
+                } else {
+                    // Tier 0: AI Image Generation (when allowAiImageGen is ON) — grounded tightly in article title, excerpt, H2 headings & image_captions
+                    if (ps.allowAiImageGen) {
+                        try {
+                            String brandLabel = (job.storeName != null && !job.storeName.isBlank()) ? job.storeName.trim() : title;
+                            String firstCaption = (article.has("image_captions") && article.get("image_captions").isArray() && !article.get("image_captions").isEmpty())
+                                    ? article.get("image_captions").get(0).asText("").trim()
+                                    : "";
+                            String excerptCtx = post.excerpt != null ? post.excerpt.trim() : "";
+                            String h2Highlights = extractTopHeadings(richHtml, 3);
+                            StringBuilder rawBrief = new StringBuilder();
+                            rawBrief.append("Article Title: ").append(title);
+                            if (!brandLabel.equalsIgnoreCase(title)) rawBrief.append(" | Brand/Product: ").append(brandLabel);
+                            if (!primaryKw.isBlank()) rawBrief.append(" | Focus Topic: ").append(primaryKw);
+                            if (!firstCaption.isBlank()) rawBrief.append(" | Desired Scene: ").append(firstCaption);
+                            if (!excerptCtx.isBlank()) rawBrief.append(" | Article Summary: ").append(excerptCtx.length() > 260 ? excerptCtx.substring(0, 260) : excerptCtx);
+                            if (!h2Highlights.isBlank()) rawBrief.append(" | Key Sections: ").append(h2Highlights);
+
+                            String guidedPrompt = rawBrief.toString();
+                            try {
+                                AiImageService.EnhancePromptResponse enhanced = aiImageService.enhanceImagePrompt(
+                                        new AiImageService.EnhancePromptRequest(
+                                                rawBrief.toString(),
+                                                "EDITORIAL",
+                                                "BRIGHT",
+                                                "1536x1024",
+                                                ""
+                                        )
+                                );
+                                if (enhanced != null && enhanced.enhancedPrompt() != null && !enhanced.enhancedPrompt().isBlank()) {
+                                    guidedPrompt = enhanced.enhancedPrompt();
+                                }
+                            } catch (Exception enhanceEx) {
+                                LOG.debugf("Prompt enhancer skipped for job %d: %s", job.id, enhanceEx.getMessage());
+                            }
+
+                            AiImageService.GenerateImageResponse gen = aiImageService.generateAndStoreImage(
+                                    new AiImageService.GenerateImageRequest(
+                                            guidedPrompt,
+                                            "1536x1024",
+                                            "EDITORIAL",
+                                            "BRIGHT",
+                                            "",
+                                            postSlug + "-hero"
+                                    ),
+                                    false
+                            );
+                            if (gen != null && gen.imageUrl() != null && !gen.imageUrl().isBlank()) {
+                                post.image = gen.imageUrl();
+                                resolvedImageSource = "AI_GENERATED";
+                            }
+                        } catch (Exception aiImgEx) {
+                            LOG.warnf("AI hero image generation skipped/failed for job %d (%s) — falling back to Affiliate/Source/MinIO",
+                                    job.id, aiImgEx.getMessage());
+                        }
+                    }
+
+                    // Tier 1 & 2: Link Affiliate -> Source Review articles (already ordered by shared-research)
+                    if (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty()) {
+                        String usedHeroRaw = "";
+                        int startIdx = 0;
+                        if (post.image == null || post.image.isBlank()) {
+                            String rawHero = result.get("images").get(0).asText("").trim();
+                            if (!rawHero.isEmpty()) {
+                                String minioHero = ingestImageToMinio(rawHero, "posts", postSlug + "-hero");
+                                post.image = minioHero != null ? minioHero : rawHero;
+                                usedHeroRaw = rawHero;
+                                resolvedImageSource = "AFFILIATE_OR_SOURCE";
+                            }
+                            startIdx = 1;
+                        }
+                        int inlineLimit = Math.max(0, maxImagesTotal - 1);
+                        for (int i = startIdx; i < result.get("images").size() && inlineMinioImages.size() < inlineLimit; i++) {
+                            String rawInline = result.get("images").get(i).asText("").trim();
+                            if (rawInline.isEmpty() || rawInline.equals(usedHeroRaw)) continue;
+                            String uploaded = ingestImageToMinio(rawInline, "posts", postSlug + "-img-" + (inlineMinioImages.size() + 1));
+                            if (uploaded != null) {
+                                inlineMinioImages.add(uploaded);
+                            }
+                        }
+                    }
+
+                    // Tier 3: Safe MinIO Media Library fallback (Brand/Slug match -> Store image -> "fallback" tag)
+                    if (post.image == null || post.image.isBlank()) {
+                        String[] minioFallback = findSafeMinioFallbackImage(job.storeName, postSlug, storeSlugForLink);
+                        if (minioFallback != null) {
+                            post.image = minioFallback[0];
+                            resolvedImageSource = minioFallback[1];
+                        }
                     }
                 }
             }
@@ -1185,6 +1303,7 @@ public class AiAutomationService {
             summary.put("postStatus", post.status);
             summary.put("primaryKeyword", primaryKw);
             summary.put("seoScore", seoScore);
+            summary.put("imageSource", resolvedImageSource);
             summary.put("qualityGate", qg);
 
             boolean explicitAutoSocial = job.inputPayload != null && Boolean.TRUE.equals(job.inputPayload.get("autoCreateSocial"));
@@ -1563,7 +1682,7 @@ public class AiAutomationService {
         promptSettingsMap.put("locale", ps.locale != null ? ps.locale : "en-US");
         promptSettingsMap.put("minWords", ps.minWords > 0 ? ps.minWords : 900);
         promptSettingsMap.put("maxWords", ps.maxWords > 0 ? ps.maxWords : 1200);
-        promptSettingsMap.put("imagesPerPost", ps.imagesPerPost > 0 ? ps.imagesPerPost : 3);
+        promptSettingsMap.put("imagesPerPost", Math.max(0, Math.min(5, ps.imagesPerPost)));
         promptSettingsMap.put("internalLinksPerPost", ps.internalLinksPerPost > 0 ? ps.internalLinksPerPost : 3);
         if (ps.defaultCta != null && !ps.defaultCta.isBlank()) {
             promptSettingsMap.put("defaultCta", ps.defaultCta.trim());
@@ -1641,7 +1760,8 @@ public class AiAutomationService {
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(researchBaseUrl + "/v1/jobs"))
-                    .timeout(Duration.ofSeconds(4))
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                     .build();
@@ -1663,6 +1783,73 @@ public class AiAutomationService {
             job.errorCode = "RESEARCH_UNREACHABLE";
             job.errorMessage = e.getMessage();
         }
+    }
+
+    /**
+     * Tier 3 safe MinIO fallback: never grabs an unrelated brand's photo.
+     * Priority: (3a) Media Library image matching Brand/Slug -> (3b) Store's existing image/logo -> (3c) Media Library item tagged "fallback".
+     */
+    private String[] findSafeMinioFallbackImage(String storeName, String postSlug, String storeSlug) {
+        try {
+            String brandSlug = toSlug(storeName != null && !storeName.isBlank() ? storeName : postSlug);
+            String brandLower = storeName != null ? storeName.trim().toLowerCase() : "";
+
+            // 3a. Match existing MinIO Media Library image by Brand name or Slug
+            if (!brandSlug.isBlank() || !brandLower.isBlank()) {
+                String patternSlug = "%" + brandSlug + "%";
+                String patternName = !brandLower.isBlank() ? "%" + brandLower + "%" : patternSlug;
+                MediaItemEntity matched = mediaItemRepo.find(
+                        "isDeleted = false AND LOWER(COALESCE(mimeType, '')) LIKE 'image/%' "
+                                + "AND (LOWER(name) LIKE ?1 OR LOWER(objectKey) LIKE ?1 OR LOWER(name) LIKE ?2 OR LOWER(objectKey) LIKE ?2) "
+                                + "ORDER BY id DESC",
+                        patternSlug, patternName
+                ).firstResult();
+                if (matched != null && matched.url != null && !matched.url.isBlank()) {
+                    return new String[]{matched.url.trim(), "MINIO_BRAND"};
+                }
+            }
+
+            // 3b. Store's existing banner/logo on MinIO
+            if (storeSlug != null && !storeSlug.isBlank()) {
+                StoreEntity st = storeRepo.find("slug", storeSlug).firstResult();
+                if (st != null) {
+                    String candidate = (st.logo != null && !st.logo.isBlank()) ? st.logo.trim() : null;
+                    if (candidate != null && (candidate.startsWith("http://") || candidate.startsWith("https://") || candidate.startsWith("/"))) {
+                        return new String[]{candidate, "MINIO_STORE"};
+                    }
+                }
+            }
+
+            // 3c. Explicit "fallback" tagged image in MinIO Media Library
+            List<MediaItemEntity> recentImages = mediaItemRepo.find(
+                    "isDeleted = false AND LOWER(COALESCE(mimeType, '')) LIKE 'image/%' ORDER BY id DESC"
+            ).page(0, 60).list();
+            for (MediaItemEntity item : recentImages) {
+                if (item.tags != null && item.url != null && !item.url.isBlank()) {
+                    for (String t : item.tags) {
+                        if (t != null && "fallback".equalsIgnoreCase(t.trim())) {
+                            return new String[]{item.url.trim(), "MINIO_FALLBACK_TAG"};
+                        }
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            LOG.warnf("Safe MinIO fallback lookup skipped: %s", ex.getMessage());
+        }
+        return null;
+    }
+
+    private String extractTopHeadings(String html, int maxCount) {
+        if (html == null || html.isBlank() || maxCount <= 0) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?is)<h2[^>]*>(.*?)</h2>").matcher(html);
+        List<String> out = new ArrayList<>();
+        while (m.find() && out.size() < maxCount) {
+            String clean = m.group(1).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+            if (!clean.isBlank() && !clean.toLowerCase().contains("frequently asked")) {
+                out.add(clean);
+            }
+        }
+        return String.join("; ", out);
     }
 
     private String hmacSha256Hex(String secret, String payload) {
