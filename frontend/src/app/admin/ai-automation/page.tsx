@@ -1,4 +1,5 @@
 'use client';
+// Synced with backend PageResponse & schema 021-022
 
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
