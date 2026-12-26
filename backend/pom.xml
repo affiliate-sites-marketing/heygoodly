@@ -43,6 +43,7 @@
         <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-cache</artifactId></dependency>
         <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-scheduler</artifactId></dependency>
         <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-hibernate-validator</artifactId></dependency>
+        <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-liquibase</artifactId></dependency>
         <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>
 
         <!-- Standalone BCryptPasswordEncoder (compatible with existing $2a$10$ hashes in DB) -->

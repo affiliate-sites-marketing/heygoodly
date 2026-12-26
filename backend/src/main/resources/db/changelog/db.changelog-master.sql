@@ -1267,6 +1267,8 @@ DROP INDEX IF EXISTS public.idx_tags_is_active;
 
 
 --changeset heygoodly:016-affiliate-ads-tracking
+--preconditions onFail:MARK_RAN
+--precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ad_pixels'
 CREATE TABLE IF NOT EXISTS ad_pixels (
     id                      BIGSERIAL PRIMARY KEY,
     platform                VARCHAR(24)  NOT NULL, -- META, TIKTOK
@@ -1334,6 +1336,8 @@ CREATE INDEX IF NOT EXISTS idx_conversions_created ON affiliate_conversions (cre
 CREATE INDEX IF NOT EXISTS idx_conversions_click ON affiliate_conversions (click_id);
 
 --changeset heygoodly:017-social-publishing-postiz
+--preconditions onFail:MARK_RAN
+--precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'social_posts'
 CREATE TABLE IF NOT EXISTS social_connections (
     id                  BIGSERIAL PRIMARY KEY,
     api_base_url        VARCHAR(500) NOT NULL DEFAULT 'http://shared-postiz:5000/api/public/v1',
@@ -1420,6 +1424,8 @@ CREATE INDEX IF NOT EXISTS idx_social_targets_post ON social_post_targets (socia
 
 
 --changeset heygoodly:018-ai-automation-factory
+--preconditions onFail:MARK_RAN
+--precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ai_prompt_settings'
 CREATE TABLE IF NOT EXISTS ai_prompt_settings (
     id                          BIGSERIAL PRIMARY KEY,
     persona                     VARCHAR(255) NOT NULL DEFAULT 'Senior Editorial & Affiliate Product Reviewer',
@@ -1528,6 +1534,8 @@ INSERT INTO ai_news_sources (name, category, rss_url, auto_enabled, max_articles
 ON CONFLICT (rss_url) DO NOTHING;
 
 --changeset heygoodly:019-social-postiz-pro-features
+--preconditions onFail:MARK_RAN
+--precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'social_posts' AND column_name = 'evergreen_enabled'
 ALTER TABLE social_channels ADD COLUMN IF NOT EXISTS platform_settings JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS first_comment_delay_minutes INT NOT NULL DEFAULT 0;
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS thread_parts JSONB NOT NULL DEFAULT '[]'::jsonb;
@@ -1576,6 +1584,8 @@ WHERE r.slug IN ('super_admin', 'admin')
 ON CONFLICT DO NOTHING;
 
 --changeset heygoodly:021-ai-knowledge-and-pipeline splitStatements:true endDelimiter:;
+--preconditions onFail:MARK_RAN
+--precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ai_prompt_settings' AND column_name = 'pipeline_config'
 ALTER TABLE ai_prompt_settings
     ADD COLUMN IF NOT EXISTS pipeline_config JSONB NOT NULL DEFAULT '{}'::jsonb;
 
