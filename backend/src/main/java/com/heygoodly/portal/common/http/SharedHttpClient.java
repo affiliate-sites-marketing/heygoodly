@@ -6,31 +6,48 @@ import java.time.Duration;
 /**
  * Shared singleton HttpClient holder to avoid spawning 15+ separate SelectorManager threads,
  * SSLContexts, and connection pools inside a memory-constrained Quarkus Native container (-Xmx96m).
- * Lazy initialization via holder class guarantees GraalVM Native runtime initialization safety.
+ *
+ * Uses double-checked volatile lazy initialization inside methods (zero static initializer /
+ * Holder <clinit>) so GraalVM Native Image never instantiates HttpClient at build time.
  */
 public final class SharedHttpClient {
+
+    private static volatile HttpClient defaultInstance;
+    private static volatile HttpClient redirectInstance;
 
     private SharedHttpClient() {
     }
 
-    private static final class DefaultHolder {
-        static final HttpClient INSTANCE = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(12))
-                .build();
-    }
-
-    private static final class RedirectHolder {
-        static final HttpClient INSTANCE = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(12))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-    }
-
     public static HttpClient defaultClient() {
-        return DefaultHolder.INSTANCE;
+        HttpClient client = defaultInstance;
+        if (client == null) {
+            synchronized (SharedHttpClient.class) {
+                client = defaultInstance;
+                if (client == null) {
+                    client = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(12))
+                            .build();
+                    defaultInstance = client;
+                }
+            }
+        }
+        return client;
     }
 
     public static HttpClient redirectClient() {
-        return RedirectHolder.INSTANCE;
+        HttpClient client = redirectInstance;
+        if (client == null) {
+            synchronized (SharedHttpClient.class) {
+                client = redirectInstance;
+                if (client == null) {
+                    client = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(12))
+                            .followRedirects(HttpClient.Redirect.NORMAL)
+                            .build();
+                    redirectInstance = client;
+                }
+            }
+        }
+        return client;
     }
 }
