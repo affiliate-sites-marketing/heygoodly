@@ -1,6 +1,8 @@
 package com.heygoodly.portal.modules.ai.service;
 
 
+import com.heygoodly.portal.common.constants.AiPipelineConstants;
+import com.heygoodly.portal.common.constants.AiPrompts;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -190,26 +192,8 @@ public class AiImageService {
         try {
             boolean isAdDesign = "AD_DESIGN".equals(style) || "DEAL_BANNER".equals(style);
             String systemInstruction = isAdDesign
-                    ? """
-                    You are a Senior Performance Marketing Graphic Designer creating high-converting commercial ad posters (similar to social review banners with co-branded header, pill badge, bold 2-tone typography headline, crisp product hero visual, and bottom CTA pill button).
-                    Convert the user's brief (Vietnamese or English) into ONE concise, detailed English commercial graphic design prompt (65-95 words).
-                    Rules:
-                    - Explicitly describe the exact layout structure: top clean header bar, pill category badge, bold high-contrast 2-line headline, dark gradient scrim over the real product hero subject for crisp readability, concise bullet highlights, and bottom rounded CTA pill button.
-                    - Match the exact target aspect ratio (1:1 square / 3:2 landscape / 2:3 vertical).
-                    - Keep typography clean, bold, and legible — include ONLY exact text specified in the brief or overlayText.
-                    Return strict JSON only: {"prompt":"...","altText":"..."} (altText <= 120 chars, natural SEO description with NO mention of AI).
-                    """
-                    : """
-                    You are an editorial art director specializing in Google Discover and high-converting social media photography.
-                    Convert the user's brief (Vietnamese or English) into ONE concise, realistic English photography prompt (55-85 words).
-                    Rules:
-                    - Focus on authentic real-world editorial photography (50mm lens, natural lighting, realistic textures, subtle film grain, clear focal subject).
-                    - NEVER make it look like glossy CGI, 3D plastic render, or oversaturated AI art.
-                    - NEVER invent fake brand logos, watermarks, or random gibberish text.
-                    - If overlayText is empty, explicitly require zero text and clean visual composition.
-                    - If overlayText is provided, integrate ONLY that exact text cleanly on a minimal editorial badge.
-                    Return strict JSON only: {"prompt":"...","altText":"..."} (altText <= 120 chars, natural SEO description with NO mention of AI).
-                    """;
+                    ? AiPrompts.IMAGE_PROMPT_ENHANCER_AD_DESIGN_SYSTEM
+                    : AiPrompts.IMAGE_PROMPT_ENHANCER_EDITORIAL_SYSTEM;
 
             String userMsg = "Brief: " + rawIdea
                     + "\nStyle preset: " + style
@@ -231,7 +215,7 @@ public class AiImageService {
                     .timeout(Duration.ofSeconds(25))
                     .header("Authorization", "Bearer " + siteApiKey)
                     .header("Content-Type", "application/json")
-                    .header("X-Action-Tag", "image_prompt_enhancer")
+                    .header("X-Action-Tag", AiPipelineConstants.AiActionTags.IMAGE_PROMPT_ENHANCER)
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                     .build();
 
@@ -260,7 +244,7 @@ public class AiImageService {
         try {
             AiPromptSettingsEntity ps = promptSettingsRepo.findFirst().orElse(null);
             if (ps == null || ps.pipelineConfig == null) return true;
-            return !Boolean.FALSE.equals(ps.pipelineConfig.get("autoImageFallback"));
+            return !Boolean.FALSE.equals(ps.pipelineConfig.get(AiPipelineConstants.PipelineConfigKeys.AUTO_IMAGE_FALLBACK));
         } catch (Exception ignored) {
             return true;
         }
@@ -307,7 +291,7 @@ public class AiImageService {
                     .timeout(Duration.ofSeconds(95))
                     .header("Authorization", "Bearer " + siteApiKey)
                     .header("Content-Type", "application/json")
-                    .header("X-Action-Tag", "image_generator")
+                    .header("X-Action-Tag", AiPipelineConstants.AiActionTags.IMAGE_GENERATOR)
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
                     .build();
 
@@ -445,7 +429,7 @@ public class AiImageService {
             for (MediaItemEntity item : recent) {
                 if (item.tags != null && item.url != null && !item.url.isBlank()) {
                     for (String t : item.tags) {
-                        if (t != null && "fallback".equalsIgnoreCase(t.trim())) {
+                        if (t != null && AiPipelineConstants.AiActionTags.FALLBACK_MEDIA_TAG.equalsIgnoreCase(t.trim())) {
                             return buildFallbackResponse(item.url.trim(), item.objectKey, size, finalPrompt,
                                     "[Dự phòng MinIO (tag fallback) — 0 credit] " + truncate(hint, 80));
                         }

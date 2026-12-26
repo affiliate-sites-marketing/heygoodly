@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.social.service;
 
 
+import com.heygoodly.portal.common.constants.AiPrompts;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -159,22 +160,18 @@ public class SocialCommentService {
         String caption = target.customCaption != null ? target.customCaption : (post != null ? post.baseCaption : "");
         boolean isVi = !"en".equalsIgnoreCase(lang);
 
-        String fallback = isVi
-                ? "Cảm ơn bạn đã quan tâm nhé! Mình gửi bạn link xem chi tiết & mã giảm giá mới nhất tại đây nha 👉 " + link
-                : "Thanks for asking! Here is the full review & verified deal link for you 👉 " + link;
+        String fallback = (isVi ? AiPrompts.SOCIAL_COMMENT_FALLBACK_VI : AiPrompts.SOCIAL_COMMENT_FALLBACK_EN) + link;
 
         if (siteApiKey == null || siteApiKey.isBlank()) {
             return Map.of("suggestion", fallback, "usedAi", false);
         }
 
         try {
-            String prompt = (isVi
-                    ? "Bạn là quản trị viên Fanpage thân thiện. Hãy viết 1 câu trả lời bình luận ngắn gọn (1-2 câu, tự nhiên như người thật, không quá salesy) cho bình luận của khách hàng.\n"
-                    : "You are a friendly social media manager. Write a short, natural 1-2 sentence reply to the customer comment.\n")
+            String prompt = (isVi ? AiPrompts.SOCIAL_COMMENT_REPLY_VI_SYSTEM : AiPrompts.SOCIAL_COMMENT_REPLY_EN_SYSTEM)
                     + "Bài đăng: " + truncate(caption, 350) + "\n"
                     + "Bình luận của khách: " + truncate(customerComment, 250) + "\n"
                     + (link.isBlank() ? "" : "Link bài viết/ưu đãi cần kèm tự nhiên: " + link + "\n")
-                    + "Chỉ trả về đúng nội dung câu trả lời, không thêm ngoặc kép hay giải thích.";
+                    + AiPrompts.SOCIAL_COMMENT_REPLY_OUTPUT_RULE;
 
             Map<String, Object> body = Map.of(
                     "messages", List.of(Map.of("role", "user", "content", prompt)),

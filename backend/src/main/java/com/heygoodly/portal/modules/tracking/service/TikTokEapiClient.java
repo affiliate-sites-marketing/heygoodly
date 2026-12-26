@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.tracking.service;
 
 
+import com.heygoodly.portal.common.config.ExternalApiProperties;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
@@ -22,11 +23,13 @@ import java.util.Map;
 public class TikTokEapiClient {
 
     private final ObjectMapper objectMapper;
+    private final ExternalApiProperties externalApis;
     private final HttpClient httpClient;
 
     @Inject
-    public TikTokEapiClient(ObjectMapper objectMapper) {
+    public TikTokEapiClient(ObjectMapper objectMapper, ExternalApiProperties externalApis) {
         this.objectMapper = objectMapper;
+        this.externalApis = externalApis;
         this.httpClient = SharedHttpClient.defaultClient();
     }
 
@@ -71,7 +74,7 @@ public class TikTokEapiClient {
             }
 
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create("https://business-api.tiktok.com/open_api/v1.3/event/track/"))
+                    .uri(URI.create(externalApis.tiktokEapiUrl().trim()))
                     .timeout(Duration.ofSeconds(12))
                     .header("Content-Type", "application/json")
                     .header("Access-Token", pixel.accessToken)

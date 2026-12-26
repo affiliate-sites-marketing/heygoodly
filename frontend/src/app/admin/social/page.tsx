@@ -58,6 +58,8 @@ import SocialMobilePhonePreview from './_components/SocialMobilePhonePreview';
 import DirectSocialAppsPanel from './_components/DirectSocialAppsPanel';
 import SocialBrandLogo from '@/components/admin/SocialBrandLogo';
 import {
+  SOCIAL_CONNECTION_MODE,
+  SOCIAL_PROVIDER_DIRECT_META,
   SOCIAL_REVISE_TARGET_OPTIONS,
   TIKTOK_PUBLISH_MODE_OPTIONS,
 } from '@/constants/social';
@@ -3357,8 +3359,8 @@ export function SocialHubCore({
                                 <SocialBrandLogo platform={ch.platform} size={9} />
                                 {ch.platform}
                               </span>
-                              {ch.platformSettings?._provider === 'DIRECT_META' && (
-                                ch.platformSettings?._connectionMode === 'BM_TOKEN' ? (
+                              {ch.platformSettings?._provider === SOCIAL_PROVIDER_DIRECT_META && (
+                                ch.platformSettings?._connectionMode === SOCIAL_CONNECTION_MODE.BM_TOKEN ? (
                                   <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-black uppercase whitespace-nowrap shrink-0">
                                     {typeof ch.platformSettings?._bmLabel === 'string' && ch.platformSettings._bmLabel.trim()
                                       ? `BM · ${ch.platformSettings._bmLabel.trim()}`
@@ -3520,7 +3522,7 @@ export function SocialHubCore({
                           <Power size={11} />
                           {isOn ? (isVi ? 'Tạm dừng' : 'Pause') : (isVi ? 'Bật lại' : 'Resume')}
                         </button>
-                        {ch.platformSettings?._provider === 'DIRECT_META' && (
+                        {ch.platformSettings?._provider === SOCIAL_PROVIDER_DIRECT_META && (
                           <button
                             type="button"
                             disabled={testingChannelId === ch.id}
@@ -3531,7 +3533,7 @@ export function SocialHubCore({
                             {testingChannelId === ch.id ? '...' : 'Test'}
                           </button>
                         )}
-                        {ch.platformSettings?._provider === 'DIRECT_META' &&
+                        {ch.platformSettings?._provider === SOCIAL_PROVIDER_DIRECT_META &&
                           ['facebook', 'instagram', 'threads'].some((p) => (ch.platform || '').toLowerCase().includes(p)) && (
                           <button
                             type="button"
@@ -3795,7 +3797,7 @@ export function SocialHubCore({
                           )}
                           {tg.status === SocialTargetStatus.PUBLISHED && tg.externalPostId && (() => {
                             const matchedCh = channels.find((c) => c.id === tg.channelId);
-                            if (matchedCh?.platformSettings?._provider !== 'DIRECT_META') return null;
+                            if (matchedCh?.platformSettings?._provider !== SOCIAL_PROVIDER_DIRECT_META) return null;
                             return (
                               <button
                                 type="button"

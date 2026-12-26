@@ -47,6 +47,7 @@ import {
   SOCIAL_TONE_PRESET_OPTIONS,
   WRITING_RULE_LABELS_VI,
 } from '@/constants/social';
+import { AI_AUTOMATION_STORAGE_KEY } from '@/constants/ai-image';
 import { CORE_HUB_PUBLIC_URL } from '@/constants/site';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import {
@@ -324,7 +325,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
   // Remember user's preferred Zero-Friction Defaults across reloads
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('ai_automation_defaults_v1');
+      const saved = localStorage.getItem(AI_AUTOMATION_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.jobPublishMode !== undefined) setJobPublishMode(parsed.jobPublishMode);
@@ -345,7 +346,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
   useEffect(() => {
     try {
       localStorage.setItem(
-        'ai_automation_defaults_v1',
+        AI_AUTOMATION_STORAGE_KEY,
         JSON.stringify({
           jobPublishMode,
           jobSocialMode,

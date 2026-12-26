@@ -1,0 +1,143 @@
+# =============================================================================
+# Affiliate Portal Backend — Quarkus 3.17.6 Native (Multi-Site via .env)
+# =============================================================================
+quarkus:
+  application:
+    name: ${APP_SLUG:portal}-backend-quarkus-native
+  http:
+    port: ${SERVER_PORT:8080}
+    limits:
+      max-body-size: 20M
+    cors:
+      ~: true
+      origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://127.0.0.1:3000}
+      methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+      headers: Authorization,Content-Type,Accept,Accept-Language,X-Locale,Origin,X-Requested-With,Cache-Control,Pragma,X-Device-Id,X-Client-Timezone
+      access-control-allow-credentials: true
+  vertx:
+    event-loops-pool-size: ${VERTX_EVENT_LOOPS:2}
+  ssl:
+    native: true
+  native:
+    additional-build-args: -H:+ReportExceptionStackTraces
+  datasource:
+    db-kind: postgresql
+    username: ${DB_USER:${DB_USERNAME:heygoodly_user}}
+    password: ${DB_PASSWORD:heygoodly_pass}
+    jdbc:
+      url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:heygoodly_db}
+      min-size: 2
+      max-size: ${DB_POOL_MAX_SIZE:8}
+      acquisition-timeout: 10S
+  liquibase:
+    migrate-at-start: true
+    change-log: db/changelog/db.changelog-master.sql
+    validate-on-migrate: true
+  hibernate-orm:
+    database:
+      generation: none
+    log:
+      sql: false
+    jdbc:
+      timezone: UTC
+  jackson:
+    fail-on-unknown-properties: false
+    write-dates-as-timestamps: false
+  smallrye-health:
+    root-path: /q/health
+  cache:
+    caffeine:
+      "public-settings":
+        expire-after-write: 60S
+        maximum-size: 16
+      "public-menus":
+        expire-after-write: 60S
+        maximum-size: 16
+      "ai-prompt-settings":
+        expire-after-write: 60S
+        maximum-size: 4
+  log:
+    level: INFO
+    category:
+      "com.heygoodly.portal":
+        level: ${LOG_LEVEL_APP:INFO}
+
+app:
+  site:
+    slug: ${APP_SLUG:heygoodly}
+    url: ${APP_SITE_URL:http://localhost:3001}
+  affiliate:
+    default-fallback-url: ${AFFILIATE_DEFAULT_FALLBACK_URL:https://heygoodly.com}
+  jwt:
+    secret: ${JWT_SECRET:Q0hBTkdFX01FX0pXVF9TRUNSRVJfNDhfQllURVNfT05fVlBTXzIwMjY=}
+    access-expiration-ms: ${JWT_ACCESS_TOKEN_EXPIRATION_MS:86400000}
+    refresh-expiration-ms: ${JWT_REFRESH_TOKEN_EXPIRATION_MS:604800000}
+  two-factor:
+    issuer: ${TWO_FACTOR_ISSUER:HeyGoodlyProCMS}
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:9000}
+    public-url: ${MINIO_PUBLIC_URL:/media}
+    access-key: ${MINIO_ACCESS_KEY:minioadmin}
+    secret-key: ${MINIO_SECRET_KEY:minioadmin}
+    bucket-name: ${MINIO_BUCKET_NAME:heygoodly-media}
+  pixabay:
+    api-key: ${PIXABAY_API_KEY:}
+    api-url: ${PIXABAY_API_URL:https://pixabay.com/api/}
+  unsplash:
+    access-key: ${UNSPLASH_ACCESS_KEY:}
+    api-url: ${UNSPLASH_API_URL:https://api.unsplash.com}
+  openverse:
+    api-url: ${OPENVERSE_API_URL:https://api.openverse.org/v1/images/}
+    token-url: ${OPENVERSE_TOKEN_URL:https://api.openverse.org/v1/auth_tokens/token/}
+    client-id: ${OPENVERSE_CLIENT_ID:}
+    client-secret: ${OPENVERSE_CLIENT_SECRET:}
+  geoip:
+    db-path: ${GEOIP_DB_PATH:deploy/geoip/GeoLite2-Country.mmdb}
+  ai:
+    base-url: ${SPRING_AI_OPENAI_BASE_URL:https://openrouter.ai/api}
+    api-key: ${SPRING_AI_OPENAI_API_KEY:}
+    model: ${SPRING_AI_OPENAI_MODEL:openrouter/free}
+  tracking:
+    postback-secret: ${TRACKING_POSTBACK_SECRET:change_me_postback_secret}
+  corehub:
+    base-url: ${CORE_HUB_URL:http://core-hub:8080/v1}
+    site-api-key: ${SITE_API_KEY:}
+  postiz:
+    base-url: ${POSTIZ_API_URL:http://shared-postiz:5000/api/public/v1}
+    api-key: ${POSTIZ_API_KEY:}
+  research:
+    base-url: ${SHARED_RESEARCH_URL:http://shared-research:8090}
+    callback-secret: ${RESEARCH_CALLBACK_SECRET:change-me-callback-hmac-secret}
+  external-api:
+    telegram-api-base: ${TELEGRAM_API_BASE_URL:https://api.telegram.org}
+    google-sheets-base: ${GOOGLE_SHEETS_BASE_URL:https://docs.google.com/spreadsheets}
+    google-favicon-url: ${GOOGLE_FAVICON_URL:https://www.google.com/s2/favicons}
+    meta-capi-base: ${META_CAPI_BASE_URL:https://graph.facebook.com/v22.0}
+    tiktok-eapi-url: ${TIKTOK_EAPI_URL:https://business-api.tiktok.com/open_api/v1.3/event/track/}
+    facebook-public-base: ${FACEBOOK_PUBLIC_BASE_URL:https://www.facebook.com}
+    x-public-base: ${X_PUBLIC_BASE_URL:https://x.com}
+    pinterest-public-base: ${PINTEREST_PUBLIC_BASE_URL:https://www.pinterest.com}
+  social:
+    postiz-default-api-url: ${POSTIZ_API_URL:http://shared-postiz:5000/api/public/v1}
+    postiz-media-internal-base-url: ${POSTIZ_MEDIA_INTERNAL_BASE_URL:http://shared-minio:9000}
+    ai-caption-model: ${SOCIAL_AI_CAPTION_MODEL:gpt-6-luna}
+    default-evergreen-days: ${SOCIAL_DEFAULT_EVERGREEN_DAYS:21}
+    default-first-comment-delay-minutes: ${SOCIAL_FIRST_COMMENT_DELAY_MINUTES:2}
+    max-media-per-post: ${SOCIAL_MAX_MEDIA_PER_POST:10}
+    quote-card-footer: ${SOCIAL_QUOTE_CARD_FOOTER:LINK IN FIRST COMMENT / BIO}
+    postiz-cookie-domain: ${POSTIZ_COOKIE_DOMAIN:}
+    api:
+      meta-graph-version: ${SOCIAL_META_GRAPH_VERSION:v22.0}
+      facebook-oauth-url: ${SOCIAL_FB_OAUTH_URL:https://www.facebook.com}
+      facebook-graph-url: ${SOCIAL_FB_GRAPH_URL:https://graph.facebook.com}
+      instagram-oauth-url: ${SOCIAL_IG_OAUTH_URL:https://www.instagram.com/oauth/authorize}
+      instagram-token-url: ${SOCIAL_IG_TOKEN_URL:https://api.instagram.com/oauth/access_token}
+      instagram-graph-url: ${SOCIAL_IG_GRAPH_URL:https://graph.instagram.com}
+      threads-oauth-url: ${SOCIAL_THREADS_OAUTH_URL:https://www.threads.com/oauth/authorize}
+      threads-graph-url: ${SOCIAL_THREADS_GRAPH_URL:https://graph.threads.net}
+      tiktok-oauth-url: ${SOCIAL_TIKTOK_OAUTH_URL:https://www.tiktok.com/v2/auth/authorize/}
+      tiktok-api-url: ${SOCIAL_TIKTOK_API_URL:https://open.tiktokapis.com/v2}
+      x-oauth-url: ${SOCIAL_X_OAUTH_URL:https://x.com/i/oauth2/authorize}
+      x-api-url: ${SOCIAL_X_API_URL:https://api.x.com/2}
+      pinterest-oauth-url: ${SOCIAL_PINTEREST_OAUTH_URL:https://www.pinterest.com/oauth/}
+      pinterest-api-url: ${SOCIAL_PINTEREST_API_URL:https://api.pinterest.com/v5}

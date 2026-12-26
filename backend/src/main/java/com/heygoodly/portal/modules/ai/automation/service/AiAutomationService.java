@@ -4,6 +4,9 @@ package com.heygoodly.portal.modules.ai.automation.service;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.heygoodly.portal.common.config.ExternalApiProperties;
+import com.heygoodly.portal.common.constants.AiPipelineConstants;
+import com.heygoodly.portal.common.constants.AiPrompts;
 import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.ai.automation.entity.AiAutomationJobEntity;
@@ -137,6 +140,7 @@ public class AiAutomationService {
     private final AiQualityGateService qualityGateService;
     private final AiImageService aiImageService;
     private final MediaItemRepository mediaItemRepo;
+    private final ExternalApiProperties externalApiProps;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String siteSlug;
@@ -163,6 +167,7 @@ public class AiAutomationService {
             AiQualityGateService qualityGateService,
             AiImageService aiImageService,
             MediaItemRepository mediaItemRepo,
+            ExternalApiProperties externalApiProps,
             ObjectMapper objectMapper,
             @ConfigProperty(name = "app.site.slug") String siteSlug,
             @ConfigProperty(name = "app.site.url") String siteUrl,
@@ -186,6 +191,7 @@ public class AiAutomationService {
         this.qualityGateService = qualityGateService;
         this.aiImageService = aiImageService;
         this.mediaItemRepo = mediaItemRepo;
+        this.externalApiProps = externalApiProps;
         this.objectMapper = objectMapper;
         this.siteSlug = siteSlug;
         this.siteUrl = siteUrl.replaceAll("/+$", "");
@@ -209,10 +215,11 @@ public class AiAutomationService {
         String gid = gidMatcher.find() ? gidMatcher.group(1) : null;
 
         List<String> candidateUrls = new ArrayList<>();
+        String sheetsBase = externalApiProps.clean(externalApiProps.googleSheetsBase());
         Matcher pubMatcher = GSHEET_PUB_PATTERN.matcher(trimmed);
         if (pubMatcher.find()) {
             String pubId = pubMatcher.group(1);
-            String base = "https://docs.google.com/spreadsheets/d/e/" + pubId + "/pub?output=csv";
+            String base = sheetsBase + "/d/e/" + pubId + "/pub?output=csv";
             candidateUrls.add(gid != null ? base + "&single=true&gid=" + gid : base);
         } else {
             Matcher idMatcher = GSHEET_ID_PATTERN.matcher(trimmed);
@@ -221,11 +228,11 @@ public class AiAutomationService {
             }
             String sheetId = idMatcher.group(1);
             if (gid != null) {
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/export?format=csv&gid=" + gid);
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/gviz/tq?tqx=out:csv&gid=" + gid);
+                candidateUrls.add(sheetsBase + "/d/" + sheetId + "/export?format=csv&gid=" + gid);
+                candidateUrls.add(sheetsBase + "/d/" + sheetId + "/gviz/tq?tqx=out:csv&gid=" + gid);
             }
-            candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/export?format=csv");
-            candidateUrls.add("https://docs.google.com/spreadsheets/d/" + sheetId + "/gviz/tq?tqx=out:csv");
+            candidateUrls.add(sheetsBase + "/d/" + sheetId + "/export?format=csv");
+            candidateUrls.add(sheetsBase + "/d/" + sheetId + "/gviz/tq?tqx=out:csv");
         }
 
         int lastStatus = 0;
@@ -619,14 +626,7 @@ public class AiAutomationService {
             );
         }
         try {
-            String systemPrompt = """
-                    You are a senior Google SEO Keyword Strategist for US Affiliate Review websites (2026).
-                    Return ONLY a valid JSON object with exact keys:
-                    - "primaryKeyword": 1 high-buyer-intent focus keyword (3-6 words, lowercase)
-                    - "secondaryKeywords": array of 6-8 natural semantic/LSI long-tail buyer keywords
-                    - "suggestedSlug": clean 3-6 word lowercase hyphenated URL slug containing primaryKeyword
-                    - "suggestedTitle": 50-60 char high-CTR SEO meta title with primaryKeyword front-loaded
-                    """;
+            String systemPrompt = AiPrompts.SEO_KEYWORD_STRATEGIST_SYSTEM;
             String userPrompt = "Brand / Product: " + brand
                     + (req.affiliateUrl() != null && !req.affiliateUrl().isBlank() ? "\nURL: " + req.affiliateUrl().trim() : "")
                     + "\nSearch Intent: " + intent;
@@ -643,7 +643,7 @@ public class AiAutomationService {
                     .uri(URI.create(coreHubBaseUrl + "/chat/completions"))
                     .timeout(Duration.ofSeconds(25))
                     .header("Authorization", "Bearer " + siteApiKey)
-                    .header("X-Action-Tag", "seo_keyword_suggest")
+                    .header("X-Action-Tag", AiPipelineConstants.AiActionTags.SEO_KEYWORD_SUGGEST)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
                     .build();
@@ -905,7 +905,7 @@ public class AiAutomationService {
             }
             if ((store.logo == null || store.logo.isBlank()) && store.displayDomain != null && !store.displayDomain.isBlank()) {
                 String logoMinio = ingestImageToMinio(
-                        "https://www.google.com/s2/favicons?domain=" + store.displayDomain + "&sz=256",
+                        externalApiProps.clean(externalApiProps.googleFaviconUrl()) + "?domain=" + store.displayDomain + "&sz=256",
                         "stores",
                         storeSlugForLink + "-logo"
                 );
@@ -1118,8 +1118,8 @@ public class AiAutomationService {
             //   Tier 3: Safe MinIO Media Library fallback (Brand/Slug match -> Store image -> "fallback" tag)
             int maxImagesTotal = ps.imagesPerPost <= 0 ? 0 : Math.min(5, ps.imagesPerPost);
             boolean autoImageFallback = ps.pipelineConfig == null
-                    || !Boolean.FALSE.equals(ps.pipelineConfig.get("autoImageFallback"));
-            String resolvedImageSource = "NONE";
+                    || !Boolean.FALSE.equals(ps.pipelineConfig.get(AiPipelineConstants.PipelineConfigKeys.AUTO_IMAGE_FALLBACK));
+            String resolvedImageSource = AiPipelineConstants.ImageSource.NONE.name();
             List<String> inlineMinioImages = new ArrayList<>();
 
             if (maxImagesTotal > 0) {
@@ -1130,7 +1130,7 @@ public class AiAutomationService {
                         if (!rawHero.isEmpty()) {
                             String minioHero = ingestImageToMinio(rawHero, "posts", postSlug + "-hero");
                             post.image = minioHero != null ? minioHero : rawHero;
-                            resolvedImageSource = "LEGACY_CRAWL";
+                            resolvedImageSource = AiPipelineConstants.ImageSource.LEGACY_CRAWL.name();
                         }
                         int inlineLimit = Math.max(0, maxImagesTotal - 1);
                         for (int i = 1; i < result.get("images").size() && inlineMinioImages.size() < inlineLimit; i++) {
@@ -1191,7 +1191,7 @@ public class AiAutomationService {
                             );
                             if (gen != null && gen.imageUrl() != null && !gen.imageUrl().isBlank()) {
                                 post.image = gen.imageUrl();
-                                resolvedImageSource = "AI_GENERATED";
+                                resolvedImageSource = AiPipelineConstants.ImageSource.AI_GENERATED.name();
                             }
                         } catch (Exception aiImgEx) {
                             LOG.warnf("AI hero image generation skipped/failed for job %d (%s) — falling back to Affiliate/Source/MinIO",
@@ -1209,7 +1209,7 @@ public class AiAutomationService {
                                 String minioHero = ingestImageToMinio(rawHero, "posts", postSlug + "-hero");
                                 post.image = minioHero != null ? minioHero : rawHero;
                                 usedHeroRaw = rawHero;
-                                resolvedImageSource = "AFFILIATE_OR_SOURCE";
+                                resolvedImageSource = AiPipelineConstants.ImageSource.AFFILIATE_OR_SOURCE.name();
                             }
                             startIdx = 1;
                         }
@@ -1805,7 +1805,7 @@ public class AiAutomationService {
                         patternSlug, patternName
                 ).firstResult();
                 if (matched != null && matched.url != null && !matched.url.isBlank()) {
-                    return new String[]{matched.url.trim(), "MINIO_BRAND"};
+                    return new String[]{matched.url.trim(), AiPipelineConstants.ImageSource.MINIO_BRAND.name()};
                 }
             }
 
@@ -1815,7 +1815,7 @@ public class AiAutomationService {
                 if (st != null) {
                     String candidate = (st.logo != null && !st.logo.isBlank()) ? st.logo.trim() : null;
                     if (candidate != null && (candidate.startsWith("http://") || candidate.startsWith("https://") || candidate.startsWith("/"))) {
-                        return new String[]{candidate, "MINIO_STORE"};
+                        return new String[]{candidate, AiPipelineConstants.ImageSource.MINIO_STORE.name()};
                     }
                 }
             }
@@ -1827,8 +1827,8 @@ public class AiAutomationService {
             for (MediaItemEntity item : recentImages) {
                 if (item.tags != null && item.url != null && !item.url.isBlank()) {
                     for (String t : item.tags) {
-                        if (t != null && "fallback".equalsIgnoreCase(t.trim())) {
-                            return new String[]{item.url.trim(), "MINIO_FALLBACK_TAG"};
+                        if (t != null && AiPipelineConstants.AiActionTags.FALLBACK_MEDIA_TAG.equalsIgnoreCase(t.trim())) {
+                            return new String[]{item.url.trim(), AiPipelineConstants.ImageSource.MINIO_FALLBACK_TAG.name()};
                         }
                     }
                 }

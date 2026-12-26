@@ -4,6 +4,7 @@ package com.heygoodly.portal.modules.setting.service;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.heygoodly.portal.common.config.ExternalApiProperties;
 import com.heygoodly.portal.common.exception.AppException;
 import com.heygoodly.portal.modules.setting.entity.SystemSettingEntity;
 import com.heygoodly.portal.modules.setting.repository.SystemSettingRepository;
@@ -43,6 +44,7 @@ public class TelegramNotificationService {
 
     private final SystemSettingRepository settingRepo;
     private final ObjectMapper objectMapper;
+    private final ExternalApiProperties externalApis;
     private final HttpClient httpClient;
     private final String siteUrl;
     private final String siteSlug;
@@ -51,11 +53,13 @@ public class TelegramNotificationService {
     public TelegramNotificationService(
             SystemSettingRepository settingRepo,
             ObjectMapper objectMapper,
+            ExternalApiProperties externalApis,
             @ConfigProperty(name = "app.site.url", defaultValue = "") String siteUrl,
             @ConfigProperty(name = "app.site.slug", defaultValue = "portal") String siteSlug
     ) {
         this.settingRepo = settingRepo;
         this.objectMapper = objectMapper;
+        this.externalApis = externalApis;
         this.siteUrl = siteUrl != null ? siteUrl.replaceAll("/+$", "") : "";
         this.siteSlug = siteSlug != null ? siteSlug : "portal";
         this.httpClient = SharedHttpClient.defaultClient();
@@ -241,7 +245,7 @@ public class TelegramNotificationService {
                 + "&disable_web_page_preview=true"
                 + "&text=" + URLEncoder.encode(text, StandardCharsets.UTF_8);
         HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create("https://api.telegram.org/bot" + token + "/sendMessage"))
+                .uri(URI.create(externalApis.clean(externalApis.telegramApiBase()) + "/bot" + token + "/sendMessage"))
                 .timeout(Duration.ofSeconds(8))
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form))

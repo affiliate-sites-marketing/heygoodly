@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.ai.service;
 
 
+import com.heygoodly.portal.common.constants.AiPrompts;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -300,8 +301,8 @@ public class AiAdminService {
     @Transactional
     public Map<String, Object> generatePostDraft(String userEmail, Map<String, Object> req) {
         String topic = req != null && req.get("topic") != null ? String.valueOf(req.get("topic")) : "Product Review";
-        String prompt = "Write a concise, SEO-optimized editorial review article in HTML about: " + topic + ". Include title, excerpt, and main HTML body.";
-        ChatResponse chatResp = chat(userEmail, new ChatRequest(null, null, null, prompt, "editorial", "You are an expert affiliate editorial writer.", false, "chat", "en", null, null, null, null, null, false, null));
+        String prompt = String.format(AiPrompts.EDITORIAL_DRAFT_USER_TEMPLATE, topic);
+        ChatResponse chatResp = chat(userEmail, new ChatRequest(null, null, null, prompt, "editorial", AiPrompts.EDITORIAL_WRITER_SYSTEM, false, "chat", "en", null, null, null, null, null, false, null));
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("title", topic);
         res.put("content", chatResp.reply());
@@ -323,20 +324,18 @@ public class AiAdminService {
 
         String kbContext = knowledgeService.buildPromptContext(post.title, null, null);
         String structureGuide = "AIDA_CONCISE".equals(preset)
-                ? "Follow AIDA Concise (650-850 words, zero fluff): Attention (sharp 2-line hook), Interest (3 concrete bullet specs), Desire (honest Pros/Cons + who should buy), Action (clear verified deal CTA + 2 short FAQs)."
-                : "Follow clean SEO review HTML with <h2> sections, concise paragraphs, Pros/Cons, and clear CTA.";
+                ? AiPrompts.EDITORIAL_REWRITER_AIDA_GUIDE
+                : AiPrompts.EDITORIAL_REWRITER_STANDARD_GUIDE;
 
         String currentBody = post.content != null ? post.content : "";
         if (currentBody.length() > 9000) currentBody = currentBody.substring(0, 9000);
 
-        String systemPrompt = "You are a senior affiliate editorial rewriter. Return ONLY valid JSON with keys: "
-                + "{\"title\": string, \"excerpt\": string, \"contentHtml\": string}. "
-                + "Keep all existing internal/affiliate links (/store/, /go/, /r/) and images intact. "
+        String systemPrompt = AiPrompts.EDITORIAL_REWRITER_SYSTEM_PREFIX
                 + structureGuide
                 + (kbContext.isBlank() ? "" : "\n\n" + kbContext);
 
         String userPrompt = "Rewrite this article based on the editor's feedback.\n"
-                + "EDITOR FEEDBACK: " + (feedback.isBlank() ? "Make it tighter, more persuasive, remove fluff, keep AIDA structure." : feedback) + "\n\n"
+                + "EDITOR FEEDBACK: " + (feedback.isBlank() ? AiPrompts.EDITORIAL_REWRITER_DEFAULT_FEEDBACK : feedback) + "\n\n"
                 + "CURRENT TITLE: " + (post.title != null ? post.title : "") + "\n"
                 + "CURRENT EXCERPT: " + (post.excerpt != null ? post.excerpt : "") + "\n"
                 + "CURRENT HTML:\n" + currentBody;

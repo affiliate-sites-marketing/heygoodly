@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.tracking.service;
 
 
+import com.heygoodly.portal.common.config.ExternalApiProperties;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
@@ -24,11 +25,13 @@ public class MetaCapiClient {
     public record CapiResult(boolean ok, int httpStatus, String body) {}
 
     private final ObjectMapper objectMapper;
+    private final ExternalApiProperties externalApis;
     private final HttpClient httpClient;
 
     @Inject
-    public MetaCapiClient(ObjectMapper objectMapper) {
+    public MetaCapiClient(ObjectMapper objectMapper, ExternalApiProperties externalApis) {
         this.objectMapper = objectMapper;
+        this.externalApis = externalApis;
         this.httpClient = SharedHttpClient.defaultClient();
     }
 
@@ -72,7 +75,7 @@ public class MetaCapiClient {
                 body.put("test_event_code", pixel.testEventCode.trim());
             }
 
-            String url = "https://graph.facebook.com/v21.0/" + pixel.pixelId + "/events?access_token=" + pixel.accessToken;
+            String url = externalApis.clean(externalApis.metaCapiBase()) + "/" + pixel.pixelId + "/events?access_token=" + pixel.accessToken;
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .timeout(Duration.ofSeconds(12))

@@ -194,6 +194,10 @@ jobs:
           port: ${{ secrets.VPS_PORT || 22 }}
           script: |
             set -e
+            # Serialize Docker pull/up/prune across concurrent multi-repo deploys to prevent containerd overlayfs Lchown race
+            exec 9>/tmp/vps-docker-deploy.lock
+            echo "==> Acquiring VPS Docker deploy lock..."
+            flock -w 300 9
             DEPLOY_PATH="${{ secrets.VPS_DEPLOY_PATH || '/opt/heygoodly' }}"
             COMPOSE_TARGET="${{ vars.COMPOSE_FILE || 'docker-compose.site.yml' }}"
             CHANGED_BE="${{ needs.changes.outputs.backend }}"

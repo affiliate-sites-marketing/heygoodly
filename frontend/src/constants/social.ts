@@ -146,3 +146,20 @@ export const SOCIAL_TONE_PRESET_OPTIONS = [
   { value: 'LISTICLE', labelVi: 'Tóm tắt Ưu/Nhược', labelEn: 'Pros/Cons List' },
   { value: 'QUESTION', labelVi: 'Câu hỏi tương tác', labelEn: 'Engagement Hook' },
 ] as const;
+
+export const SOCIAL_PROVIDER_DIRECT_META = 'DIRECT_META' as const;
+
+export const SOCIAL_CONNECTION_MODE = {
+  BM_TOKEN: 'BM_TOKEN',
+  OAUTH: 'OAUTH',
+} as const;
+
+export const SOCIAL_PORTAL_URLS = {
+  META_DEVELOPERS_APPS: 'https://developers.facebook.com/apps',
+  META_BUSINESS_SYSTEM_USERS: 'https://business.facebook.com/settings/system-users',
+  INSTAGRAM_MANAGE_ACCESS: 'https://www.instagram.com/accounts/manage_access/',
+  THREADS_ACCOUNT_SETTINGS: 'https://www.threads.net/settings/account',
+  TIKTOK_DEVELOPERS_APPS: 'https://developers.tiktok.com/apps',
+  X_DEVELOPER_PORTAL: 'https://developer.x.com/en/portal/dashboard',
+  PINTEREST_DEVELOPERS_APPS: 'https://developers.pinterest.com/apps/',
+} as const;

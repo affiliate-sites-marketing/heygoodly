@@ -1,6 +1,7 @@
 package com.heygoodly.portal.modules.social.service;
 
 
+import com.heygoodly.portal.common.config.ExternalApiProperties;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +46,7 @@ public class DirectMetaPublisher {
     private final DirectSocialAppService appService;
     private final SocialChannelRepository channelRepo;
     private final SocialApiProperties apiProps;
+    private final ExternalApiProperties externalApiProps;
     private final ObjectMapper objectMapper;
     private final SocialImageNormalizer imageNormalizer;
     private final HttpClient httpClient;
@@ -55,6 +57,7 @@ public class DirectMetaPublisher {
             DirectSocialAppService appService,
             SocialChannelRepository channelRepo,
             SocialApiProperties apiProps,
+            ExternalApiProperties externalApiProps,
             SocialImageNormalizer imageNormalizer,
             ObjectMapper objectMapper
     ) {
@@ -62,6 +65,7 @@ public class DirectMetaPublisher {
         this.appService = appService;
         this.channelRepo = channelRepo;
         this.apiProps = apiProps;
+        this.externalApiProps = externalApiProps;
         this.imageNormalizer = imageNormalizer;
         this.objectMapper = objectMapper;
         this.httpClient = SharedHttpClient.defaultClient();
@@ -186,7 +190,7 @@ public class DirectMetaPublisher {
             }
         }
 
-        String releaseUrl = "https://www.facebook.com/" + postId;
+        String releaseUrl = externalApiProps.clean(externalApiProps.facebookPublicBase()) + "/" + postId;
         return new PostizClient.PublishResult(true, 200, postId, releaseUrl, null, false);
     }
 
@@ -529,7 +533,7 @@ public class DirectMetaPublisher {
             }
         }
         String handle = ch.handle != null ? ch.handle.replace("@", "") : "i";
-        return new PostizClient.PublishResult(true, 200, tweetId, "https://x.com/" + handle + "/status/" + tweetId, null, false);
+        return new PostizClient.PublishResult(true, 200, tweetId, externalApiProps.clean(externalApiProps.xPublicBase()) + "/" + handle + "/status/" + tweetId, null, false);
     }
 
     private String uploadImageToX(String bearerToken, String imageUrl) {
@@ -625,7 +629,7 @@ public class DirectMetaPublisher {
         }
         String pinId = root.path("id").asText("");
         return new PostizClient.PublishResult(true, 200, pinId,
-                pinId.isBlank() ? null : "https://www.pinterest.com/pin/" + pinId + "/", null, false);
+                pinId.isBlank() ? null : externalApiProps.clean(externalApiProps.pinterestPublicBase()) + "/pin/" + pinId + "/", null, false);
     }
 
     private String refreshXTokenIfStale(SocialChannelEntity ch, String currentToken) {

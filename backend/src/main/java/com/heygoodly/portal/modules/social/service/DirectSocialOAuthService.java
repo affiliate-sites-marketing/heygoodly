@@ -187,6 +187,7 @@ public class DirectSocialOAuthService {
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
                     + "&scope=" + enc(scopes)
+                    + "&auth_type=rerequest"
                     + "&state=" + enc(state);
         }
 
@@ -785,17 +786,90 @@ public class DirectSocialOAuthService {
         }
 
         // 3. Fetch Facebook Pages with pagination (up to 5 pages = 500 Fanpages / linked IGs)
-        String fields = "id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}";
-        String nextUrl = apiProps.fbGraphVersioned() + "/me/accounts"
-                + "?fields=" + enc(fields)
-                + "&limit=100"
-                + "&access_token=" + enc(userToken);
+        // First try with instagram_business_account; if Meta rejects that field (e.g. app lacks instagram_basic),
+        // automatically retry with pure Facebook Page fields so Page linking never fails silently.
+        String fieldsWithIg = "id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}";
+        String fieldsPageOnly = "id,name,access_token,picture{url}";
         List<PendingAccountInternal> out = new ArrayList<>();
         java.util.Set<String> seenIds = new java.util.HashSet<>();
+
+        boolean igFieldErrored = fetchFacebookAccountsPages(
+                apiProps.fbGraphVersioned() + "/me/accounts?fields=" + enc(fieldsWithIg) + "&limit=100&access_token=" + enc(userToken),
+                out,
+                seenIds
+        );
+        if (igFieldErrored && out.isEmpty()) {
+            LOG.infof("Retrying /me/accounts without instagram_business_account field for Facebook OAuth");
+            fetchFacebookAccountsPages(
+                    apiProps.fbGraphVersioned() + "/me/accounts?fields=" + enc(fieldsPageOnly) + "&limit=100&access_token=" + enc(userToken),
+                    out,
+                    seenIds
+            );
+        }
+
+        // 4. Fallback for Meta New Pages Experience / Business Portfolio:
+        // /me/accounts can return {"data":[]} even when user checked specific Pages in the OAuth dialog.
+        // Inspect debug_token -> granular_scopes -> target_ids and resolve each granted Page directly.
+        if (out.isEmpty()) {
+            try {
+                JsonNode dbg = getJson(apiProps.fbGraphVersioned() + "/debug_token"
+                        + "?input_token=" + enc(userToken)
+                        + "&access_token=" + enc(appId + "|" + appSecret));
+                JsonNode dbgData = dbg.path("data");
+                JsonNode gran = dbgData.path("granular_scopes");
+                LOG.warnf("Facebook OAuth /me/accounts returned 0 pages; debug_token scopes=%s, granular_scopes=%s",
+                        dbgData.path("scopes"), gran);
+                if (gran.isArray()) {
+                    for (JsonNode gs : gran) {
+                        JsonNode targetIds = gs.path("target_ids");
+                        if (!targetIds.isArray()) continue;
+                        for (JsonNode tidNode : targetIds) {
+                            String pid = tidNode.asText("");
+                            if (pid.isBlank() || seenIds.contains("fb:" + pid)) continue;
+                            try {
+                                JsonNode p = getJson(apiProps.fbGraphVersioned() + "/" + enc(pid)
+                                        + "?fields=" + enc(fieldsPageOnly)
+                                        + "&access_token=" + enc(userToken));
+                                String pageToken = p.path("access_token").asText("");
+                                if (!pageToken.isBlank() && seenIds.add("fb:" + pid)) {
+                                    out.add(new PendingAccountInternal(
+                                            pid,
+                                            "facebook",
+                                            p.path("name").asText("Facebook Page " + pid),
+                                            pid,
+                                            p.path("picture").path("data").path("url").asText(""),
+                                            pageToken,
+                                            null,
+                                            false
+                                    ));
+                                }
+                            } catch (Exception pageEx) {
+                                LOG.warnf("Failed resolving granular Page %s: %s", pid, pageEx.getMessage());
+                            }
+                        }
+                    }
+                }
+            } catch (Exception dbgEx) {
+                LOG.warnf("Facebook OAuth debug_token fallback failed: %s", dbgEx.getMessage());
+            }
+        }
+        return out;
+    }
+
+    private boolean fetchFacebookAccountsPages(
+            String firstUrl,
+            List<PendingAccountInternal> out,
+            java.util.Set<String> seenIds
+    ) throws Exception {
+        String nextUrl = firstUrl;
         int pageLoops = 0;
         while (nextUrl != null && !nextUrl.isBlank() && pageLoops < 5) {
             pageLoops++;
             JsonNode pagesJson = getJson(nextUrl);
+            if (pagesJson.has("error")) {
+                LOG.warnf("Facebook /me/accounts returned Meta error: %s", pagesJson.path("error"));
+                return true;
+            }
             JsonNode data = pagesJson.path("data");
             if (data.isArray()) {
                 for (JsonNode p : data) {
@@ -824,7 +898,7 @@ public class DirectSocialOAuthService {
             }
             nextUrl = pagesJson.path("paging").path("next").asText("");
         }
-        return out;
+        return false;
     }
 
     private List<PendingAccountInternal> exchangeInstagramStandalone(
@@ -862,6 +936,10 @@ public class DirectSocialOAuthService {
         JsonNode me = getJson(apiProps.igGraphVersioned() + "/me"
                 + "?fields=user_id,id,username,name,profile_picture_url"
                 + "&access_token=" + enc(finalToken));
+        if (me.has("error")) {
+            LOG.warnf("Instagram Standalone /me returned error: %s", me.path("error"));
+            throw new IllegalStateException(me.path("error").path("message").asText("Instagram /me error"));
+        }
         String igId = me.path("user_id").asText(me.path("id").asText(""));
         String username = me.path("username").asText("instagram");
         String name = me.path("name").asText(username);

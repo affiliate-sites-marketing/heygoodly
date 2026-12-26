@@ -15,9 +15,16 @@ import {
 } from 'lucide-react';
 import { apiClient as api } from '@/lib/api/axios-client';
 import { API_ENDPOINTS } from '@/constants/api-endpoints';
+import {
+  AD_POSTER_ACCENT_PRESETS,
+  AI_IMAGE_MOOD_OPTIONS,
+  AI_IMAGE_SIZE_OPTIONS,
+  AI_IMAGE_STYLE_OPTIONS,
+  type AiImageSize,
+} from '@/constants/ai-image';
 import AdPosterCanvasComposer, { type AdPosterLayoutData } from './AdPosterCanvasComposer';
 
-export type AiImageSize = '1024x1024' | '1536x1024' | '1024x1536';
+export type { AiImageSize };
 
 interface EnhancePromptResp {
   enhancedPrompt: string;
@@ -66,28 +73,10 @@ interface AiImageGeneratorModalProps {
   storeId?: number | null;
 }
 
-const SIZE_OPTIONS: { value: AiImageSize; label: string; desc: string }[] = [
-  { value: '1024x1024', label: 'Vuông 1:1', desc: '1024×1024 · FB / IG / Threads' },
-  { value: '1536x1024', label: 'Ngang 3:2', desc: '1536×1024 · Ảnh bìa Blog / Link FB' },
-  { value: '1024x1536', label: 'Dọc 2:3', desc: '1024×1536 · IG Dọc / Story / TikTok' },
-];
-
-const STYLE_OPTIONS = [
-  { value: 'AD_DESIGN', label: '🎨 Thiết kế Quảng cáo (Ad Poster)' },
-  { value: 'EDITORIAL', label: 'Editorial Lifestyle' },
-  { value: 'PRODUCT_STUDIO', label: 'Studio Sản phẩm' },
-  { value: 'DEAL_BANNER', label: 'Banner Deal' },
-  { value: 'MINIMAL', label: 'Tối giản hiện đại' },
-];
-
-const MOOD_OPTIONS = [
-  { value: 'BRIGHT', label: 'Sáng tự nhiên' },
-  { value: 'WARM', label: 'Ấm áp sang trọng' },
-  { value: 'TECH', label: 'Sắc nét hiện đại' },
-  { value: 'PASTEL', label: 'Pastel nhẹ nhàng' },
-];
-
-const ACCENT_PRESETS = ['#EA580C', '#DC2626', '#2563EB', '#059669', '#D97706', '#7C3AED'];
+const SIZE_OPTIONS = AI_IMAGE_SIZE_OPTIONS;
+const STYLE_OPTIONS = AI_IMAGE_STYLE_OPTIONS;
+const MOOD_OPTIONS = AI_IMAGE_MOOD_OPTIONS;
+const ACCENT_PRESETS = AD_POSTER_ACCENT_PRESETS;
 
 export default function AiImageGeneratorModal({
   open,
