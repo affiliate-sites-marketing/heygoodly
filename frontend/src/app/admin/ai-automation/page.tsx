@@ -787,6 +787,31 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
     notify('Đã lưu cấu hình giọng văn AI riêng cho website!');
   }
 
+  async function persistSettingsToggle(
+    nextForm: typeof settingsForm,
+    successMsg: string
+  ) {
+    const prevForm = settingsForm;
+    setSettingsForm(nextForm);
+    try {
+      const res = await apiClient.put(API_ENDPOINTS.ADMIN.AI_AUTOMATION_SETTINGS, nextForm);
+      if (res.data?.data) {
+        setSettingsForm((cur) => ({
+          ...cur,
+          ...res.data.data,
+          pipelineConfig: {
+            autoImageFallback: true,
+            ...(res.data.data.pipelineConfig || {}),
+          },
+        }));
+      }
+      notify(successMsg);
+    } catch {
+      setSettingsForm(prevForm);
+      notify(isVi ? 'Không thể lưu trạng thái cài đặt. Vui lòng thử lại.' : 'Failed to save toggle setting.', 'err');
+    }
+  }
+
   const visibleJobs = onlyErrors
     ? jobs.filter((j) => AI_JOB_ERROR_STATUSES.includes(j.status))
     : jobs;
@@ -3404,7 +3429,15 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
             type="button"
             role="switch"
             aria-checked={settingsForm.allowAiImageGen}
-            onClick={() => setSettingsForm({ ...settingsForm, allowAiImageGen: !settingsForm.allowAiImageGen })}
+            onClick={() => {
+              const nextVal = !settingsForm.allowAiImageGen;
+              void persistSettingsToggle(
+                { ...settingsForm, allowAiImageGen: nextVal },
+                nextVal
+                  ? isVi ? 'Đã BẬT & lưu: Ưu tiên AI tự vẽ ảnh mới!' : 'Enabled & saved: AI Image Generation ON!'
+                  : isVi ? 'Đã TẮT & lưu: Không gọi AI vẽ ảnh (chỉ lấy ảnh dự phòng).' : 'Disabled & saved: AI Image Generation OFF.'
+              );
+            }}
             className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
               settingsForm.allowAiImageGen
                 ? 'bg-emerald-50/70 border-emerald-300'
@@ -3413,12 +3446,18 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
           >
             <div>
               <div className="text-xs font-bold text-slate-800">
-                Cho phép AI tự vẽ ảnh 4:5 khi kho ảnh miễn phí không có ảnh phù hợp
+                {isVi
+                  ? 'Ưu tiên AI tự vẽ ảnh mới cho bài Web & Social (tự lưu ngay khi gạt)'
+                  : 'Auto-generate fresh AI images for Web & Social posts (auto-saves)'}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {settingsForm.allowAiImageGen
-                  ? 'Đang BẬT — AI tự bổ sung ảnh vẽ nếu không tìm được ảnh thật phù hợp.'
-                  : 'Đang TẮT — Chỉ dùng ảnh thật từ đối tác / bài viết (tiết kiệm tối đa credit).'}
+                  ? isVi
+                    ? 'Đang BẬT — Luôn ưu tiên AI vẽ ảnh mới trước; chỉ lùi về tầng dự phòng nếu AI lỗi/hết credit.'
+                    : 'ON — Always generates fresh AI images first; falls back only on AI/credit error.'
+                  : isVi
+                    ? 'Đang TẮT — Không gọi AI vẽ ảnh (chỉ lấy ảnh từ Link Affiliate / bài nguồn / MinIO để tiết kiệm credit).'
+                    : 'OFF — Skips AI image generation (uses Affiliate / Source / MinIO images only).'}
               </div>
             </div>
             <span
@@ -3441,15 +3480,21 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                 type="button"
                 role="switch"
                 aria-checked={fallbackOn}
-                onClick={() =>
-                  setSettingsForm((prev) => ({
-                    ...prev,
-                    pipelineConfig: {
-                      ...(prev.pipelineConfig || {}),
-                      autoImageFallback: !fallbackOn,
+                onClick={() => {
+                  const nextVal = !fallbackOn;
+                  void persistSettingsToggle(
+                    {
+                      ...settingsForm,
+                      pipelineConfig: {
+                        ...(settingsForm.pipelineConfig || {}),
+                        autoImageFallback: nextVal,
+                      },
                     },
-                  }))
-                }
+                    nextVal
+                      ? isVi ? 'Đã BẬT & lưu: Tự động dự phòng ảnh 4 tầng!' : 'Enabled & saved: 4-Tier Image Fallback ON!'
+                      : isVi ? 'Đã TẮT & lưu: Quay về luồng cào ảnh cũ.' : 'Disabled & saved: Legacy crawl flow.'
+                  );
+                }}
                 className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
                   fallbackOn
                     ? 'bg-emerald-50/70 border-emerald-300'
