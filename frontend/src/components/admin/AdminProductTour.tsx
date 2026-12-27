@@ -22,7 +22,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/dashboard"], aside a[href="/admin"]',
       popover: {
-        title: isVi ? 'Bước 1: Bảng điều khiển (Dashboard)' : 'Step 1: Executive Dashboard',
+        title: isVi ? '📊 Bảng điều khiển (Dashboard)' : '📊 Executive Dashboard',
         description: isVi
           ? 'Trung tâm theo dõi toàn cảnh: lượt xem bài viết, lượt click affiliate ra ngoài, số lượng Store/Offer đang chạy và tốc độ tăng trưởng hàng ngày.'
           : 'Monitor overall traffic, outbound affiliate clicks, active stores/offers, and daily growth.',
@@ -32,7 +32,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/stores"]',
       popover: {
-        title: isVi ? 'Bước 2: Danh bạ Thương hiệu (Stores)' : 'Step 2: Brand Directory (Stores)',
+        title: isVi ? '🏪 Danh bạ Thương hiệu (Stores)' : '🏪 Brand Directory (Stores)',
         description: isVi
           ? 'Quản lý toàn bộ đối tác Affiliate: tên thương hiệu, logo, link giới thiệu (tracking URL), mô tả giới thiệu và chỉ số lượt ghé thăm.'
           : 'Manage affiliate partners, logos, tracking URLs, brand summaries, and visit metrics.',
@@ -42,7 +42,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/offers"]',
       popover: {
-        title: isVi ? 'Bước 3: Mã giảm giá & Ưu đãi (Offers)' : 'Step 3: Coupons & Deals (Offers)',
+        title: isVi ? '🏷️ Mã giảm giá & Ưu đãi (Offers)' : '🏷️ Coupons & Deals (Offers)',
         description: isVi
           ? 'Tạo và quản lý mã giảm giá, deal khuyến mãi gắn với từng thương hiệu — tự động hiển thị nổi bật trong trang Store và bài Review.'
           : 'Manage verified coupon codes and promotional deals linked to each store.',
@@ -52,7 +52,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/posts"]',
       popover: {
-        title: isVi ? 'Bước 4: Bài viết & Đánh giá Chuyên sâu' : 'Step 4: Editorial Reviews & Posts',
+        title: isVi ? '📝 Bài viết & Đánh giá Chuyên sâu' : '📝 Editorial Reviews & Posts',
         description: isVi
           ? 'Kho toàn bộ bài viết trên Website (bài nháp AI lẫn bài đã xuất bản). Có trình soạn thảo WYSIWYG, bảng so sánh chuẩn SEO và xem trước giao diện Máy tính / iPad / Điện thoại.'
           : 'Full editorial repository with WYSIWYG editor, SEO tables, and Desktop/Tablet/Mobile live preview.',
@@ -62,7 +62,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/ai-chat"]',
       popover: {
-        title: isVi ? 'Bước 5: Trợ lý AI & Cowork Pro' : 'Bước 5: AI Assistant & Cowork Pro',
+        title: isVi ? '🤖 Trợ lý AI & Cowork Pro' : '🤖 AI Assistant & Cowork Pro',
         description: isVi
           ? 'Trò chuyện & giao việc trực tiếp cho AI:\n• Tìm kiếm thông tin mới nhất trên Internet có dẫn nguồn.\n• Thao tác trực tiếp CMS (tạo nháp bài, thêm Offer, tra cứu thống kê).\n• Tạo ảnh quảng cáo & dựng Video Remotion + xuất MP4 1080p có giọng đọc (0 Token).'
           : 'Chat and delegate tasks: live web search, direct CMS actions, AI images, and 0-token Remotion + FFmpeg MP4 videos.',
@@ -72,7 +72,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/channels"]',
       popover: {
-        title: isVi ? 'Bước 6: Kết nối Mạng Xã Hội (FB · IG · Threads · TikTok)' : 'Step 6: Social Channels (FB · IG · Threads · TikTok)',
+        title: isVi ? '🔗 Kết nối Mạng Xã Hội (FB · IG · Threads · TikTok)' : '🔗 Social Channels (FB · IG · Threads · TikTok)',
         description: isVi
           ? 'Bắt đầu luồng tự động hóa MXH tại đây! Kết nối trực tiếp 4 nền tảng cốt lõi (Facebook, Instagram, Threads, TikTok) theo 2 chế độ an toàn:\n• Không dùng BM: OAuth đăng nhập 1 chạm (hỗ trợ đa Fanpage/đa nick).\n• Có BM: Dán System User Token (EAA...) vĩnh viễn.\n• Cài Khung giờ vàng & bật Auto-Comment bình luận link affiliate tự động.'
           : 'Connect Facebook, Instagram, Threads, and TikTok via safe No-BM OAuth or permanent BM System User Tokens, plus Peak Queue Slots & Auto-Comment.',
@@ -82,7 +82,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/credits"]',
       popover: {
-        title: isVi ? 'Bước 7: Cài đặt AI & Credit' : 'Step 7: Credits, Voice & AI Knowledge Base',
+        title: isVi ? '🧠 Cài đặt AI & Credit' : '🧠 Credits, Voice & AI Knowledge Base',
         description: isVi
           ? 'Trước khi cho AI viết bài hàng loạt, thiết lập 3 thứ tại đây:\n1. Ví Credit & Gói (nạp tự động 0đ phí qua VietQR PayOS).\n2. Giọng Văn & Quy Tắc (xưng hô, độ dài từ, từ cấm, chọn Lưu Nháp hay Tự Đăng).\n3. Kho Kiến Thức AI riêng của website để AI viết đúng chất thương hiệu.'
           : 'Configure credits (VietQR PayOS), default voice/rules, and your per-site AI Knowledge Base.',
@@ -92,7 +92,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/ai-automation"]',
       popover: {
-        title: isVi ? 'Bước 8: Tạo & Đăng bài (Web + MXH + Excel)' : 'Step 8: Create & Publish Hub',
+        title: isVi ? '🚀 Tạo & Đăng bài (Web + MXH + Excel)' : '🚀 Create & Publish Hub',
         description: isVi
           ? 'Trạm sản xuất nội dung tập trung:\n• Tab 1 (Viết bài Website SEO): viết 1 Brand hoặc chạy hàng loạt Excel/CSV — bật công tắc bên trong để tự tạo luôn bài MXH đi kèm.\n• Tab 2 (Soạn & Đăng Mạng Xã Hội): soạn nhanh bài đăng FB/IG/Threads/TikTok kèm Preview điện thoại & Poster/Video.'
           : 'Unified 2-tab creation hub: Tab 1 (Website SEO Article — single Brand or Excel/CSV batch with optional 0..N Social channel auto-post) and Tab 2 (Social Media Composer with Phone Preview & Poster/Video).',
@@ -102,7 +102,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/schedule"]',
       popover: {
-        title: isVi ? 'Bước 9: Duyệt bài & Lịch đăng' : 'Step 9: Queue & Visual Timeline',
+        title: isVi ? '📅 Duyệt bài & Lịch đăng' : '📅 Queue & Visual Timeline',
         description: isVi
           ? 'Nơi kiểm soát toàn bộ đầu ra:\n• Tab Bài Web AI: Mở khung Sửa & Duyệt, nhập Feedback yêu cầu AI viết lại ngay.\n• Tab Lịch MXH & Timeline: Xem lịch đăng trực quan (mở to toàn màn hình), bấm Đăng ngay, Repost hoặc bật Evergreen tự đăng lại định kỳ.'
           : 'Review AI Web drafts with feedback rewrites, and track Social posts on the fullscreen-capable Timeline.',
@@ -112,7 +112,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/tracking"]',
       popover: {
-        title: isVi ? 'Bước 10: Quảng Cáo & Tracking S2S' : 'Step 10: Ads Pixels & S2S Tracking',
+        title: isVi ? '📈 Quảng Cáo & Tracking S2S' : '📈 Ads Pixels & S2S Tracking',
         description: isVi
           ? 'Quản lý Meta Pixel, Google Tag, link rút gọn (/r/...) và Webhook Postback S2S cho Impact / CJ / ShareASale để ghi nhận hoa hồng affiliate tự động.'
           : 'Manage ad pixels, redirect links, and S2S postback webhooks for Impact, CJ, and ShareASale.',
@@ -122,7 +122,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'aside a[href="/admin/roles"]',
       popover: {
-        title: isVi ? 'Bước 11: Phân quyền RBAC & Bảo mật' : 'Step 11: RBAC Roles & Security',
+        title: isVi ? '🛡️ Phân quyền RBAC & Bảo mật' : '🛡️ RBAC Roles & Security',
         description: isVi
           ? 'Phân quyền chi tiết từng tính năng cho cộng tác viên / biên tập viên, theo dõi Nhật ký hoạt động và bật bảo mật 2FA.'
           : 'Grant granular permissions per staff role, review audit logs, and enforce 2FA security.',
@@ -132,7 +132,7 @@ function buildFullSystemTour(isVi: boolean): DriveStep[] {
     {
       element: 'header [data-tour="header-tour-btn"]',
       popover: {
-        title: isVi ? 'Bước 12: Thanh công cụ nhanh & Hướng dẫn theo trang' : 'Step 12: Quick Toolbar & Page Guides',
+        title: isVi ? '⚡ Thanh công cụ nhanh & Hướng dẫn theo trang' : '⚡ Quick Toolbar & Page Guides',
         description: isVi
           ? 'Trên thanh Header bạn luôn có:\n• Nút "Hướng dẫn": Chạy lại Tour toàn hệ thống hoặc hướng dẫn chi tiết riêng cho đúng trang đang mở.\n• Đổi ngôn ngữ EN / VI, chế độ Sáng / Tối, và phím tắt tìm kiếm nhanh.'
           : 'Use the Header anytime to replay the full tour, launch a page-specific guide, switch EN/VI, or toggle Dark/Light mode.',

@@ -20,6 +20,7 @@ import {
   AI_IMAGE_MOOD_OPTIONS,
   AI_IMAGE_SIZE_OPTIONS,
   AI_IMAGE_STYLE_OPTIONS,
+  AI_IMAGE_STYLE_PREF_KEY,
   type AiImageSize,
 } from '@/constants/ai-image';
 import AdPosterCanvasComposer, { type AdPosterLayoutData } from './AdPosterCanvasComposer';
@@ -92,8 +93,51 @@ export default function AiImageGeneratorModal({
 }: AiImageGeneratorModalProps) {
   const [prompt, setPrompt] = useState('');
   const [size, setSize] = useState<AiImageSize>(defaultSize);
-  const [style, setStyle] = useState('EDITORIAL');
-  const [mood, setMood] = useState('BRIGHT');
+  const [style, setStyle] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = JSON.parse(localStorage.getItem(AI_IMAGE_STYLE_PREF_KEY) || '{}');
+        if (typeof saved.style === 'string' && saved.style) return saved.style;
+      } catch {}
+    }
+    return 'EDITORIAL';
+  });
+  const [mood, setMood] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = JSON.parse(localStorage.getItem(AI_IMAGE_STYLE_PREF_KEY) || '{}');
+        if (typeof saved.mood === 'string' && saved.mood) return saved.mood;
+      } catch {}
+    }
+    return 'BRIGHT';
+  });
+
+  function persistImageStylePref(nextStyle: string, nextMood: string) {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(AI_IMAGE_STYLE_PREF_KEY, JSON.stringify({ style: nextStyle, mood: nextMood }));
+      } catch {}
+    }
+    // Sync silently to backend pipelineConfig so Auto-Pipeline & Excel also inherit the last-used style/mood
+    api
+      .get(API_ENDPOINTS.ADMIN.AI_AUTOMATION_SETTINGS)
+      .then((res) => {
+        const cur = res.data?.data;
+        if (!cur) return;
+        const nextPipe = {
+          ...(cur.pipelineConfig || {}),
+          defaultImageStyle: nextStyle,
+          defaultImageMood: nextMood,
+        };
+        return api.put(API_ENDPOINTS.ADMIN.AI_AUTOMATION_SETTINGS, {
+          ...cur,
+          pipelineConfig: nextPipe,
+        });
+      })
+      .catch(() => {
+        // Non-blocking background preference sync
+      });
+  }
   const [overlayText, setOverlayText] = useState('');
   const [enhancing, setEnhancing] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -110,7 +154,7 @@ export default function AiImageGeneratorModal({
     siteLogoUrl: '/favicon.svg',
     brandName: 'FEATURED BRAND',
     brandLogoUrl: '',
-    badgeText: 'GEAR REVIEW',
+    badgeText: 'BRAND REVIEW',
     headlineLine1: 'PRODUCT REVIEW',
     headlineLine2: 'IS IT WORTH BUYING?',
     highlights: 'Hands-On Test • Key Features • Real Value',
@@ -152,7 +196,7 @@ export default function AiImageGeneratorModal({
           siteLogoUrl: bp.siteLogoUrl || '/favicon.svg',
           brandName: bp.brandName || 'BRAND',
           brandLogoUrl: bp.brandLogoUrl || '',
-          badgeText: bp.badgeText || 'GEAR REVIEW',
+          badgeText: bp.badgeText || 'BRAND REVIEW',
           headlineLine1: bp.headlineLine1 || 'PRODUCT REVIEW',
           headlineLine2: bp.headlineLine2 || 'IS IT WORTH BUYING?',
           highlights: bp.highlights || 'Hands-On Test • Features • Value',
@@ -298,7 +342,10 @@ export default function AiImageGeneratorModal({
                   <button
                     key={s.value}
                     type="button"
-                    onClick={() => setStyle(s.value)}
+                    onClick={() => {
+                      setStyle(s.value);
+                      persistImageStylePref(s.value, mood);
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
                       style === s.value
                         ? 'bg-slate-900 text-white border-slate-900'
@@ -317,7 +364,10 @@ export default function AiImageGeneratorModal({
                   <button
                     key={m.value}
                     type="button"
-                    onClick={() => setMood(m.value)}
+                    onClick={() => {
+                      setMood(m.value);
+                      persistImageStylePref(style, m.value);
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
                       mood === m.value
                         ? 'bg-indigo-600 text-white border-indigo-600'
@@ -335,8 +385,8 @@ export default function AiImageGeneratorModal({
           {isAdDesign && (
             <div className="p-4 rounded-2xl border border-orange-200 bg-orange-50/40 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-black text-orange-950 flex items-center gap-1.5">
-                  <Palette size={14} className="text-orange-600" />
+                <div className="text-xs font-black text-orange-950 dark:text-orange-100 flex items-center gap-1.5">
+                  <Palette size={14} className="text-orange-600 dark:text-orange-400" />
                   Bố cục Thiết Kế Ảnh Quảng Cáo (Review Poster · Co-Brand · Badge · CTA)
                 </div>
                 <div className="inline-flex rounded-lg bg-white border border-orange-200 p-0.5 text-[10px] font-black">

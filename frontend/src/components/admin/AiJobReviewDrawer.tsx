@@ -15,6 +15,7 @@ import {
   Send,
   Share2,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   X,
@@ -26,6 +27,8 @@ import { useAdminI18n } from '@/context/AdminI18nContext';
 import RichTextEditor from './RichTextEditor';
 import AdminSearchableSelect from './AdminSearchableSelect';
 import SocialBrandLogo from './SocialBrandLogo';
+import SocialMobilePhonePreview from '@/app/admin/social/_components/SocialMobilePhonePreview';
+import { sanitizeHtml } from '@/lib/security/sanitizeHtml';
 
 interface QualityGateResult {
   score: number;
@@ -50,8 +53,12 @@ interface LinkedSocialRow {
   };
   targets: {
     id: number;
+    channelId?: number | null;
     platform: string;
     status: string;
+    customCaption?: string | null;
+    customFirstComment?: string | null;
+    platformMediaUrls?: string[] | null;
     publishedUrl?: string | null;
     errorMessage?: string | null;
   }[];
@@ -81,7 +88,9 @@ export default function AiJobReviewDrawer({ postId, initialTab = 'web', onClose,
   const [heroImage, setHeroImage] = useState('');
   const [bodyMode, setBodyMode] = useState<'preview' | 'editor' | 'html'>('preview');
   const [drawerTab, setDrawerTab] = useState<'web' | 'social'>('web');
+  const [socialViewMode, setSocialViewMode] = useState<'phone' | 'card'>('phone');
   const [linkedSocials, setLinkedSocials] = useState<LinkedSocialRow[]>([]);
+  const [channelNameMap, setChannelNameMap] = useState<Record<number, string>>({});
   const [publishingSocialId, setPublishingSocialId] = useState<number | null>(null);
   const [qualityGate, setQualityGate] = useState<QualityGateResult | null>(null);
 
@@ -110,15 +119,27 @@ export default function AiJobReviewDrawer({ postId, initialTab = 'web', onClose,
         setHeroImage(p.image || '');
         setDrawerTab(initialTab);
         try {
-          const [qgRes, socRes] = await Promise.allSettled([
+          const [qgRes, socRes, chRes] = await Promise.allSettled([
             apiClient.post(API_ENDPOINTS.ADMIN.AI_KNOWLEDGE_QUALITY_CHECK, {
               title: p.title || '',
               content: p.content || '',
             }),
             apiClient.get(`${API_ENDPOINTS.ADMIN.SOCIAL_POSTS_DETAILED}?size=200`),
+            apiClient.get(API_ENDPOINTS.ADMIN.SOCIAL_CHANNELS),
           ]);
           if (active && qgRes.status === 'fulfilled') {
             setQualityGate(qgRes.value.data?.data || null);
+          }
+          if (active && chRes.status === 'fulfilled') {
+            const chRaw = chRes.value.data?.data;
+            const chList = Array.isArray(chRaw) ? chRaw : [];
+            const map: Record<number, string> = {};
+            for (const c of chList) {
+              if (c && typeof c.id === 'number' && typeof c.name === 'string') {
+                map[c.id] = c.name;
+              }
+            }
+            setChannelNameMap(map);
           }
           if (active && socRes.status === 'fulfilled') {
             const payload = socRes.value.data?.data;
@@ -456,56 +477,188 @@ export default function AiJobReviewDrawer({ postId, initialTab = 'web', onClose,
                         </div>
                       </div>
 
-                      <div className="flex items-start gap-3">
-                        {thumb && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={thumb}
-                            alt=""
-                            className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
-                          />
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                            {sp.baseCaption}
-                          </div>
-                          {sp.firstComment && (
-                            <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-800">
-                              <strong>Auto-Comment:</strong> {sp.firstComment}
-                            </div>
-                          )}
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[10.5px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setSocialViewMode('phone')}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                              socialViewMode === 'phone' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500'
+                            }`}
+                          >
+                            <Smartphone size={11} /> {isVi ? 'Xem Điện thoại' : 'Phone View'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSocialViewMode('card')}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                              socialViewMode === 'card' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500'
+                            }`}
+                          >
+                            <Eye size={11} /> {isVi ? 'Dạng thẻ' : 'Compact Card'}
+                          </button>
                         </div>
                       </div>
 
-                      {targets.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
-                          {targets.map((tg) =>
-                            tg.publishedUrl ? (
-                              <a
-                                key={tg.id}
-                                href={tg.publishedUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black"
-                              >
-                                <SocialBrandLogo platform={tg.platform} size={10} colored />
-                                {tg.platform.toUpperCase()} · Xem bài <ExternalLink size={10} />
-                              </a>
-                            ) : (
-                              <span
-                                key={tg.id}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                  tg.status === SocialPostLifecycleStatus.FAILED
-                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                    : 'bg-slate-100 text-slate-600 border-slate-200'
-                                }`}
-                              >
-                                <SocialBrandLogo platform={tg.platform} size={10} colored={tg.status !== SocialPostLifecycleStatus.FAILED} />
-                                {tg.platform.toUpperCase()} · {tg.status === SocialPostLifecycleStatus.FAILED ? (tg.errorMessage || 'Lỗi') : tg.status}
-                              </span>
-                            )
+                      {socialViewMode === 'phone' ? (
+                        (() => {
+                          const phoneTargets =
+                            targets.length > 0
+                              ? targets
+                              : [
+                                  {
+                                    id: sp.id,
+                                    channelId: null,
+                                    platform: 'facebook',
+                                    status: effectiveStatus,
+                                    customCaption: sp.baseCaption,
+                                    customFirstComment: sp.firstComment,
+                                    platformMediaUrls: sp.mediaUrls || [],
+                                    publishedUrl: null,
+                                    errorMessage: null,
+                                  },
+                                ];
+                          const useRowScroll = phoneTargets.length >= 4;
+                          const gridCls =
+                            phoneTargets.length <= 1
+                              ? 'grid-cols-1 max-w-sm mx-auto'
+                              : phoneTargets.length === 2
+                                ? 'grid-cols-1 md:grid-cols-2 max-w-3xl mx-auto'
+                                : 'grid-cols-1 md:grid-cols-3';
+                          return (
+                            <div
+                              className={
+                                useRowScroll
+                                  ? 'flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory'
+                                  : `grid gap-4 ${gridCls}`
+                              }
+                            >
+                              {phoneTargets.map((tg) => {
+                                const plat = (tg.platform || 'facebook').toLowerCase();
+                                const chName =
+                                  (tg.channelId && channelNameMap[tg.channelId]) ||
+                                  `${plat.charAt(0).toUpperCase() + plat.slice(1)} Channel`;
+                                const cap = (tg.customCaption && tg.customCaption.trim()) || sp.baseCaption || '';
+                                const fCmt = (tg.customFirstComment && tg.customFirstComment.trim()) || sp.firstComment || '';
+                                const imgs =
+                                  Array.isArray(tg.platformMediaUrls) && tg.platformMediaUrls.length > 0
+                                    ? tg.platformMediaUrls
+                                    : Array.isArray(sp.mediaUrls)
+                                      ? sp.mediaUrls
+                                      : [];
+                                const limit =
+                                  plat.includes('instagram') ? 2200 : plat.includes('thread') ? 500 : plat.includes('tiktok') ? 2200 : 63206;
+                                return (
+                                  <div
+                                    key={tg.id}
+                                    className={useRowScroll ? 'w-[320px] shrink-0 snap-start space-y-2' : 'space-y-2'}
+                                  >
+                                    <div className="flex items-center justify-between gap-1.5 px-1">
+                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-black text-slate-700 truncate">
+                                        <SocialBrandLogo platform={plat} size={11} colored />
+                                        {chName}
+                                      </span>
+                                      {tg.publishedUrl ? (
+                                        <a
+                                          href={tg.publishedUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black shrink-0"
+                                        >
+                                          Xem bài <ExternalLink size={10} />
+                                        </a>
+                                      ) : (
+                                        <span
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                                            tg.status === SocialPostLifecycleStatus.FAILED
+                                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                                          }`}
+                                        >
+                                          {tg.status === SocialPostLifecycleStatus.FAILED ? (tg.errorMessage || 'Lỗi') : tg.status}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <SocialMobilePhonePreview
+                                      platform={plat}
+                                      handleName={chName}
+                                      caption={cap}
+                                      onCaptionChange={() => {}}
+                                      charLimit={limit}
+                                      mediaUrls={imgs}
+                                      hasCustomMedia={false}
+                                      mediaType="IMAGE"
+                                      needsMedia={false}
+                                      linkUrl={sp.linkUrl || ''}
+                                      title={title}
+                                      firstComment={fCmt}
+                                      viewMode="preview"
+                                      isVi={isVi}
+                                      hasConnectedChannels
+                                      onOpenMinio={() => {}}
+                                      onOpenStock={() => {}}
+                                      onResetMedia={() => {}}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()
+                      ) : (
+                        <>
+                          <div className="flex items-start gap-3">
+                            {thumb && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={thumb}
+                                alt=""
+                                className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                                {sp.baseCaption}
+                              </div>
+                              {sp.firstComment && (
+                                <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-800">
+                                  <strong>Auto-Comment:</strong> {sp.firstComment}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {targets.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                              {targets.map((tg) =>
+                                tg.publishedUrl ? (
+                                  <a
+                                    key={tg.id}
+                                    href={tg.publishedUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black"
+                                  >
+                                    <SocialBrandLogo platform={tg.platform} size={10} colored />
+                                    {tg.platform.toUpperCase()} · Xem bài <ExternalLink size={10} />
+                                  </a>
+                                ) : (
+                                  <span
+                                    key={tg.id}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                      tg.status === SocialPostLifecycleStatus.FAILED
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                                    }`}
+                                  >
+                                    <SocialBrandLogo platform={tg.platform} size={10} colored={tg.status !== SocialPostLifecycleStatus.FAILED} />
+                                    {tg.platform.toUpperCase()} · {tg.status === SocialPostLifecycleStatus.FAILED ? (tg.errorMessage || 'Lỗi') : tg.status}
+                                  </span>
+                                )
+                              )}
+                            </div>
                           )}
-                        </div>
+                        </>
                       )}
                     </div>
                   );
@@ -660,7 +813,7 @@ export default function AiJobReviewDrawer({ postId, initialTab = 'web', onClose,
                       {excerpt && <p className="text-xs text-slate-500 italic border-l-2 border-indigo-400 pl-3">{excerpt}</p>}
                       <div
                         className="editorial-article-body article-content space-y-4 text-[14px] leading-7 text-slate-800 [&_h2]:text-lg [&_h2]:font-black [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:pb-1.5 [&_h2]:border-b [&_h2]:border-slate-200 [&_h3]:text-[15px] [&_h3]:font-extrabold [&_h3]:mt-4 [&_h3]:mb-1.5 [&_p]:leading-7 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1.5 [&_table]:w-full [&_table]:border-collapse [&_table]:my-4 [&_table]:border [&_table]:border-slate-200 [&_th]:bg-slate-100 [&_th]:px-3.5 [&_th]:py-2.5 [&_th]:text-left [&_th]:text-xs [&_th]:font-black [&_th]:border [&_th]:border-slate-200 [&_td]:px-3.5 [&_td]:py-2.5 [&_td]:text-xs [&_td]:leading-relaxed [&_td]:border [&_td]:border-slate-200 [&_td]:align-top [&_a]:text-indigo-600 [&_a]:underline [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 [&_figure]:my-5 [&_figcaption]:text-center [&_figcaption]:text-xs [&_figcaption]:text-slate-500 [&_figcaption]:mt-2"
-                        dangerouslySetInnerHTML={{ __html: content }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(content) }}
                       />
                     </div>
                   )}

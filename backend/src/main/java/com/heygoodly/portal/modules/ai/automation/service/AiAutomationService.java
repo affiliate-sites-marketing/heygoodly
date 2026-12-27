@@ -96,8 +96,22 @@ public class AiAutomationService {
             String searchIntent,
             String categoryName,
             String commission,
-            List<Long> socialChannelIds
-    ) {}
+            List<Long> socialChannelIds,
+            String brandWebsiteUrl
+    ) {
+        public BrandLaunchRequest(
+                String storeName, String affiliateUrl, String targetKeyword,
+                int couponCount, int reviewCount, Long writingRuleId, boolean storeExists,
+                String publishMode, String socialPublishMode, List<ManualOfferInput> manualOffers,
+                Boolean autoCreateSocial, Integer socialPostCount, String socialTonePreset,
+                Boolean linkInlineImages, String secondaryKeywords, String searchIntent,
+                String categoryName, String commission, List<Long> socialChannelIds
+        ) {
+            this(storeName, affiliateUrl, targetKeyword, couponCount, reviewCount, writingRuleId, storeExists,
+                    publishMode, socialPublishMode, manualOffers, autoCreateSocial, socialPostCount, socialTonePreset,
+                    linkInlineImages, secondaryKeywords, searchIntent, categoryName, commission, socialChannelIds, null);
+        }
+    }
 
     public record SuggestKeywordsRequest(
             String storeName,
@@ -320,17 +334,22 @@ public class AiAutomationService {
         if (checkCredits) {
             assertHasCreditsForLaunch();
         }
-        String normalizedUrl = normalizeUrl(req.affiliateUrl());
+        String normalizedAffiliateUrl = normalizeUrl(req.affiliateUrl());
+        String normalizedBrandUrl = normalizeUrl(req.brandWebsiteUrl());
+        String effectiveAffiliateUrl = !normalizedAffiliateUrl.isBlank() ? normalizedAffiliateUrl : normalizedBrandUrl;
         AiAutomationJobEntity job = new AiAutomationJobEntity();
         job.jobType = "BRAND_LAUNCH";
         job.triggerMode = triggerMode;
         job.writingRuleId = req.writingRuleId();
         job.storeName = req.storeName().trim();
-        job.sourceUrl = normalizedUrl;
+        job.sourceUrl = effectiveAffiliateUrl;
         job.status = AiJobStatus.PENDING.name();
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("storeName", job.storeName);
-        input.put("affiliateUrl", normalizedUrl);
+        input.put("affiliateUrl", effectiveAffiliateUrl);
+        if (!normalizedBrandUrl.isBlank()) {
+            input.put("brandWebsiteUrl", normalizedBrandUrl);
+        }
         input.put("targetKeyword", req.targetKeyword() != null ? req.targetKeyword().trim() : "");
         input.put("couponCount", Math.max(0, req.couponCount()));
         input.put("reviewCount", Math.max(1, req.reviewCount()));
@@ -827,18 +846,25 @@ public class AiAutomationService {
             String heroCandidate = (result.has("images") && result.get("images").isArray() && !result.get("images").isEmpty())
                     ? result.get("images").get(0).asText("").trim() : "";
 
+            String brandWebsiteFromInput = job.inputPayload != null && job.inputPayload.get("brandWebsiteUrl") != null
+                    ? String.valueOf(job.inputPayload.get("brandWebsiteUrl")).trim() : "";
+            String preferredDomainHost = normalizeDomainHost(
+                    !brandWebsiteFromInput.isBlank() ? brandWebsiteFromInput : job.sourceUrl
+            );
+
             boolean isNewStore = (store == null);
             if (isNewStore) {
                 store = new StoreEntity();
                 store.name = job.storeName.trim();
                 store.slug = baseSlug;
                 store.afWebsite = job.sourceUrl;
-                String bareHost = normalizeDomainHost(job.sourceUrl);
-                if (!bareHost.isBlank()) store.displayDomain = bareHost;
+                if (!preferredDomainHost.isBlank()) store.displayDomain = preferredDomainHost;
                 if (job.sourceUrl != null && !job.sourceUrl.isBlank()) {
                     store.afStatus = "active";
                 }
                 store.isActive = true;
+            } else if (!brandWebsiteFromInput.isBlank() && !preferredDomainHost.isBlank()) {
+                store.displayDomain = preferredDomainHost;
             }
             storeSlugForLink = store.slug != null && !store.slug.isBlank() ? store.slug : baseSlug;
 
@@ -1160,13 +1186,22 @@ public class AiAutomationService {
                             if (!excerptCtx.isBlank()) rawBrief.append(" | Article Summary: ").append(excerptCtx.length() > 260 ? excerptCtx.substring(0, 260) : excerptCtx);
                             if (!h2Highlights.isBlank()) rawBrief.append(" | Key Sections: ").append(h2Highlights);
 
+                            String defaultImgStyle = ps.pipelineConfig != null && ps.pipelineConfig.get(AiPipelineConstants.PipelineConfigKeys.DEFAULT_IMAGE_STYLE) != null
+                                    ? String.valueOf(ps.pipelineConfig.get(AiPipelineConstants.PipelineConfigKeys.DEFAULT_IMAGE_STYLE)).trim()
+                                    : "EDITORIAL";
+                            if (defaultImgStyle.isBlank()) defaultImgStyle = "EDITORIAL";
+                            String defaultImgMood = ps.pipelineConfig != null && ps.pipelineConfig.get(AiPipelineConstants.PipelineConfigKeys.DEFAULT_IMAGE_MOOD) != null
+                                    ? String.valueOf(ps.pipelineConfig.get(AiPipelineConstants.PipelineConfigKeys.DEFAULT_IMAGE_MOOD)).trim()
+                                    : "BRIGHT";
+                            if (defaultImgMood.isBlank()) defaultImgMood = "BRIGHT";
+
                             String guidedPrompt = rawBrief.toString();
                             try {
                                 AiImageService.EnhancePromptResponse enhanced = aiImageService.enhanceImagePrompt(
                                         new AiImageService.EnhancePromptRequest(
                                                 rawBrief.toString(),
-                                                "EDITORIAL",
-                                                "BRIGHT",
+                                                defaultImgStyle,
+                                                defaultImgMood,
                                                 "1536x1024",
                                                 ""
                                         )
@@ -1182,8 +1217,8 @@ public class AiAutomationService {
                                     new AiImageService.GenerateImageRequest(
                                             guidedPrompt,
                                             "1536x1024",
-                                            "EDITORIAL",
-                                            "BRIGHT",
+                                            defaultImgStyle,
+                                            defaultImgMood,
                                             "",
                                             postSlug + "-hero"
                                     ),
@@ -1612,8 +1647,11 @@ public class AiAutomationService {
         body.put("job_type", jobType);
         body.put("priority", priority);
         body.put("store_name", job.storeName != null ? job.storeName : "");
-        body.put("affiliate_url", job.sourceUrl != null ? job.sourceUrl : "");
-        body.put("source_url", job.sourceUrl != null ? job.sourceUrl : "");
+        String brandWebsite = job.inputPayload != null && job.inputPayload.get("brandWebsiteUrl") != null
+                ? String.valueOf(job.inputPayload.get("brandWebsiteUrl")).trim() : "";
+        String researchTargetUrl = !brandWebsite.isBlank() ? brandWebsite : (job.sourceUrl != null ? job.sourceUrl : "");
+        body.put("affiliate_url", researchTargetUrl);
+        body.put("source_url", researchTargetUrl);
         body.put("target_keyword", String.valueOf(job.inputPayload.getOrDefault("targetKeyword", "")));
         if (job.inputPayload.get("secondaryKeywords") != null) {
             body.put("secondary_keywords", String.valueOf(job.inputPayload.get("secondaryKeywords")));

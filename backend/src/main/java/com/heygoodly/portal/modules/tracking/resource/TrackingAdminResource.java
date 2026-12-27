@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.tracking.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.modules.tracking.entity.AffiliateConversionEntity;
@@ -27,6 +30,7 @@ import java.util.Map;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission(PermissionConstants.SETTING_GENERAL)
 public class TrackingAdminResource {
 
     private final TrackingService trackingService;

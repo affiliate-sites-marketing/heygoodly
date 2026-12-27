@@ -9,6 +9,7 @@ import com.heygoodly.portal.modules.auth.dto.AuthDtos.TwoFactorSetupResponse;
 import com.heygoodly.portal.modules.auth.dto.AuthDtos.Verify2FaRequest;
 import com.heygoodly.portal.modules.auth.dto.AuthDtos.Verify2FaSetupRequest;
 import com.heygoodly.portal.modules.auth.security.JwtService;
+import com.heygoodly.portal.modules.auth.security.LoginBruteForceGuard;
 import com.heygoodly.portal.modules.auth.security.TotpService;
 import com.heygoodly.portal.modules.user.dto.response.UserSummaryResponse;
 import com.heygoodly.portal.modules.user.entity.UserEntity;
@@ -30,31 +31,42 @@ public class AuthService {
     private final JwtService jwtService;
     private final TotpService totpService;
     private final JsonUtils jsonUtils;
+    private final LoginBruteForceGuard bruteForceGuard;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @ConfigProperty(name = "app.two-factor.issuer", defaultValue = "HeyGoodlyProCMS")
     String twoFactorIssuer;
 
     @Inject
-    public AuthService(UserRepository userRepo, JwtService jwtService, TotpService totpService, JsonUtils jsonUtils) {
+    public AuthService(UserRepository userRepo, JwtService jwtService, TotpService totpService, JsonUtils jsonUtils, LoginBruteForceGuard bruteForceGuard) {
         this.userRepo = userRepo;
         this.jwtService = jwtService;
         this.totpService = totpService;
         this.jsonUtils = jsonUtils;
+        this.bruteForceGuard = bruteForceGuard;
     }
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
+        String emailKey = "login:" + request.email().trim().toLowerCase();
+        bruteForceGuard.checkNotLocked(emailKey);
+
         UserEntity user = userRepo.findByEmailWithRoleAndPermissions(request.email().trim())
-                .orElseThrow(() -> AppException.unauthorized("Invalid email or password."));
+                .orElse(null);
+        if (user == null) {
+            bruteForceGuard.recordFailure(emailKey);
+            throw AppException.unauthorized("Invalid email or password.");
+        }
 
         if (!Boolean.TRUE.equals(user.isActive)) {
             throw AppException.forbidden("Account is disabled.");
         }
         if (!passwordEncoder.matches(request.password(), user.passwordHash)) {
+            bruteForceGuard.recordFailure(emailKey);
             throw AppException.unauthorized("Invalid email or password.");
         }
 
+        bruteForceGuard.reset(emailKey);
         if (Boolean.TRUE.equals(user.twoFactorEnabled) && user.twoFactorSecret != null && !user.twoFactorSecret.isBlank()) {
             return LoginResponse.requires2Fa(jwtService.generateTemp2FaToken(user.id));
         }
@@ -76,6 +88,9 @@ public class AuthService {
             throw AppException.unauthorized("Invalid 2FA token.");
         }
         Long userId = Long.parseLong(String.valueOf(claims.get("sub")));
+        String twoFaKey = "2fa:" + userId;
+        bruteForceGuard.checkNotLocked(twoFaKey);
+
         UserEntity user = findActiveUserWithPermissions(userId);
 
         boolean validTotp = totpService.verifyCode(user.twoFactorSecret, request.code());
@@ -83,10 +98,13 @@ public class AuthService {
             List<String> recovery = new ArrayList<>(jsonUtils.parseStringList(user.twoFactorRecoveryCodes));
             String normalizedCode = request.code().trim().toUpperCase();
             if (!recovery.remove(normalizedCode)) {
+                bruteForceGuard.recordFailure(twoFaKey);
                 throw AppException.unauthorized("Invalid 2FA verification code.");
             }
             user.twoFactorRecoveryCodes = jsonUtils.toJson(recovery);
         }
+
+        bruteForceGuard.reset(twoFaKey);
 
         user.lastLoginAt = Instant.now();
         user.loginCount = (user.loginCount == null ? 0 : user.loginCount) + 1;

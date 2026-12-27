@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.ai.knowledge.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.ai.knowledge.entity.AiFeedbackLogEntity;
 import com.heygoodly.portal.modules.ai.knowledge.entity.AiKnowledgeDocEntity;
@@ -25,6 +28,7 @@ import java.util.Map;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission(PermissionConstants.SETTING_GENERAL)
 public class AiKnowledgeAdminResource {
 
     private final AiKnowledgeService kbService;

@@ -1485,6 +1485,7 @@ html.dark input[type="checkbox"]:not(.sr-only):checked {
    INTERACTIVE PRODUCT TOUR POPOVER (DRIVER.JS — PREMIUM LIGHT & DARK MODE)
    ============================================================================ */
 .driver-popover.admin-tour-popover {
+  position: fixed !important;
   border-radius: 18px;
   padding: 20px 22px 18px;
   max-width: 390px;
@@ -1492,18 +1493,8 @@ html.dark input[type="checkbox"]:not(.sr-only):checked {
   backdrop-filter: blur(16px);
   color: #0f172a;
   border: 1px solid rgba(99, 102, 241, 0.22);
+  border-top: 3.5px solid #6366f1;
   box-shadow: 0 28px 60px -12px rgba(15, 23, 42, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
-  position: relative;
-  overflow: hidden;
-}
-.driver-popover.admin-tour-popover::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3.5px;
-  background: linear-gradient(90deg, #4f46e5 0%, #7c3aed 50%, #0ea5e9 100%);
 }
 .driver-popover.admin-tour-popover .driver-popover-title {
   font-size: 14.5px;
@@ -1578,6 +1569,7 @@ html.dark .driver-popover.admin-tour-popover {
   background: rgba(15, 22, 36, 0.97) !important;
   color: #f8fafc !important;
   border: 1px solid rgba(129, 140, 248, 0.28) !important;
+  border-top: 3.5px solid #818cf8 !important;
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05) inset !important;
 }
 html.dark .driver-popover.admin-tour-popover .driver-popover-title {

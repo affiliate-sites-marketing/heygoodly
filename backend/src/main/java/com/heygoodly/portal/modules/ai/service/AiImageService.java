@@ -3,6 +3,7 @@ package com.heygoodly.portal.modules.ai.service;
 
 import com.heygoodly.portal.common.constants.AiPipelineConstants;
 import com.heygoodly.portal.common.constants.AiPrompts;
+import com.heygoodly.portal.common.http.SafeUrlValidator;
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -491,6 +492,9 @@ public class AiImageService {
         String sourceUrl = req != null && req.sourceUrl() != null ? req.sourceUrl().trim() : "";
         Set<String> images = new LinkedHashSet<>();
 
+        boolean isInternalBridge = sourceUrl.contains("/r/");
+        StoreEntity resolvedStore = null;
+
         if (req != null && req.postId() != null) {
             PostEntity post = postRepo.findById(req.postId());
             if (post != null) {
@@ -498,31 +502,43 @@ public class AiImageService {
                 if (post.image != null && !post.image.isBlank()) images.add(post.image.trim());
                 if (post.content != null) extractImgUrls(post.content, null, images, 6);
                 if (post.storeId != null) {
-                    StoreEntity st = storeRepo.findById(post.storeId);
-                    if (st != null) {
-                        brandName = st.name != null ? st.name.trim() : "";
-                        brandLogo = st.logo != null ? st.logo.trim() : "";
-                        if (st.socialCardImage != null && !st.socialCardImage.isBlank()) images.add(st.socialCardImage.trim());
-                        if (sourceUrl.isBlank() && st.afWebsite != null) sourceUrl = st.afWebsite.trim();
-                    }
+                    resolvedStore = storeRepo.findById(post.storeId);
                 }
             }
         }
-        if (req != null && req.storeId() != null) {
-            StoreEntity st = storeRepo.findById(req.storeId());
-            if (st != null) {
-                if (brandName.isBlank() && st.name != null) brandName = st.name.trim();
-                if (brandLogo.isBlank() && st.logo != null) brandLogo = st.logo.trim();
-                if (st.socialCardImage != null && !st.socialCardImage.isBlank()) images.add(st.socialCardImage.trim());
-                if (sourceUrl.isBlank() && st.afWebsite != null) sourceUrl = st.afWebsite.trim();
-                if (rawTitle.isBlank()) rawTitle = brandName + " Review: Is It Worth Buying?";
+        if (resolvedStore == null && req != null && req.storeId() != null) {
+            resolvedStore = storeRepo.findById(req.storeId());
+        }
+        if (resolvedStore == null && isInternalBridge) {
+            int idx = sourceUrl.indexOf("/r/");
+            if (idx >= 0) {
+                String slugPart = sourceUrl.substring(idx + 3).split("[/?#]", 2)[0].trim();
+                if (!slugPart.isBlank()) {
+                    resolvedStore = storeRepo.find("slug", slugPart).firstResult();
+                }
+            }
+        }
+        if (resolvedStore != null) {
+            if (brandName.isBlank() && resolvedStore.name != null) brandName = resolvedStore.name.trim();
+            if (brandLogo.isBlank() && resolvedStore.logo != null) brandLogo = resolvedStore.logo.trim();
+            if (resolvedStore.socialCardImage != null && !resolvedStore.socialCardImage.isBlank()) {
+                images.add(resolvedStore.socialCardImage.trim());
+            }
+            String officialBrandUrl = resolveOfficialBrandUrl(resolvedStore);
+            if (!officialBrandUrl.isBlank() && (sourceUrl.isBlank() || isInternalBridge)) {
+                sourceUrl = officialBrandUrl;
+            }
+            if (rawTitle.isBlank() && !brandName.isBlank()) {
+                rawTitle = brandName + " Review: Is It Worth Buying?";
             }
         }
 
+        List<String> extractedUsps = new ArrayList<>();
         if (!sourceUrl.isBlank() && (sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))) {
             try {
+                URI safeUri = SafeUrlValidator.assertPublicHttpUrl(sourceUrl);
                 HttpRequest hReq = HttpRequest.newBuilder()
-                        .uri(URI.create(sourceUrl))
+                        .uri(safeUri)
                         .timeout(Duration.ofSeconds(10))
                         .header("User-Agent", "Mozilla/5.0 (compatible; EditorialBot/1.0)")
                         .GET()
@@ -534,6 +550,7 @@ public class AiImageService {
                         Matcher tm = HTML_TITLE_PAT.matcher(html);
                         if (tm.find()) rawTitle = tm.group(1).replaceAll("\\s+", " ").trim();
                     }
+                    extractBrandUspsFromHtml(html, extractedUsps);
                     extractMetaImage(META_OG_IMG, html, sourceUrl, images);
                     extractMetaImage(META_OG_IMG_REV, html, sourceUrl, images);
                     extractImgUrls(html, sourceUrl, images, 8);
@@ -548,26 +565,32 @@ public class AiImageService {
                     ? rawTitle.split("[:\\-–|]")[0].trim()
                     : "FEATURED BRAND";
         }
-        String line1 = brandName.toUpperCase(Locale.ROOT);
-        String line2 = "IS IT WORTH BUYING?";
+        String line1 = brandName.toUpperCase(Locale.ROOT) + " REVIEW";
+        String line2 = extractedUsps.isEmpty()
+                ? "IS IT WORTH BUYING?"
+                : truncate(extractedUsps.get(0).toUpperCase(Locale.ROOT), 38);
         if (!rawTitle.isBlank()) {
-            String[] parts = rawTitle.split("[:?\\-–|]", 2);
-            if (parts.length == 2 && !parts[0].trim().isBlank() && !parts[1].trim().isBlank()) {
-                line1 = truncate(parts[0].trim().toUpperCase(Locale.ROOT), 34);
-                line2 = truncate(parts[1].trim().toUpperCase(Locale.ROOT), 38);
-            } else {
-                line1 = truncate(rawTitle.toUpperCase(Locale.ROOT), 34);
+            // Strip "Deal / Verified Deals" phrasing from auto-filled headlines to stay brand-compliant
+            String cleanTitle = rawTitle.replaceAll("(?i)\\s*[&|,-]?\\s*(verified\\s+)?(deals?|coupons?|promo\\s*codes?)", "").trim();
+            if (!cleanTitle.isBlank()) {
+                String[] parts = cleanTitle.split("[:?\\-–|]", 2);
+                if (parts.length == 2 && !parts[0].trim().isBlank() && !parts[1].trim().isBlank()) {
+                    line1 = truncate(parts[0].trim().toUpperCase(Locale.ROOT), 34);
+                    line2 = truncate(parts[1].trim().toUpperCase(Locale.ROOT), 38);
+                } else {
+                    line1 = truncate(cleanTitle.toUpperCase(Locale.ROOT), 34);
+                }
             }
         }
-        String badge = rawTitle.toLowerCase(Locale.ROOT).contains("deal") || rawTitle.toLowerCase(Locale.ROOT).contains("coupon")
-                ? "VERIFIED DEAL"
-                : "GEAR REVIEW";
-        String highlights = "Hands-On Test • Key Features • Real Value";
+        String badge = "BRAND REVIEW";
+        String highlights = extractedUsps.size() >= 2
+                ? String.join(" • ", extractedUsps.stream().limit(3).toList())
+                : "Hands-On Test • Key Features • Real Value";
         String ctaText = "READ THE FULL REVIEW →";
 
         String suggestedPrompt = String.format(
-                "Commercial social ad poster design for %s. Top clean co-branded header '%s | %s', orange rounded pill badge '%s', bold two-tone italic headline '%s' in white and '%s' in vibrant orange with curved accent underline, clean subtitle '%s', dark gradient contrast over real product hero visual, and vibrant orange bottom pill CTA button '%s'. Crisp graphic design layout.",
-                brandName, siteName, brandName.toUpperCase(Locale.ROOT), badge, line1, line2, highlights, ctaText
+                "Editorial product review poster for %s highlighting 3 key brand USPs (%s). Top clean co-branded header '%s | %s', orange rounded pill badge '%s', bold two-tone headline '%s' in white and '%s' in vibrant orange, clean USP subtitle '%s', dark gradient contrast over real product hero visual, and vibrant orange bottom pill CTA button '%s'. Strictly editorial review style — no discount or coupon text.",
+                brandName, highlights, siteName, brandName.toUpperCase(Locale.ROOT), badge, line1, line2, highlights, ctaText
         );
 
         return new AdBlueprintResponse(
@@ -587,22 +610,8 @@ public class AiImageService {
     }
 
     public ProxiedImage proxyExternalImage(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            throw new AppException(Response.Status.BAD_REQUEST, "URL_REQUIRED", "Image URL is required");
-        }
-        String trimmed = rawUrl.trim();
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-            throw new AppException(Response.Status.BAD_REQUEST, "INVALID_URL", "Only http/https image URLs are allowed");
-        }
         try {
-            URI uri = URI.create(trimmed);
-            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-            if (host.isBlank() || host.equals("localhost") || host.equals("::1") || host.equals("0.0.0.0")
-                    || host.startsWith("127.") || host.startsWith("10.") || host.startsWith("169.254.")
-                    || host.startsWith("192.168.") || host.endsWith(".local") || host.endsWith(".internal")
-                    || host.startsWith("shared-") || host.equals("core-hub")) {
-                throw new AppException(Response.Status.BAD_REQUEST, "SSRF_BLOCKED", "Private or internal host URLs are not allowed");
-            }
+            URI uri = SafeUrlValidator.assertPublicHttpUrl(rawUrl);
             HttpRequest imgReq = HttpRequest.newBuilder()
                     .uri(uri)
                     .timeout(Duration.ofSeconds(15))
@@ -794,6 +803,51 @@ public class AiImageService {
         int s = text.indexOf('{');
         int e = text.lastIndexOf('}');
         return (s >= 0 && e > s) ? text.substring(s, e + 1) : null;
+    }
+
+    private void extractBrandUspsFromHtml(String html, List<String> out) {
+        if (html == null || html.isBlank() || out.size() >= 3) return;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        Pattern headingPat = Pattern.compile("(?is)<(?:h1|h2|h3)[^>]*>(.*?)</(?:h1|h2|h3)>");
+        Matcher hm = headingPat.matcher(html);
+        while (hm.find() && out.size() < 3) {
+            String clean = hm.group(1).replaceAll("<[^>]+>", " ").replaceAll("&amp;", "&").replaceAll("&nbsp;", " ")
+                    .replaceAll("\\s+", " ").trim();
+            String low = clean.toLowerCase(Locale.ROOT);
+            if (clean.length() < 8 || clean.length() > 52) continue;
+            if (low.contains("cookie") || low.contains("cart") || low.contains("login") || low.contains("sign in")
+                    || low.contains("menu") || low.contains("search") || low.contains("newsletter")
+                    || low.contains("coupon") || low.contains("promo code")) continue;
+            if (seen.add(low)) {
+                out.add(truncate(clean, 36));
+            }
+        }
+        if (out.size() < 3) {
+            Pattern metaDescPat = Pattern.compile("(?is)<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']+)[\"']");
+            Matcher dm = metaDescPat.matcher(html);
+            if (dm.find()) {
+                String desc = dm.group(1).replaceAll("\\s+", " ").trim();
+                for (String seg : desc.split("[.|•;—–]")) {
+                    if (out.size() >= 3) break;
+                    String s = seg.trim();
+                    String low = s.toLowerCase(Locale.ROOT);
+                    if (s.length() >= 8 && s.length() <= 48 && !low.contains("coupon") && !low.contains("deal") && seen.add(low)) {
+                        out.add(truncate(s, 36));
+                    }
+                }
+            }
+        }
+    }
+
+    private String resolveOfficialBrandUrl(StoreEntity st) {
+        if (st == null) return "";
+        if (st.displayDomain != null && !st.displayDomain.isBlank()) {
+            String domain = st.displayDomain.trim();
+            return (domain.startsWith("http://") || domain.startsWith("https://"))
+                    ? domain
+                    : "https://" + domain.replaceAll("^/+", "");
+        }
+        return st.afWebsite != null ? st.afWebsite.trim() : "";
     }
 
     private String truncate(String s, int max) {

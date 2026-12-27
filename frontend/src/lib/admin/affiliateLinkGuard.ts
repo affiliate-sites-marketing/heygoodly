@@ -34,6 +34,8 @@ export function hasValidExternalAffiliateUrl(rawUrl?: string | null): boolean {
   }
 }
 
+import { STORAGE_KEYS } from '@/constants/ui-constants';
+
 export async function checkAffiliateUrlsBatch(
   urls: string[]
 ): Promise<Record<string, LinkHealthResult>> {
@@ -42,9 +44,13 @@ export async function checkAffiliateUrlsBatch(
   );
   if (clean.length === 0) return {};
 
+  const token = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN) : null;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
   const res = await fetch('/internal-rpc/check-affiliate-links', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ urls: clean }),
   });
 

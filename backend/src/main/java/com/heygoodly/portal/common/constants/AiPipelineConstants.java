@@ -22,6 +22,8 @@ public final class AiPipelineConstants {
     public static final class PipelineConfigKeys {
         private PipelineConfigKeys() {}
         public static final String AUTO_IMAGE_FALLBACK = "autoImageFallback";
+        public static final String DEFAULT_IMAGE_STYLE = "defaultImageStyle";
+        public static final String DEFAULT_IMAGE_MOOD = "defaultImageMood";
     }
 
     public static final class AiActionTags {

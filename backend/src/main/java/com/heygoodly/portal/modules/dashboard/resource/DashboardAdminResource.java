@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.dashboard.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.dashboard.service.DashboardService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
@@ -16,6 +19,7 @@ import java.util.Map;
 @Path("/api/v1/admin/dashboard")
 @Produces(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission(PermissionConstants.BACKEND_ACCESS)
 public class DashboardAdminResource {
 
     private final DashboardService dashboardService;

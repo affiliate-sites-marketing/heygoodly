@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.media.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.common.dto.PageResponse;
 import com.heygoodly.portal.common.exception.AppException;
@@ -34,6 +37,7 @@ import java.util.Map;
 @Path("/api/v1/admin/media")
 @Produces(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission({PermissionConstants.FILE_UPLOAD, PermissionConstants.POST_VIEW})
 public class MediaAdminResource {
 
     private final MediaService mediaService;

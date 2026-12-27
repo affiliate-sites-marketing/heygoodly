@@ -128,6 +128,7 @@ export default function DirectSocialAppsPanel({ isVi, channels, onNotify, onChan
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onMessage = async (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
       const d = ev.data;
       if (!d || d.type !== 'DIRECT_SOCIAL_OAUTH_RESULT') return;
       if (!d.ok) {

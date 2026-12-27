@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.ai.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.ai.service.AiAdminService;
@@ -33,6 +36,7 @@ import java.util.Map;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission({PermissionConstants.POST_CREATE, PermissionConstants.POST_UPDATE})
 public class AiAdminResource {
 
     private final AiAdminService aiAdminService;

@@ -170,9 +170,12 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Quick Brand Form (only 2 required fields!)
+  // Quick Brand Form
   const [storeName, setStoreName] = useState('');
+  const [brandWebsiteUrl, setBrandWebsiteUrl] = useState('');
   const [affiliateUrl, setAffiliateUrl] = useState('');
+  const [newQueueSlot, setNewQueueSlot] = useState('17:00');
+  const [savingQueueSlots, setSavingQueueSlots] = useState(false);
   const [targetKeyword, setTargetKeyword] = useState('');
   const [couponCount, setCouponCount] = useState(3);
   const [writingRuleId, setWritingRuleId] = useState('');
@@ -409,7 +412,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
     try {
       const res = await apiClient.post(API_ENDPOINTS.ADMIN.AI_AUTOMATION_SUGGEST_KEYWORDS, {
         storeName: storeName.trim(),
-        affiliateUrl: affiliateUrl.trim(),
+        affiliateUrl: brandWebsiteUrl.trim() || affiliateUrl.trim(),
         searchIntent,
       });
       const d = res.data?.data ?? {};
@@ -516,11 +519,16 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
 
   async function handleLaunchBrand(e: FormEvent) {
     e.preventDefault();
+    if (!affiliateUrl.trim() && !brandWebsiteUrl.trim()) {
+      notify(isVi ? 'Vui lòng nhập ít nhất Link Website Brand hoặc Link Ref / Affiliate.' : 'Please enter Brand Website or Affiliate URL.', 'err');
+      return;
+    }
     setSubmitting(true);
     try {
       await apiClient.post(API_ENDPOINTS.ADMIN.AI_AUTOMATION_BRAND, {
         storeName,
-        affiliateUrl,
+        affiliateUrl: affiliateUrl.trim() || brandWebsiteUrl.trim(),
+        brandWebsiteUrl: brandWebsiteUrl.trim() || null,
         targetKeyword,
         couponCount: Number(couponCount),
         reviewCount: 1,
@@ -537,6 +545,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
         socialChannelIds: autoCreateSocial && selectedSocialChannelIds.length > 0 ? selectedSocialChannelIds : null,
       });
       setStoreName('');
+      setBrandWebsiteUrl('');
       setAffiliateUrl('');
       setTargetKeyword('');
       setSecondaryKeywords('');
@@ -553,7 +562,8 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
   async function enqueueBatchRows(rows: BatchBrandRow[], sourceLabel?: string) {
     const merged = rows.map((r) => ({
       storeName: r.storeName,
-      affiliateUrl: r.affiliateUrl,
+      affiliateUrl: r.affiliateUrl || r.brandWebsiteUrl || '',
+      brandWebsiteUrl: r.brandWebsiteUrl || null,
       targetKeyword: r.targetKeyword,
       couponCount: r.couponCount,
       reviewCount: 1,
@@ -1382,8 +1392,11 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                           const found = existingStores.find((s) => String(s.id) === val);
                           if (found) {
                             setStoreName(found.name);
-                            const url = found.afWebsite || (found.displayDomain ? `https://${found.displayDomain.replace(/^https?:\/\//, '')}` : '');
-                            if (url) setAffiliateUrl(url);
+                            const officialUrl = found.displayDomain
+                              ? (/^https?:\/\//i.test(found.displayDomain) ? found.displayDomain : `https://${found.displayDomain.replace(/^\/+/, '')}`)
+                              : '';
+                            setBrandWebsiteUrl(officialUrl);
+                            setAffiliateUrl(found.afWebsite || officialUrl);
                           }
                         }}
                         options={[
@@ -1397,27 +1410,46 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Tên Brand / Sản phẩm *</label>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+                    <div className="md:col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        {isVi ? 'Tên Brand / Sản phẩm *' : 'Brand / Product Name *'}
+                      </label>
                       <input
                         required
                         value={storeName}
                         onChange={(e) => setStoreName(e.target.value)}
-                        placeholder="vd: Nilight LED Light Bar"
+                        placeholder="vd: Radioddity"
                         className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Link Trang Chủ / Link Affiliate *</label>
+                    <div className="md:col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        {isVi ? 'Link Website Brand (Trang chủ hãng)' : 'Brand Official Website'}
+                      </label>
                       <input
-                        required
+                        value={brandWebsiteUrl}
+                        onChange={(e) => setBrandWebsiteUrl(e.target.value)}
+                        placeholder="https://radioddity.com"
+                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
+                      />
+                    </div>
+                    <div className="md:col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        {isVi ? 'Link Ref / Affiliate (Tracking)' : 'Affiliate / Ref Link'}
+                      </label>
+                      <input
                         value={affiliateUrl}
                         onChange={(e) => setAffiliateUrl(e.target.value)}
-                        placeholder="https://nilight.com"
+                        placeholder="https://radioddity.sjv.io/c/..."
                         className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5"
                       />
                     </div>
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 -mt-1.5">
+                    {isVi
+                      ? '💡 Tách riêng giúp AI cào đúng thông tin & ảnh thật từ Website Brand, còn Link Ref dùng cho nút mua hàng /r/... kiếm hoa hồng (chỉ cần điền 1 trong 2 cũng chạy được).'
+                      : '💡 Separating both lets AI crawl official product specs/images from Brand Website while keeping your Affiliate Ref Link for /r/... tracking.'}
                   </div>
 
                   <div className="space-y-2.5">
@@ -3613,6 +3645,106 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
               </button>
             );
           })()}
+          {/* Peak Auto-Queue Publishing Time Slots (shared by Excel Batch, Single Brand Auto-Post & Social Composer) */}
+          <div className="p-4 rounded-xl border border-indigo-200/80 bg-indigo-50/40 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                  <Clock size={14} className="text-indigo-600" />
+                  {isVi
+                    ? 'Khung giờ vàng tự động hẹn lịch (Auto-Queue cho Excel & AI)'
+                    : 'Peak Auto-Queue Time Slots (Excel & AI Auto-Schedule)'}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {isVi
+                    ? 'Khi chạy Excel hàng loạt hoặc tự tạo bài MXH, hệ thống tự xếp vào các khung giờ này — nếu khung giờ hôm nay đã có bài sẽ tự động đẩy sang ngày hôm sau.'
+                    : 'Excel batches and AI auto-posts automatically fill these slots and roll over to the next day when a slot is taken.'}
+                </div>
+              </div>
+              <div className="inline-flex flex-wrap items-center gap-1">
+                {[
+                  { label: isVi ? 'Nhẹ nhàng (2/ngày)' : 'Light (2/day)', slots: ['09:00', '20:00'] },
+                  { label: isVi ? 'Tiêu chuẩn (3/ngày)' : 'Standard (3/day)', slots: ['09:00', '13:00', '20:00'] },
+                  { label: isVi ? 'Tăng tốc (5/ngày)' : 'Fast (5/day)', slots: ['08:00', '11:30', '15:00', '18:30', '21:00'] },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setQueueTimeSlots(preset.slots)}
+                    className="px-2 py-1 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-[10px] font-bold text-indigo-700 cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {queueTimeSlots.map((slot) => (
+                <span
+                  key={slot}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-mono text-xs font-black shadow-2xs"
+                >
+                  <Clock size={11} />
+                  {slot}
+                  {queueTimeSlots.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setQueueTimeSlots((prev) => prev.filter((s) => s !== slot))}
+                      className="ml-0.5 hover:text-rose-200 cursor-pointer"
+                      title={isVi ? 'Xóa khung giờ' : 'Remove slot'}
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </span>
+              ))}
+              <div className="inline-flex items-center gap-1.5">
+                <input
+                  type="time"
+                  value={newQueueSlot}
+                  onChange={(e) => setNewQueueSlot(e.target.value)}
+                  className="h-8 text-xs font-mono bg-white border border-slate-200 rounded-lg px-2"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = newQueueSlot.trim();
+                    if (/^\d{2}:\d{2}$/.test(clean)) {
+                      setQueueTimeSlots((prev) => Array.from(new Set([...prev, clean])).sort());
+                    }
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer"
+                >
+                  + {isVi ? 'Thêm giờ' : 'Add Slot'}
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={savingQueueSlots}
+                onClick={async () => {
+                  setSavingQueueSlots(true);
+                  try {
+                    const sorted = Array.from(new Set(queueTimeSlots)).sort();
+                    await apiClient.put(API_ENDPOINTS.ADMIN.SOCIAL_CONNECTION, {
+                      queueTimeSlots: sorted.length > 0 ? sorted : ['09:00', '13:00', '20:00'],
+                    });
+                    setQueueTimeSlots(sorted);
+                    notify(isVi ? `Đã lưu ${sorted.length} khung giờ vàng (${sorted.join(', ')})!` : 'Saved Peak Queue Slots!');
+                  } catch {
+                    notify(isVi ? 'Lưu khung giờ vàng thất bại.' : 'Failed to save queue slots.', 'err');
+                  } finally {
+                    setSavingQueueSlots(false);
+                  }
+                }}
+                className="ml-auto h-8 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <Save size={12} />
+                {savingQueueSlots ? (isVi ? 'Đang lưu...' : 'Saving...') : (isVi ? 'Lưu Khung giờ' : 'Save Slots')}
+              </button>
+            </div>
+          </div>
+
           <div className="pt-2 border-t border-slate-100 flex items-center justify-end">
             <button type="submit" className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-brand-primary text-white hover:opacity-95 cursor-pointer shadow-xs">
               <Save size={14} /> Lưu Cài Đặt

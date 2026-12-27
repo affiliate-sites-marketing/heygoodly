@@ -1208,7 +1208,7 @@ public class DirectSocialOAuthService {
                 + "<p style=\"font-size:13px;color:#cbd5e1;line-height:1.5\">" + safeMsg + "</p>"
                 + "<button class=\"btn\" onclick=\"window.close()\">Đóng cửa sổ</button></div>"
                 + "<script>try{if(window.opener){window.opener.postMessage({type:'DIRECT_SOCIAL_OAUTH_RESULT',ok:" + ok
-                + ",sessionId:\"" + safeSid + "\",message:\"" + safeMsg + "\"},'*');}}catch(e){}"
+                + ",sessionId:\"" + safeSid + "\",message:\"" + safeMsg + "\"},window.location.origin);}}catch(e){}"
                 + (ok ? "setTimeout(function(){window.close();},600);" : "")
                 + "</script></body></html>";
     }

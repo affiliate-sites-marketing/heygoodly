@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { SITE_DOMAIN, SITE_NAME } from '@/constants/site';
+import { STORAGE_KEYS } from '@/constants/ui-constants';
 import { useAdminI18n } from '@/context/AdminI18nContext';
 import { useToast } from '@/context/ToastContext';
 import { copyToClipboard } from '@/lib/utils/clipboard';
@@ -60,7 +61,10 @@ export default function SeoIndexNowCard({
   const handlePingIndexNow = async () => {
     setPinging(true);
     try {
-      const res = await fetch('/internal-rpc/seo/indexnow', { method: 'POST' });
+      const token = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN) : null;
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch('/internal-rpc/seo/indexnow', { method: 'POST', headers });
       const data = await res.json();
       setLastResult(data);
       if (data?.ok) {

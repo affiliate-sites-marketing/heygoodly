@@ -31,3 +31,5 @@ export const AD_POSTER_ACCENT_PRESETS = [
 ] as const;
 
 export const AI_AUTOMATION_STORAGE_KEY = 'ai_automation_defaults_v1';
+export const AI_IMAGE_STYLE_PREF_KEY = 'ai_image_style_pref_v1';
+export const SOCIAL_MEDIA_TRAY_STORAGE_KEY = 'social_media_tray_v1';

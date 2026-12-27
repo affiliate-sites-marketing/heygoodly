@@ -40,4 +40,8 @@ public class AppException extends RuntimeException {
     public static AppException conflict(String message) {
         return new AppException(Response.Status.CONFLICT, "CONFLICT", message);
     }
+
+    public static AppException tooManyRequests(String message) {
+        return new AppException(Response.Status.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", message);
+    }
 }

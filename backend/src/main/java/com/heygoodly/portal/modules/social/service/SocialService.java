@@ -1039,10 +1039,14 @@ public class SocialService implements SocialAttributionPort {
                 target.socialPostId = post.id;
                 target.channelId = ch.id;
                 target.platform = ch.platform;
+                String channelKey = "ch:" + ch.id;
                 String platformCaption = post.baseCaption;
-                if (req.customCaptionsByPlatform() != null && ch.platform != null) {
-                    String cap = req.customCaptionsByPlatform().get(ch.platform.toLowerCase());
-                    if (cap == null || cap.isBlank()) cap = req.customCaptionsByPlatform().get(ch.platform);
+                if (req.customCaptionsByPlatform() != null) {
+                    String cap = req.customCaptionsByPlatform().get(channelKey);
+                    if ((cap == null || cap.isBlank()) && ch.platform != null) {
+                        cap = req.customCaptionsByPlatform().get(ch.platform.toLowerCase());
+                        if (cap == null || cap.isBlank()) cap = req.customCaptionsByPlatform().get(ch.platform);
+                    }
                     if (cap != null && !cap.isBlank()) platformCaption = cap;
                 }
                 target.customCaption = platformCaption;
@@ -1051,9 +1055,12 @@ public class SocialService implements SocialAttributionPort {
                         ? post.firstComment.replace("{link}", target.utmUrl != null ? target.utmUrl : "")
                         : target.utmUrl;
                 List<String> effectiveMedia = post.mediaUrls;
-                if (req.customMediaByPlatform() != null && ch.platform != null) {
-                    List<String> platCustom = req.customMediaByPlatform().get(ch.platform.toLowerCase());
-                    if (platCustom == null) platCustom = req.customMediaByPlatform().get(ch.platform);
+                if (req.customMediaByPlatform() != null) {
+                    List<String> platCustom = req.customMediaByPlatform().get(channelKey);
+                    if ((platCustom == null || platCustom.isEmpty()) && ch.platform != null) {
+                        platCustom = req.customMediaByPlatform().get(ch.platform.toLowerCase());
+                        if (platCustom == null) platCustom = req.customMediaByPlatform().get(ch.platform);
+                    }
                     if (platCustom != null) {
                         List<String> cleaned = platCustom.stream().filter(s -> s != null && !s.isBlank()).toList();
                         if (!cleaned.isEmpty()) effectiveMedia = cleaned;

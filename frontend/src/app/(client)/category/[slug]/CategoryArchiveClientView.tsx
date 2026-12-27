@@ -9,6 +9,7 @@ import { CategoryItem } from '@/services/categoryService';
 import { TagItem } from '@/services/tagService';
 import Pagination from '@/components/admin/Pagination';
 import ArticleCard from '@/components/deals/ArticleCard';
+import { sanitizeHtml } from '@/lib/security/sanitizeHtml';
 import {
   ChevronRight,
   ArrowRight,
@@ -215,7 +216,7 @@ export default function CategoryArchiveClientView({
                 {meta?.descriptionHtml && /<[a-z][\s\S]*>/i.test(meta.descriptionHtml) ? (
                   <div
                     className="article-content text-xs sm:text-sm text-slate-600 leading-relaxed max-w-none"
-                    dangerouslySetInnerHTML={{ __html: meta.descriptionHtml }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(meta.descriptionHtml) }}
                   />
                 ) : meta?.description ? (
                   <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">

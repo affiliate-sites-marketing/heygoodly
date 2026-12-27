@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.store.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 import com.heygoodly.portal.common.dto.ApiResponse;
 import com.heygoodly.portal.modules.store.service.StoreAdminService;
 import com.heygoodly.portal.modules.store.service.StoreAdminService.FaqTemplateDto;
@@ -22,6 +25,7 @@ import java.util.List;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission({PermissionConstants.STORE_UPDATE, PermissionConstants.STORE_VIEW})
 public class StoreTemplateAdminResource {
 
     private final StoreAdminService storeAdminService;

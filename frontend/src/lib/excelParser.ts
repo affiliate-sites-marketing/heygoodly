@@ -16,6 +16,7 @@ export interface ManualOfferInput {
 export interface BatchBrandRow {
   storeName: string;
   affiliateUrl: string;
+  brandWebsiteUrl?: string;
   targetKeyword: string;
   secondaryKeywords?: string;
   searchIntent?: string;
@@ -216,6 +217,7 @@ function isHeaderRow(cells: string[]): boolean {
 interface ColumnIndexMap {
   store: number;
   url: number;
+  brandWebsite: number;
   codes: number;
   discount: number;
   offerTitle: number;
@@ -232,6 +234,7 @@ function detectColumnMap(headerRow: string[] | null): ColumnIndexMap {
   const map: ColumnIndexMap = {
     store: 0,
     url: 1,
+    brandWebsite: -1,
     codes: 2,
     discount: 3,
     offerTitle: -1,
@@ -261,8 +264,9 @@ function detectColumnMap(headerRow: string[] | null): ColumnIndexMap {
   // Header-aware overrides (works for any column order!)
   norm.forEach((h, idx) => {
     if (!h) return;
-    if (h.includes('store') || h.includes('brand') || h.includes('tên')) map.store = idx;
-    else if (h.includes('url') || h.includes('link') || h.includes('website')) map.url = idx;
+    if (h.includes('brand website') || h.includes('website brand') || h.includes('trang chủ') || h.includes('homepage') || h === 'domain') map.brandWebsite = idx;
+    else if (h.includes('store') || h.includes('brand') || h.includes('tên')) map.store = idx;
+    else if (h.includes('url') || h.includes('link') || h.includes('website') || h.includes('ref')) map.url = idx;
     else if (h.includes('secondary') || h.includes('lsi') || h.includes('từ khóa phụ')) map.secondaryKw = idx;
     else if (h.includes('keyword') || h.includes('từ khóa')) map.primaryKw = idx;
     else if (h.includes('coupon') || h.includes('code') || h.includes('mã')) map.codes = idx;
@@ -370,6 +374,7 @@ export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
 
     let storeName = cell(cols, colMap.store);
     const affiliateUrl = cell(cols, colMap.url);
+    const brandWebsiteUrl = cell(cols, colMap.brandWebsite);
     const rawCodes = cell(cols, colMap.codes);
     const rawDiscountOrOffer = cell(cols, colMap.discount);
     const rawOfferTitle = cell(cols, colMap.offerTitle);
@@ -398,6 +403,7 @@ export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
       group = {
         storeName,
         affiliateUrl,
+        brandWebsiteUrl: brandWebsiteUrl || undefined,
         targetKeyword: rawPrimaryKw,
         secondaryKeywords: rawSecondaryKw,
         searchIntent: rawIntent,
@@ -412,6 +418,7 @@ export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
       seenOfferKeysByBrand.set(key, new Set<string>());
     } else {
       if (!group.affiliateUrl && affiliateUrl) group.affiliateUrl = affiliateUrl;
+      if (!group.brandWebsiteUrl && brandWebsiteUrl) group.brandWebsiteUrl = brandWebsiteUrl;
       if (!group.targetKeyword && rawPrimaryKw) group.targetKeyword = rawPrimaryKw;
       if (!group.secondaryKeywords && rawSecondaryKw) group.secondaryKeywords = rawSecondaryKw;
       if (!group.searchIntent && rawIntent) group.searchIntent = rawIntent;

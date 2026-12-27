@@ -28,6 +28,7 @@ import CouponModal from '@/components/deals/CouponModal';
 import StoreLogoFrame from '@/components/store/StoreLogoFrame';
 import NewsSideBannersFrame from '@/components/posts/NewsSideBannersFrame';
 import { appendAffiliateTracking, triggerDualActionCoupon } from '@/lib/deals/affiliateAction';
+import { sanitizeHtml } from '@/lib/security/sanitizeHtml';
 
 interface PostDetailClientViewProps {
   initialArticle: Article;
@@ -427,9 +428,11 @@ export default function PostDetailClientView({
                     isReviewPost ? 'p-4 sm:p-6 md:p-8' : 'p-5 sm:p-8 md:p-11'
                   }`}
                   dangerouslySetInnerHTML={{
-                    __html: (article.content || '')
-                      .replace(/<h1(\b[^>]*)>/gi, '<h2$1>')
-                      .replace(/<\/h1>/gi, '</h2>'),
+                    __html: sanitizeHtml(
+                      (article.content || '')
+                        .replace(/<h1(\b[^>]*)>/gi, '<h2$1>')
+                        .replace(/<\/h1>/gi, '</h2>')
+                    ),
                   }}
                 />
               ) : (

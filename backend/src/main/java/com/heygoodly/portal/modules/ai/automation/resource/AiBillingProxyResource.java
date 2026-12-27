@@ -1,5 +1,8 @@
 package com.heygoodly.portal.modules.ai.automation.resource;
 
+import com.heygoodly.portal.common.constant.PermissionConstants;
+import com.heygoodly.portal.modules.auth.security.RequirePermission;
+
 
 import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.heygoodly.portal.common.dto.ApiResponse;
@@ -31,6 +34,7 @@ import java.util.Map;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @RunOnVirtualThread
+@RequirePermission(PermissionConstants.SETTING_GENERAL)
 public class AiBillingProxyResource {
 
     private final String coreHubUrl;

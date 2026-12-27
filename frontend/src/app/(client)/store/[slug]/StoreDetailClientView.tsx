@@ -28,6 +28,7 @@ import StoreCustomerReviewsSection from '@/components/store/StoreCustomerReviews
 import StoreLogoFrame from '@/components/store/StoreLogoFrame';
 import { triggerDualActionCoupon, appendAffiliateTracking } from '@/lib/deals/affiliateAction';
 import { Store, Coupon, Article } from '@/types/deals';
+import { sanitizeHtml } from '@/lib/security/sanitizeHtml';
 import {
   extractPlainTextExcerpt,
   buildDefaultPopularSearches,
@@ -575,7 +576,7 @@ export default function StoreDetailClientView({
               {store.description && store.description.trim() ? (
                 <div
                   className="article-content font-sans text-slate-800 leading-relaxed text-sm prose prose-slate max-w-none space-y-4"
-                  dangerouslySetInnerHTML={{ __html: store.description }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(store.description) }}
                 />
               ) : (
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
