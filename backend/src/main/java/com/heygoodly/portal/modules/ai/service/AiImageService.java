@@ -251,12 +251,10 @@ public class AiImageService {
         }
     }
 
-    @Transactional
     public GenerateImageResponse generateAndStoreImage(GenerateImageRequest req) {
         return generateAndStoreImage(req, isAutoImageFallbackEnabled());
     }
 
-    @Transactional
     public GenerateImageResponse generateAndStoreImage(GenerateImageRequest req, boolean allowMinioFallback) {
         if (req == null || req.prompt() == null || req.prompt().isBlank()) {
             throw new AppException(Response.Status.BAD_REQUEST, "PROMPT_REQUIRED", "Vui lòng nhập mô tả ảnh cần tạo.");
@@ -325,31 +323,64 @@ public class AiImageService {
                         "Model tạo ảnh trả về thành công nhưng không có dữ liệu ảnh.");
             }
 
-            // Enforce exact target aspect ratio & dimensions (e.g. 1024x1024 for 1:1) + crisp 90% JPEG
-            SocialImageNormalizer.NormalizedImage normalized = imageNormalizer.normalizeToExactSize(
-                    rawBytes, targetDims[0], targetDims[1], 0.90f
-            );
+            // Enforce exact target aspect ratio & dimensions (e.g. 1024x1024 for 1:1) + crisp 90% JPEG.
+            // In GraalVM Native without AWT/ImageIO, fall back cleanly to original Core Hub image bytes.
+            byte[] finalBytes;
+            String finalContentType;
+            int finalW = targetDims[0];
+            int finalH = targetDims[1];
+            String ext = ".jpg";
+            try {
+                SocialImageNormalizer.NormalizedImage normalized = imageNormalizer.normalizeToExactSize(
+                        rawBytes, targetDims[0], targetDims[1], 0.90f
+                );
+                finalBytes = normalized.bytes();
+                finalContentType = normalized.contentType();
+                if (normalized.width() > 0 && normalized.height() > 0) {
+                    finalW = normalized.width();
+                    finalH = normalized.height();
+                }
+            } catch (Throwable normErr) {
+                LOG.warnf("Image normalizer skipped (native-safe fallback to raw bytes): %s", normErr.getMessage());
+                finalBytes = rawBytes;
+                if (rawBytes.length >= 8 && (rawBytes[0] & 0xFF) == 0x89 && rawBytes[1] == 0x50 && rawBytes[2] == 0x4E && rawBytes[3] == 0x47) {
+                    finalContentType = "image/png";
+                    ext = ".png";
+                } else if (rawBytes.length >= 12 && rawBytes[0] == 'R' && rawBytes[1] == 'I' && rawBytes[8] == 'W' && rawBytes[9] == 'E') {
+                    finalContentType = "image/webp";
+                    ext = ".webp";
+                } else {
+                    finalContentType = "image/jpeg";
+                    ext = ".jpg";
+                }
+            }
             String slugPart = toSeoSlug(req.slugHint() != null && !req.slugHint().isBlank() ? req.slugHint() : req.prompt());
-            String fileName = slugPart + "-" + System.currentTimeMillis() + "-" + (Math.abs(UUID.randomUUID().hashCode()) % 1000) + ".jpg";
+            String fileName = slugPart + "-" + System.currentTimeMillis() + "-" + (Math.abs(UUID.randomUUID().hashCode()) % 1000) + ext;
             String objectKey = "ai-generated/" + fileName;
 
-            String imageUrl = minioStorage.uploadBytes(objectKey, normalized.bytes(), normalized.contentType());
-            String dims = (normalized.width() > 0 && normalized.height() > 0)
-                    ? normalized.width() + "x" + normalized.height()
-                    : size;
+            String imageUrl = minioStorage.uploadBytes(objectKey, finalBytes, finalContentType);
+            String dims = (finalW > 0 && finalH > 0) ? finalW + "x" + finalH : size;
 
-            // Record in Media Library under internal "ai-generated" category (admin-only distinction, never shown on public reviews)
-            MediaItemEntity media = new MediaItemEntity();
-            media.name = fileName;
-            media.objectKey = objectKey;
-            media.bucket = minioBucket;
-            media.url = imageUrl;
-            media.category = "ai-generated";
-            media.sizeBytes = (long) normalized.bytes().length;
-            media.mimeType = normalized.contentType();
-            media.dimensions = dims;
-            media.tags = List.of("ai-generated");
-            mediaRepo.persist(media);
+            // Record in Media Library in its own short TX (never hold a DB transaction open during 30-90s AI HTTP call)
+            final String fFileName = fileName;
+            final String fObjectKey = objectKey;
+            final String fImageUrl = imageUrl;
+            final long fSizeBytes = finalBytes.length;
+            final String fMimeType = finalContentType;
+            final String fDims = dims;
+            io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().run(() -> {
+                MediaItemEntity media = new MediaItemEntity();
+                media.name = fFileName;
+                media.objectKey = fObjectKey;
+                media.bucket = minioBucket;
+                media.url = fImageUrl;
+                media.category = "ai-generated";
+                media.sizeBytes = fSizeBytes;
+                media.mimeType = fMimeType;
+                media.dimensions = fDims;
+                media.tags = List.of("ai-generated");
+                mediaRepo.persist(media);
+            });
 
             String altText = truncate(req.slugHint() != null && !req.slugHint().isBlank() ? req.slugHint().trim() : req.prompt().trim(), 125);
             return new GenerateImageResponse(
@@ -357,7 +388,7 @@ public class AiImageService {
                     objectKey,
                     size,
                     dims,
-                    normalized.bytes().length,
+                    finalBytes.length,
                     creditsCharged,
                     creditsRemaining,
                     creditsQuota,
@@ -652,13 +683,15 @@ public class AiImageService {
         if ("AD_DESIGN".equals(style)) {
             String moodAd = paletteEnum != null
                     ? paletteEnum.adPalettePrompt()
-                    : "bold commercial ad contrast, dark vignette behind typography, vibrant orange/emerald CTA button";
+                    : "bold commercial ad contrast, studio-grade color harmony, subtle vignette behind typography for crisp readability";
             String extraText = overlayText.isBlank()
                     ? ""
                     : ", prominently featuring exact bold legible text \"" + overlayText + "\"";
             return basePrompt + ". Commercial performance-marketing ad poster graphic design, " + frameLock + ", "
                     + moodAd + extraText
-                    + ", crisp vector-sharp typography, clear visual hierarchy, high conversion social ad layout.";
+                    + ", crisp vector-sharp typography, clear visual hierarchy, high conversion social ad layout. "
+                    + "CRITICAL RULE: NEVER draw empty/blank buttons, hollow orange/yellow pills, empty white bars, or placeholder boxes without readable text. "
+                    + "Only render a button or badge when it contains complete, crisp, legible text; otherwise keep the area completely clean.";
         }
 
         // If already enhanced with detailed photography keywords, only ensure negative guardrails + frame lock

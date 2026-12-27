@@ -66,6 +66,7 @@ import Pagination from '@/components/admin/Pagination';
 import SocialBrandLogo from '@/components/admin/SocialBrandLogo';
 import { SocialChannelQuickPicker } from './_components/SocialChannelQuickPicker';
 import { RecentAiJobsStrip } from './_components/RecentAiJobsStrip';
+import { BatchImportReviewTable } from './_components/BatchImportReviewTable';
 
 const SocialHubEmbedded = dynamic(
   () => import('@/app/admin/social/page').then((m) => m.SocialHubCore),
@@ -219,7 +220,6 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
   const [batchError, setBatchError] = useState('');
   const [googleSheetUrl, setGoogleSheetUrl] = useState('');
   const [importingSheet, setImportingSheet] = useState(false);
-  const [autoRunOnImport, setAutoRunOnImport] = useState(true);
 
   // Prompt Settings
   const [reviewPostId, setReviewPostId] = useState<number | null>(null);
@@ -376,13 +376,11 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
       setSocialPostCount(2);
       setJobSocialMode('QUEUE');
       setLinkInlineImages(true);
-      setAutoRunOnImport(true);
       notify(isVi ? 'Đã bật Chế độ Autopilot: Tự tìm từ khóa SEO + Xuất bản Web + Tự đăng 2 bài Social!' : 'Autopilot preset enabled!');
     } else if (preset === 'draft') {
       setJobPublishMode('DRAFT');
       setJobSocialMode('DRAFT');
       setLinkInlineImages(true);
-      setAutoRunOnImport(false);
       notify(
         autoCreateSocial
           ? (isVi ? 'Đã bật Nháp kiểm duyệt: Lưu Nháp Web & Nháp Social để duyệt trước.' : 'Draft Review (Web + Social) enabled!')
@@ -470,7 +468,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
           affiliateUrl: r.affiliateUrl,
           targetKeyword: r.targetKeyword,
           couponCount: r.couponCount,
-          reviewCount: 1,
+          reviewCount: r.reviewCount ?? 1,
           storeExists: false,
           manualOffers: r.manualOffers,
         }))
@@ -566,7 +564,7 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
       brandWebsiteUrl: r.brandWebsiteUrl || null,
       targetKeyword: r.targetKeyword,
       couponCount: r.couponCount,
-      reviewCount: 1,
+      reviewCount: r.reviewCount ?? 1,
       writingRuleId: writingRuleId ? Number(writingRuleId) : null,
       storeExists: false,
       publishMode: jobPublishMode || null,
@@ -622,13 +620,13 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
         setBatchError(t('Google Sheet has no valid Brand rows.'));
         return;
       }
-      if (autoRunOnImport) {
-        await enqueueBatchRows(parsed, 'Google Sheets');
-      } else {
-        setBatchRows(parsed);
-        setBatchFileName('Google Sheets');
-        notify(`Imported ${parsed.length} Brand(s) from Google Sheets!`);
-      }
+      setBatchRows(parsed);
+      setBatchFileName('Google Sheets');
+      notify(
+        isVi
+          ? `Đã nhập ${parsed.length} Store từ Google Sheets — hãy kiểm tra & chỉnh cấu hình rồi bấm Thực hiện chạy AI bên dưới!`
+          : `Loaded ${parsed.length} Store(s) from Google Sheets — review settings below before clicking Run!`
+      );
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       setBatchError(msg || t('Failed to import Google Sheet. Check sharing permission (Anyone with link -> Viewer).'));
@@ -646,13 +644,13 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
         setBatchError('File không có dòng dữ liệu hợp lệ (cần ít nhất cột Tên Brand).');
         return;
       }
-      if (autoRunOnImport) {
-        await enqueueBatchRows(parsed, file.name);
-      } else {
-        setBatchRows(parsed);
-        setBatchFileName(file.name);
-        notify(`Đã đọc ${parsed.length} Brand từ file "${file.name}"!`);
-      }
+      setBatchRows(parsed);
+      setBatchFileName(file.name);
+      notify(
+        isVi
+          ? `Đã đọc ${parsed.length} Store từ file "${file.name}" — hãy kiểm tra bảng Store/Offer & cấu hình rồi bấm Thực hiện chạy AI bên dưới!`
+          : `Loaded ${parsed.length} Store(s) from "${file.name}" — review settings below before clicking Run!`
+      );
     } catch (err) {
       setBatchError(err instanceof Error ? err.message : 'Không thể đọc file Excel/CSV.');
     }
@@ -2090,27 +2088,19 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                     )}
                   </div>
 
-                  {/* Clean Auto-Run Toggle */}
-                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoRunOnImport}
-                      onChange={(e) => setAutoRunOnImport(e.target.checked)}
-                      className="w-4 h-4 accent-indigo-600 cursor-pointer mt-0.5 shrink-0"
-                    />
-                    <div className="text-[11.5px]">
-                      <div className="font-bold text-slate-800">
-                        {isVi
-                          ? 'Tự động chạy AI ngay khi tải file lên'
-                          : 'Auto-run AI immediately on upload'}
-                      </div>
-                      <div className="text-[10.5px] text-slate-500 mt-0.5">
-                        {isVi
-                          ? 'Bỏ tích nếu bạn muốn xem trước bảng danh sách & kiểm tra trùng trước khi bấm chạy.'
-                          : 'Uncheck to preview parsed rows & check duplicates before starting.'}
-                      </div>
+                  {/* 2-Step Safe Confirm Banner (never auto-runs on upload) */}
+                  <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200/80 text-[11px] text-indigo-900">
+                    <div className="font-black">
+                      {isVi
+                        ? 'Quy trình an toàn 2 bước (Không tự chạy khi up file)'
+                        : 'Safe 2-Step Import (Never Auto-Runs on Upload)'}
                     </div>
-                  </label>
+                    <div className="text-[10.5px] text-indigo-800/80 mt-0.5">
+                      {isVi
+                        ? 'Tải file xong → xem & sửa trực tiếp Store, Offer, số bài Review + kiểm tra cấu hình bên trên → bấm nút Thực hiện chạy AI bên dưới.'
+                        : 'Upload file → review & edit Stores, Offers, Review counts + settings above → click Run Batch AI below.'}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -2120,172 +2110,23 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                 </div>
               )}
 
-              {/* Parsed Excel Preview Table */}
-              {batchRows.length > 0 && (
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-slate-700">
-                        {isVi
-                          ? `Xem trước (${batchRows.length} Brand sẵn sàng chạy AI)`
-                          : `Preview (${batchRows.length} Brands ready)`}
-                      </span>
-                      {batchCheck && (
-                        <>
-                          <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-black">
-                            ~{batchCheck.estimatedTotalCredits} Credits
-                          </span>
-                          {batchCheck.existingStoresCount > 0 && (
-                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-                              {isVi
-                                ? `${batchCheck.existingStoresCount} Store đã có`
-                                : `${batchCheck.existingStoresCount} Existing Stores`}
-                            </span>
-                          )}
-                          {batchCheck.duplicateOffersCount > 0 && (
-                            <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-                              {isVi
-                                ? `${batchCheck.duplicateOffersCount} mã trùng (tự bỏ qua)`
-                                : `${batchCheck.duplicateOffersCount} duplicate codes (auto-skip)`}
-                            </span>
-                          )}
-                          {quota && (quota.totalRemainingCredits ?? 0) < batchCheck.estimatedTotalCredits && (
-                            <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
-                              {isVi ? 'Ví Credit có thể không đủ!' : 'Insufficient Credits!'}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {batchCheck && (batchCheck.existingReviewsCount ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const kept = batchRows.filter((_, i) => !batchCheck.items?.[i]?.hasExistingReview);
-                            setBatchRows(kept);
-                            notify(
-                              isVi
-                                ? `Đã lọc bỏ ${batchRows.length - kept.length} Brand đã có bài Review để tránh trùng từ khóa SEO!`
-                                : `Filtered out ${batchRows.length - kept.length} Brand(s) that already have a Review!`
-                            );
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black hover:bg-emerald-700 cursor-pointer"
-                        >
-                          {isVi ? 'Chỉ chạy Brand chưa có bài Review' : 'Only Brands Without Review'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => { setBatchRows([]); setBatchCheck(null); setBatchFileName(''); }}
-                        className="text-rose-600 font-bold hover:underline cursor-pointer"
-                      >
-                        {isVi ? 'Xóa file' : 'Clear'}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="max-h-56 overflow-y-auto">
-                    <table className="w-full text-xs">
-                      <thead className="bg-white border-b border-slate-100 text-[10px] uppercase text-slate-500">
-                        <tr>
-                          <th className="py-2 px-3 text-left">#</th>
-                          <th className="py-2 px-3 text-left">Brand / Store</th>
-                          <th className="py-2 px-3 text-left">Link Affiliate</th>
-                          <th className="py-2 px-3 text-left">Từ khóa</th>
-                          <th className="py-2 px-3 text-center">Coupon</th>
-                          <th className="py-2 px-3 text-right">Bỏ</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {batchRows.map((row, idx) => {
-                          const rowCheck = batchCheck?.items?.[idx];
-                          const dupSet = new Set((rowCheck?.duplicateOfferCodes || []).map((c) => c.toLowerCase()));
-                          return (
-                            <tr key={`${row.storeName}-${idx}`} className="hover:bg-slate-50/70">
-                              <td className="py-1.5 px-3 font-mono text-slate-400">{idx + 1}</td>
-                              <td className="py-1.5 px-3">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-bold text-slate-900">{row.storeName}</span>
-                                  {rowCheck && (
-                                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
-                                      rowCheck.storeExists
-                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                    }`}>
-                                      {rowCheck.storeExists
-                                        ? isVi ? 'Store đã có' : 'Existing'
-                                        : isVi ? 'Store mới' : 'New'}
-                                    </span>
-                                  )}
-                                  {rowCheck?.hasExistingReview && (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                      {isVi ? 'Đã có Review' : 'Has Review'}
-                                    </span>
-                                  )}
-                                  {row.categoryName && (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600">
-                                      {row.categoryName}
-                                    </span>
-                                  )}
-                                  {(row.splitCodeCount ?? 0) > 1 && (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                      {isVi ? `Tách ${row.splitCodeCount} mã → ${row.splitCodeCount} Offers` : `Split ${row.splitCodeCount} codes`}
-                                    </span>
-                                  )}
-                                </div>
-                                {row.warnings && row.warnings.length > 0 && (
-                                  <div className="mt-1 space-y-0.5">
-                                    {row.warnings.map((w, wi) => (
-                                      <div key={wi} className="text-[10px] font-semibold text-amber-700">
-                                        ⚠️ {w}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                                {row.manualOffers.length > 0 && (
-                                  <div className="flex flex-wrap gap-1 mt-1">
-                                    {row.manualOffers.map((mo, oi) => {
-                                      const isDup = Boolean(mo.code && dupSet.has(mo.code.toLowerCase()));
-                                      return (
-                                        <span
-                                          key={oi}
-                                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
-                                            isDup
-                                              ? 'bg-rose-50 text-rose-600 border-rose-200 line-through'
-                                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                          }`}
-                                          title={isDup ? (isVi ? 'Mã đã tồn tại trên web — sẽ tự bỏ qua' : 'Code already exists — auto-skipped') : ''}
-                                        >
-                                          {mo.discountValue}{mo.code ? ` · ${mo.code}` : ''}
-                                        </span>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-1.5 px-3 text-slate-500 max-w-xs truncate">{row.affiliateUrl || '—'}</td>
-                              <td className="py-1.5 px-3 text-slate-600">{row.targetKeyword || 'Auto'}</td>
-                              <td className="py-1.5 px-3 text-center font-bold">
-                                {row.manualOffers.length > 0 ? `${row.manualOffers.length} real` : row.couponCount}
-                              </td>
-                              <td className="py-1.5 px-3 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => setBatchRows((prev) => prev.filter((_, i) => i !== idx))}
-                                  className="text-rose-500 hover:text-rose-700 cursor-pointer"
-                                  title="Xóa dòng này"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+              {/* Interactive Editable Excel Staging Table */}
+              <BatchImportReviewTable
+                rows={batchRows}
+                batchCheck={batchCheck}
+                quotaRemaining={quota?.totalRemainingCredits ?? null}
+                autoCreateSocial={autoCreateSocial}
+                socialPostCount={socialPostCount}
+                fileName={batchFileName}
+                isVi={isVi}
+                onChangeRows={setBatchRows}
+                onClear={() => {
+                  setBatchRows([]);
+                  setBatchCheck(null);
+                  setBatchFileName('');
+                }}
+                onNotify={(msg, type) => notify(msg, type)}
+              />
 
               {/* Optional quick paste from Excel */}
               <details className="text-xs">
@@ -2342,11 +2183,11 @@ export function AiStudioHubCore({ initialTab = 'create' }: { initialTab?: MainTa
                   <span>
                     {submitting
                       ? isVi ? 'Đang đưa vào hàng đợi...' : 'Queuing...'
-                      : isVi ? 'Chạy hàng loạt' : 'Run Batch'}
+                      : isVi ? 'Thực hiện chạy AI' : 'Execute Batch AI'}
                   </span>
                   {!submitting && batchRows.length > 0 && (
                     <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[10px] font-mono font-semibold text-indigo-50">
-                      {batchRows.length} Brand
+                      {batchRows.length} Store · {batchRows.reduce((s, r) => s + (r.reviewCount ?? 1), 0)} Review
                     </span>
                   )}
                 </button>

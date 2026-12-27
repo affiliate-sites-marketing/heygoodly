@@ -112,10 +112,14 @@ export default function AiImageGeneratorModal({
     return 'BRIGHT';
   });
 
-  function persistImageStylePref(nextStyle: string, nextMood: string) {
+  function persistImageStylePref(nextStyle: string, nextMood: string, nextAdRenderMode?: 'CANVAS' | 'AI_POSTER') {
+    const effectiveRenderMode = nextAdRenderMode ?? adRenderMode;
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(AI_IMAGE_STYLE_PREF_KEY, JSON.stringify({ style: nextStyle, mood: nextMood }));
+        localStorage.setItem(
+          AI_IMAGE_STYLE_PREF_KEY,
+          JSON.stringify({ style: nextStyle, mood: nextMood, adRenderMode: effectiveRenderMode })
+        );
       } catch {}
     }
     // Sync silently to backend pipelineConfig so Auto-Pipeline & Excel also inherit the last-used style/mood
@@ -144,8 +148,18 @@ export default function AiImageGeneratorModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<GenerateImageResp | null>(null);
 
-  // Ad Design mode states
-  const [adRenderMode, setAdRenderMode] = useState<'CANVAS' | 'AI_POSTER'>('CANVAS');
+  // Ad Design mode states (persisted in localStorage so switching to AI_POSTER sticks across articles)
+  const [adRenderMode, setAdRenderMode] = useState<'CANVAS' | 'AI_POSTER'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = JSON.parse(localStorage.getItem(AI_IMAGE_STYLE_PREF_KEY) || '{}');
+        if (saved.adRenderMode === 'AI_POSTER' || saved.adRenderMode === 'CANVAS') {
+          return saved.adRenderMode;
+        }
+      } catch {}
+    }
+    return 'CANVAS';
+  });
   const [scanUrl, setScanUrl] = useState('');
   const [scanning, setScanning] = useState(false);
   const [candidateImages, setCandidateImages] = useState<string[]>([]);
@@ -392,7 +406,10 @@ export default function AiImageGeneratorModal({
                 <div className="inline-flex rounded-lg bg-white border border-orange-200 p-0.5 text-[10px] font-black">
                   <button
                     type="button"
-                    onClick={() => setAdRenderMode('CANVAS')}
+                    onClick={() => {
+                      setAdRenderMode('CANVAS');
+                      persistImageStylePref(style, mood, 'CANVAS');
+                    }}
                     className={`px-2.5 py-1 rounded-md cursor-pointer ${
                       adRenderMode === 'CANVAS' ? 'bg-orange-600 text-white' : 'text-slate-600'
                     }`}
@@ -401,7 +418,10 @@ export default function AiImageGeneratorModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAdRenderMode('AI_POSTER')}
+                    onClick={() => {
+                      setAdRenderMode('AI_POSTER');
+                      persistImageStylePref(style, mood, 'AI_POSTER');
+                    }}
                     className={`px-2.5 py-1 rounded-md cursor-pointer ${
                       adRenderMode === 'AI_POSTER' ? 'bg-purple-600 text-white' : 'text-slate-600'
                     }`}

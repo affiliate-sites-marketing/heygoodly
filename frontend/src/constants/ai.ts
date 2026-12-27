@@ -22,6 +22,14 @@ export interface AiSlashPromptTemplate {
 
 export const AI_SLASH_PROMPTS: readonly AiSlashPromptTemplate[] = [
   {
+    command: '/image',
+    label: 'Tạo Ảnh / Poster Quảng Cáo AI',
+    desc: 'Tự bật Cowork Pro + Search Web soi brand rồi gọi API tạo ảnh & hiện trực tiếp trong chat',
+    example: '/image poposoapsolar.com thiết kế ảnh quảng cáo Facebook thu hút khách mua hàng',
+    template:
+      'Hãy thực hiện nhanh đúng 2 bước: (1) Nếu có tên domain/URL, chỉ gọi TỐI ĐA 1 lần fetch_webpage_content trực tiếp vào trang chủ đó để đọc sản phẩm, 3 USP và ưu đãi thật (không tìm kiếm lặp lại nhiều lần, không bịa số khuyến mãi). (2) Gọi NGAY tool generate_image (chọn style="AD_DESIGN" cho ảnh quảng cáo/poster Facebook kèm overlayText gồm Tiêu đề + 3 USP + ưu đãi thật, hoặc style="EDITORIAL" cho ảnh lifestyle) để tạo ảnh thật lưu MinIO và chèn ảnh ![mô tả](imageUrl) trực tiếp vào câu trả lời cho yêu cầu sau:',
+  },
+  {
     command: '/health-score',
     label: 'Website Health Score (/100)',
     desc: 'Chấm điểm 4 trụ cột SEO, Offer, Social, Ads & lập kế hoạch P0/P1/P2',

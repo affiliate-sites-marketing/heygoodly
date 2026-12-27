@@ -23,6 +23,7 @@ export interface BatchBrandRow {
   categoryName?: string;
   commission?: string;
   couponCount: number;
+  reviewCount?: number;
   manualOffers: ManualOfferInput[];
   warnings?: string[];
   splitCodeCount?: number;
@@ -409,7 +410,8 @@ export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
         searchIntent: rawIntent,
         categoryName: rawCategory,
         commission: rawCommission,
-        couponCount: 4,
+        couponCount: 2,
+        reviewCount: 1,
         manualOffers: [],
         warnings: [],
         splitCodeCount: 0,
@@ -475,15 +477,26 @@ export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
 
     const seenSet = seenOfferKeysByBrand.get(key)!;
     const codeEntries = codes.length > 0 ? codes : [''];
+    const codeTitleSuffixes = ['Promo Code', 'Discount Code', 'Coupon Code'] as const;
 
-    for (const singleCode of codeEntries) {
+    for (let cIdx = 0; cIdx < codeEntries.length; cIdx++) {
+      const singleCode = codeEntries[cIdx];
+      let rowDiscount = baseDiscount;
+      if ((rowDiscount === 'DEAL' || !rowDiscount) && singleCode) {
+        const mPct = singleCode.match(/(\d{1,2})/);
+        const parsedPct = mPct ? Number(mPct[1]) : 10;
+        const pct = parsedPct >= 5 && parsedPct <= 80 ? parsedPct : 10;
+        rowDiscount = `${pct}% OFF`;
+      }
+      const prettyPct = rowDiscount.replace(/\s*OFF$/i, '').trim();
+      const suffix = codeTitleSuffixes[(group.manualOffers.length + cIdx) % codeTitleSuffixes.length];
       const offerName = baseTitle
         ? codes.length > 1
           ? `${baseTitle} (${singleCode})`
           : baseTitle
         : singleCode
-        ? `${baseDiscount} at ${storeName} (Code: ${singleCode})`
-        : `${baseDiscount} at ${storeName}`;
+        ? `${prettyPct} Off ${storeName} ${suffix}`
+        : `${prettyPct} Off ${storeName} Deal`;
 
       const dedupKey = singleCode ? `code:${singleCode.toLowerCase()}` : `name:${offerName.toLowerCase()}`;
       if (seenSet.has(dedupKey)) {
@@ -495,12 +508,12 @@ export function gridToBatchRows(grid: string[][]): BatchBrandRow[] {
 
       group.manualOffers.push({
         name: offerName,
-        discountValue: baseDiscount,
+        discountValue: rowDiscount,
         code: singleCode,
         urlRef: affiliateUrl || group.affiliateUrl,
         description: singleCode
-          ? `Apply verified ${storeName} promo code ${singleCode} at checkout to save ${baseDiscount}.`
-          : `Activate this verified ${storeName} deal to save ${baseDiscount}.`,
+          ? `Apply verified ${storeName} promo code ${singleCode} at checkout to save ${rowDiscount}.`
+          : `Activate this verified ${storeName} deal to save ${rowDiscount}.`,
         expireAt: expParsed.iso,
       });
     }

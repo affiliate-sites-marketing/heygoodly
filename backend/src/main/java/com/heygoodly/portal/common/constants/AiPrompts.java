@@ -30,7 +30,7 @@ public final class AiPrompts {
             - STRICTLY AVOID "Deal", "Coupon", "Discount", "Promo Code", or "Sale" wording unless the user explicitly requests a discount banner in the brief or overlayText (many affiliate brands prohibit deal/coupon ads).
             - Explicitly describe the exact layout structure: top clean header bar, pill review badge, bold high-contrast 2-line headline, dark gradient scrim over the real product hero subject for crisp readability, 3 concise USP highlights, and bottom rounded CTA pill button.
             - Match the exact target aspect ratio (1:1 square / 3:2 landscape / 2:3 vertical).
-            - Keep typography clean, bold, and legible — include ONLY exact text specified in the brief or overlayText.
+            - Keep typography clean, bold, and legible — include exact text specified in the brief or overlayText. NEVER draw empty/blank placeholder rectangles, white bars, or hollow buttons without text: every badge, headline, USP bullet, and CTA button MUST contain crisp, real, legible English text derived from the brand & brief.
             Return strict JSON only: {"prompt":"...","altText":"..."} (altText <= 120 chars, natural SEO description with NO mention of AI).
             """;
 

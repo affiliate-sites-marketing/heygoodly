@@ -401,6 +401,7 @@ public class AiAdminService {
     }
 
     @Transactional
+    @io.quarkus.narayana.jta.runtime.TransactionConfiguration(timeout = 300)
     public ChatResponse chat(String userEmail, ChatRequest req) {
         if (req == null || req.message() == null || req.message().isBlank()) {
             throw AppException.badRequest("Message is required.");
@@ -551,13 +552,25 @@ public class AiAdminService {
             String reply = "";
             String resolvedModel = requestedModel;
             int totalCreditsCharged = 0;
-            int maxRounds = effectiveToolsActive ? 4 : 1;
+            int maxRounds = effectiveToolsActive ? 6 : 1;
+            boolean isImageCommand = (req.displayMessage() != null && req.displayMessage().trim().startsWith("/image"))
+                    || (req.message() != null && req.message().contains("generate_image"));
 
             for (int round = 0; round < maxRounds; round++) {
+                boolean hasGeneratedImage = generatedArtifacts.stream().anyMatch(a -> "IMAGE".equals(a.type()));
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("model", requestedModel);
                 payload.put("messages", messages);
-                if (effectiveToolsActive && !toolDefs.isEmpty()) {
+                // On the penultimate round of an /image request, force generate_image if not yet called
+                if (effectiveToolsActive && isImageCommand && !hasGeneratedImage && round == maxRounds - 2) {
+                    List<Map<String, Object>> onlyImageTool = toolDefs.stream()
+                            .filter(t -> t.get("function") instanceof Map<?, ?> m && "generate_image".equals(m.get("name")))
+                            .toList();
+                    if (!onlyImageTool.isEmpty()) {
+                        payload.put("tools", onlyImageTool);
+                        payload.put("tool_choice", Map.of("type", "function", "function", Map.of("name", "generate_image")));
+                    }
+                } else if (effectiveToolsActive && !toolDefs.isEmpty() && round < maxRounds - 1) {
                     payload.put("tools", toolDefs);
                     payload.put("tool_choice", "auto");
                 }
@@ -621,10 +634,24 @@ public class AiAdminService {
                 reply = assistantNode.path("content").asText("");
                 break;
             }
-            // Guarantee inline Video Canvas Studio renders directly in chat whenever generate_canvas_video ran
+            // Guarantee inline Video Canvas Studio & generated IMAGE markdown render directly in chat
             for (AgentArtifactDto art : generatedArtifacts) {
                 if ("VIDEO_CANVAS".equals(art.type()) && art.subtitle() != null && !reply.contains("```video-canvas")) {
                     reply = (reply == null ? "" : reply.trim()) + "\n\n```video-canvas\n" + art.subtitle() + "\n```";
+                }
+                if ("IMAGE".equals(art.type()) && art.publicUrl() != null && !art.publicUrl().isBlank() && (reply == null || !reply.contains(art.publicUrl()))) {
+                    reply = (reply == null ? "" : reply.trim()) + "\n\n![" + (art.title() != null ? art.title() : "AI Generated Image") + "](" + art.publicUrl() + ")";
+                }
+            }
+            if (reply == null || reply.isBlank()) {
+                if (!executedSteps.isEmpty()) {
+                    StringBuilder fallbackSb = new StringBuilder("Đã hoàn tất " + executedSteps.size() + " bước thực thi:\n");
+                    for (AgentStepDto st : executedSteps) {
+                        fallbackSb.append("- **").append(st.label()).append("**: ").append(st.summary()).append("\n");
+                    }
+                    reply = fallbackSb.toString().trim();
+                } else {
+                    reply = "Không nhận được nội dung phản hồi từ model AI. Vui lòng thử lại.";
                 }
             }
 
@@ -803,14 +830,15 @@ public class AiAdminService {
         ));
         tools.add(toolSpec(
                 "generate_image",
-                "Generate a real high-resolution AI image using Core Hub IMAGE model (stored permanently on MinIO) and display it in the Visual Canvas. Use this whenever the user asks to create/draw/design a photo, banner, ad poster, or illustration instead of outputting raw SVG code.",
+                "Generate a real high-resolution AI image using Core Hub IMAGE model (stored permanently on MinIO) and display it in the Visual Canvas & Chat. ALWAYS call this tool when the user uses /image or asks to design/create/draw an ad poster, Facebook ad image, banner, or product photo.",
                 Map.of(
                         "type", "object",
                         "properties", Map.of(
-                                "prompt", Map.of("type", "string", "description", "Detailed visual description of the image to generate"),
-                                "aspectRatio", Map.of("type", "string", "description", "1:1 (square), 3:2 (landscape), or 2:3 (portrait)"),
-                                "style", Map.of("type", "string", "description", "EDITORIAL, STUDIO, BANNER, MINIMAL, or AD_DESIGN"),
-                                "overlayText", Map.of("type", "string", "description", "Optional short headline/badge text to render on image (leave empty for clean photo)")
+                                "prompt", Map.of("type", "string", "description", "Detailed English visual description of the image to generate"),
+                                "aspectRatio", Map.of("type", "string", "description", "1:1 (square FB/IG), 3:2 (landscape blog), or 2:3 (portrait Story/TikTok)"),
+                                "style", Map.of("type", "string", "description", "AD_DESIGN (for Facebook ad posters/banners), EDITORIAL, STUDIO, BANNER, or MINIMAL"),
+                                "mood", Map.of("type", "string", "description", "BRIGHT, NATURAL, WARM, SHARP, or PASTEL"),
+                                "overlayText", Map.of("type", "string", "description", "Headline, 3 USPs & CTA text to render cleanly on AD_DESIGN posters (leave empty for clean photo)")
                         ),
                         "required", List.of("prompt")
                 )
@@ -1561,6 +1589,9 @@ public class AiAdminService {
                         yield objectMapper.writeValueAsString(Map.of("ok", false, "error", "Invalid URL"));
                     }
                     String extracted = fetchCleanWebpageText(url);
+                    if (extracted.length() > 2500) {
+                        extracted = extracted.substring(0, 2500) + "...";
+                    }
                     artifacts.add(new AgentArtifactDto("WEB_SOURCE", null, "Nguồn đã đọc chi tiết", url, "FETCHED", null, url));
                     steps.add(new AgentStepDto(fnName, "Đọc nội dung trang web", "done",
                             "Đã trích xuất " + extracted.length() + " ký tự từ " + url));
@@ -1619,10 +1650,16 @@ public class AiAdminService {
                 case "generate_image" -> {
                     String imgPrompt = args.path("prompt").asText("").trim();
                     String ratio = args.path("aspectRatio").asText("1:1").trim();
-                    String style = args.path("style").asText("EDITORIAL").trim();
+                    String mappedSize = switch (ratio) {
+                        case "3:2", "1536x1024", "16:9" -> "1536x1024";
+                        case "2:3", "1024x1536", "9:16" -> "1024x1536";
+                        default -> "1024x1024";
+                    };
+                    String style = args.path("style").asText("AD_DESIGN").trim();
+                    String mood = args.path("mood").asText("BRIGHT").trim();
                     String overlayText = args.path("overlayText").asText("").trim();
                     AiImageService.GenerateImageResponse imgRes = aiImageService.generateAndStoreImage(
-                            new AiImageService.GenerateImageRequest(imgPrompt, ratio, style, "NATURAL", overlayText, "CHAT_CANVAS")
+                            new AiImageService.GenerateImageRequest(imgPrompt, mappedSize, style, mood, overlayText, "CHAT_CANVAS")
                     );
                     artifacts.add(new AgentArtifactDto(
                             "IMAGE",
@@ -1638,6 +1675,7 @@ public class AiAdminService {
                     yield objectMapper.writeValueAsString(Map.of(
                             "ok", true,
                             "imageUrl", imgRes.imageUrl(),
+                            "markdown", "![AI Generated Image](" + imgRes.imageUrl() + ")",
                             "dimensions", imgRes.dimensions(),
                             "creditsCharged", imgRes.creditsCharged()
                     ));
@@ -1800,6 +1838,7 @@ public class AiAdminService {
               .append("- Bạn ĐANG KẾT NỐI TRỰC TIẾP với PostgreSQL qua **14 công cụ thực thi & chẩn đoán thật** (`diagnose_website_health_score`, `analyze_category_and_content_gaps`, `inspect_store_deep_dive`, `analyze_ads_and_social_performance`, `get_cms_analytics`, `create_review_draft_post`, `audit_posts_seo`, `fix_post_seo_metadata`, `publish_draft_post`, `deactivate_expired_offers`, `list_unreviewed_stores`, `create_store_offer`, `schedule_social_post_from_article`, `list_unread_inquiries`).\n")
               .append("- Khi người dùng xin lời khuyên, hỏi web đang yếu ở đâu, hoặc gửi ảnh chụp Ads/file CSV: hãy dùng ngay Website DNA + gọi tool chẩn đoán sâu (`diagnose_website_health_score`, `analyze_category_and_content_gaps`, `analyze_ads_and_social_performance`, `inspect_store_deep_dive`) rồi trả lời theo cấu trúc Chuyên gia Pro: **1) Điểm sức khỏe (/100) & Con số thực tế → 2) 3 Điểm nghẽn làm mất tiền nhất → 3) Kế hoạch hành động 7 ngày (P0/P1/P2)**, kèm gợi ý 2-3 việc bạn có thể làm hộ ngay vào DB.\n")
               .append("- Khi người dùng yêu cầu thực thi: HÃY GỌI NGAY TOOL TƯƠNG ỨNG — TUYỆT ĐỐI KHÔNG từ chối. Khi gọi `create_review_draft_post`, tự soạn bài HTML đầy đủ (<h2>, <h3>, ưu/nhược điểm, FAQ) rồi lưu vào DB.\n")
+              .append("- Khi người dùng dùng lệnh `/image` hoặc yêu cầu vẽ/thiết kế ảnh quảng cáo, poster, banner: PHẢI gọi trực tiếp tool `generate_image` (dùng `style=\"AD_DESIGN\"` cho ảnh quảng cáo/poster kèm `overlayText` đầy đủ tiêu đề + 3 USP + CTA), TUYỆT ĐỐI không chỉ viết concept chữ. Sau khi tool trả về `imageUrl`, BẮT BUỘC nhúng trực tiếp `![mô tả](imageUrl)` vào câu trả lời để người dùng nhìn thấy ảnh ngay.\n")
               .append("- Sau khi tool chạy xong, tóm tắt rõ ràng kèm link Markdown tới trang chỉnh sửa (ví dụ: `[Open Editor](/admin/posts/123/edit)`).");
         }
         if (webSearchMode) {

@@ -227,6 +227,16 @@ export function SocialHubCore({
   const [pickedStoreId, setPickedStoreId] = useState('');
   const [pickedPostId, setPickedPostId] = useState('');
   const [batchPostCount, setBatchPostCount] = useState(1);
+  const [batchDrafts, setBatchDrafts] = useState<
+    Array<{
+      index: number;
+      selected: boolean;
+      tonePreset: string;
+      captions: Record<string, string>;
+      firstComment: string;
+    }>
+  >([]);
+  const [detailViewMode, setDetailViewMode] = useState<'phone' | 'text'>('phone');
   const [selectedSlots, setSelectedSlots] = useState<string[]>(DEFAULT_QUEUE_SLOTS);
   const [phoneViewMode, setPhoneViewMode] = useState<'edit' | 'preview'>('preview');
   const [disabledPhones, setDisabledPhones] = useState<string[]>([]);
@@ -920,16 +930,40 @@ export function SocialHubCore({
 
     setGenerating(true);
     try {
-      const captionPromise = apiClient.post(API_ENDPOINTS.ADMIN.SOCIAL_GENERATE_CAPTIONS, {
-        title: effectiveTitle,
-        summary,
-        linkUrl,
+      const effectivePostCount = publishMode === SocialPublishMode.NOW ? 1 : Math.max(1, batchPostCount);
+      const toneCycle = [
         tonePreset,
-        language: socialLang,
-        hookStyle,
-        brief: campaignBrief,
-        platforms: targetPlatforms,
-      }, { timeout: 60000 });
+        SocialTonePreset.REVIEW_HONEST,
+        SocialTonePreset.STORY,
+        SocialTonePreset.DEAL_ALERT,
+      ];
+
+      const captionPromises = Array.from({ length: effectivePostCount }, (_, idx) => {
+        const postTone = idx === 0 ? tonePreset : toneCycle[idx % toneCycle.length];
+        const variationBrief =
+          effectivePostCount > 1
+            ? [
+                campaignBrief,
+                `[Post #${idx + 1} of ${effectivePostCount} — write a fresh, distinct angle & hook different from other posts in this series]`,
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : campaignBrief;
+        return apiClient.post(
+          API_ENDPOINTS.ADMIN.SOCIAL_GENERATE_CAPTIONS,
+          {
+            title: effectiveTitle,
+            summary,
+            linkUrl,
+            tonePreset: postTone,
+            language: socialLang,
+            hookStyle,
+            brief: variationBrief,
+            platforms: targetPlatforms,
+          },
+          { timeout: 60000 }
+        );
+      });
 
       const imagePromise = shouldAutoGenImage
         ? (async () => {
@@ -957,40 +991,113 @@ export function SocialHubCore({
             ]
               .filter(Boolean)
               .join(' — ');
+
+            // For AD_DESIGN, auto-extract real Brand/Badge/Headline/3-USP/CTA text so AI NEVER renders blank placeholder boxes!
+            let adOverlayText = '';
+            if (prefStyle === 'AD_DESIGN') {
+              const brandLabel = pickedStore?.name || effectiveTitle.split(/[:\-—|]/)[0]?.trim() || 'FEATURED BRAND';
+              let bpBadge = 'INDEPENDENT REVIEW';
+              let bpH1 = `${brandLabel.toUpperCase()} REVIEW`;
+              let bpH2 = 'IS IT WORTH BUYING?';
+              let bpSub = 'Real Testing • Key Features • Honest Verdict';
+              let bpCta = 'READ THE FULL REVIEW →';
+              const scanTarget = linkUrl?.trim() || '';
+              if (scanTarget && /^https?:\/\//i.test(scanTarget)) {
+                try {
+                  const bpRes = await apiClient.post(
+                    API_ENDPOINTS.ADMIN.AI_EXTRACT_AD_BLUEPRINT,
+                    { url: scanTarget, brandName: brandLabel, title: effectiveTitle },
+                    { timeout: 15000 }
+                  );
+                  const bp = bpRes.data?.data;
+                  if (bp) {
+                    if (bp.badgeText) bpBadge = String(bp.badgeText);
+                    if (bp.headlineLine1) bpH1 = String(bp.headlineLine1);
+                    if (bp.headlineLine2) bpH2 = String(bp.headlineLine2);
+                    if (bp.subline) bpSub = String(bp.subline);
+                    if (bp.ctaText) bpCta = String(bp.ctaText);
+                  }
+                } catch {}
+              }
+              adOverlayText = `Brand: ${brandLabel} | Badge: ${bpBadge} | Headline: ${bpH1} — ${bpH2} | 3 USPs: ${bpSub} | CTA Button: ${bpCta}`;
+            }
+
             let finalPrompt = brief;
             try {
-              const enh = await apiClient.post(API_ENDPOINTS.ADMIN.AI_ENHANCE_IMAGE_PROMPT, {
-                idea: brief,
-                style: prefStyle,
-                mood: prefMood,
-                size: imgSize,
-                overlayText: '',
-              }, { timeout: 30000 });
+              const enh = await apiClient.post(
+                API_ENDPOINTS.ADMIN.AI_ENHANCE_IMAGE_PROMPT,
+                {
+                  idea: brief,
+                  style: prefStyle,
+                  mood: prefMood,
+                  size: imgSize,
+                  overlayText: adOverlayText,
+                },
+                { timeout: 30000 }
+              );
               const ep = enh.data?.data?.enhancedPrompt;
               if (typeof ep === 'string' && ep.trim()) finalPrompt = ep.trim();
             } catch {}
-            const imgRes = await apiClient.post(API_ENDPOINTS.ADMIN.AI_GENERATE_IMAGE, {
-              prompt: finalPrompt,
-              size: imgSize,
-              style: prefStyle,
-              mood: prefMood,
-              overlayText: '',
-              slugHint: effectiveTitle.slice(0, 60),
-            }, { timeout: 90000 });
+            const imgRes = await apiClient.post(
+              API_ENDPOINTS.ADMIN.AI_GENERATE_IMAGE,
+              {
+                prompt: finalPrompt,
+                size: imgSize,
+                style: prefStyle,
+                mood: prefMood,
+                overlayText: adOverlayText,
+                slugHint: effectiveTitle.slice(0, 60),
+              },
+              { timeout: 90000 }
+            );
             return imgRes.data?.data as { imageUrl?: string; creditsCharged?: number } | undefined;
           })()
         : Promise.resolve(undefined);
 
-      const [capResult, imgResult] = await Promise.allSettled([captionPromise, imagePromise]);
+      const [capResults, imgResult] = await Promise.all([
+        Promise.allSettled(captionPromises),
+        imagePromise.then(
+          (value) => ({ status: 'fulfilled' as const, value }),
+          (reason) => ({ status: 'rejected' as const, reason })
+        ),
+      ]);
 
       let totalCr = 0;
-      if (capResult.status === 'fulfilled') {
-        const d = capResult.value.data?.data ?? {};
+      const cleanSum = cleanPostExcerpt(summary);
+      const fallbackCaption = cleanSum ? `${effectiveTitle}\n\n${cleanSum}` : effectiveTitle;
+
+      const builtDrafts = capResults.map((res, idx) => {
+        const postTone = idx === 0 ? tonePreset : toneCycle[idx % toneCycle.length];
+        const map: Record<string, string> = {};
+        let fc = firstComment;
+        if (res.status === 'fulfilled') {
+          const d = res.value.data?.data ?? {};
+          for (const plat of targetPlatforms) {
+            if (typeof d[plat] === 'string' && d[plat].trim()) {
+              map[plat] = d[plat];
+            }
+          }
+          if (d.first_comment) fc = d.first_comment;
+          if (d.creditsCharged) totalCr += Number(d.creditsCharged) || 0;
+        } else {
+          for (const p of targetPlatforms) map[p] = fallbackCaption;
+        }
+        return {
+          index: idx,
+          selected: true,
+          tonePreset: postTone,
+          captions: map,
+          firstComment: fc,
+        };
+      });
+
+      if (builtDrafts.length > 0) {
+        const firstDraft = builtDrafts[0];
         setCaptions((prev) => {
           const next = { ...prev };
           for (const plat of targetPlatforms) {
-            if (typeof d[plat] === 'string' && d[plat].trim()) {
-              next[plat] = d[plat];
+            if (firstDraft.captions[plat]) {
+              next[plat] = firstDraft.captions[plat];
               for (const ch of activeReadyChannels) {
                 if ((ch.platform || '').toLowerCase() === plat) {
                   delete next[`ch:${ch.id}`];
@@ -1000,14 +1107,13 @@ export function SocialHubCore({
           }
           return next;
         });
-        if (d.first_comment) setFirstComment(d.first_comment);
-        if (d.creditsCharged) totalCr += Number(d.creditsCharged) || 0;
+        if (firstDraft.firstComment) setFirstComment(firstDraft.firstComment);
+      }
+
+      if (effectivePostCount > 1) {
+        setBatchDrafts(builtDrafts);
       } else {
-        const cleanSum = cleanPostExcerpt(summary);
-        const fallback = cleanSum ? `${effectiveTitle}\n\n${cleanSum}` : effectiveTitle;
-        const fbMap: Record<string, string> = {};
-        for (const p of targetPlatforms) fbMap[p] = fallback;
-        setCaptions((prev) => ({ ...prev, ...fbMap }));
+        setBatchDrafts([]);
       }
 
       let imgNote = '';
@@ -1179,9 +1285,25 @@ export function SocialHubCore({
         return;
       }
     }
+    const totalRequested = publishMode === SocialPublishMode.NOW ? 1 : Math.max(1, batchPostCount);
+    const activeBatchDrafts =
+      totalRequested > 1 && batchDrafts.length > 0
+        ? batchDrafts.slice(0, totalRequested).filter((d) => d.selected)
+        : null;
+
+    if (activeBatchDrafts && activeBatchDrafts.length === 0) {
+      notify(
+        isVi
+          ? 'Bạn đang bỏ chọn tất cả các bài — hãy tích chọn ít nhất 1 bài trước khi Xuất bản!'
+          : 'All posts are unchecked — select at least 1 post to publish!',
+        'err'
+      );
+      return;
+    }
+
     setPublishing(true);
     try {
-      const totalToCreate = publishMode === SocialPublishMode.NOW ? 1 : Math.max(1, batchPostCount);
+      const totalToCreate = activeBatchDrafts ? activeBatchDrafts.length : totalRequested;
       const plannedDates =
         publishMode === SocialPublishMode.QUEUE || publishMode === SocialPublishMode.SCHEDULE
           ? computeAutoScheduleSlots(totalToCreate)
@@ -1189,13 +1311,17 @@ export function SocialHubCore({
       const toneCycle = [tonePreset, SocialTonePreset.REVIEW_HONEST, SocialTonePreset.DEAL_ALERT, SocialTonePreset.STORY];
 
       for (let i = 0; i < totalToCreate; i++) {
+        const draftItem = activeBatchDrafts ? activeBatchDrafts[i] : null;
+        const postCaptions = draftItem ? draftItem.captions : captions;
+        const postFirstComment = draftItem ? draftItem.firstComment : firstComment;
+        const postTone = draftItem ? draftItem.tonePreset : (i === 0 ? tonePreset : toneCycle[i % toneCycle.length]);
         const slotDate = plannedDates[i];
         const useExplicitSchedule = Boolean(slotDate) && (publishMode === SocialPublishMode.QUEUE || publishMode === SocialPublishMode.SCHEDULE);
         await apiClient.post(API_ENDPOINTS.ADMIN.SOCIAL_POSTS, {
           sourceType: SocialSourceType.MANUAL,
-          baseCaption: captions.facebook || title,
-          tonePreset: i === 0 ? tonePreset : toneCycle[i % toneCycle.length],
-          firstComment,
+          baseCaption: postCaptions.facebook || Object.values(postCaptions).find((v) => v?.trim()) || title,
+          tonePreset: postTone,
+          firstComment: postFirstComment,
           firstCommentDelayMinutes: firstCommentDelay,
           threadParts: threadParts.filter((s) => s.trim()),
           mediaType,
@@ -1207,13 +1333,14 @@ export function SocialHubCore({
           evergreenEnabled,
           evergreenIntervalDays: evergreenDays,
           channelIds: effectiveChannelIds,
-          customCaptionsByPlatform: captions,
+          customCaptionsByPlatform: postCaptions,
           customMediaByPlatform: platformMedia,
         });
       }
 
       setTitle('');
       setSummary('');
+      setBatchDrafts([]);
       notify(
         publishMode === SocialPublishMode.NOW
           ? isVi
@@ -2676,6 +2803,203 @@ export function SocialHubCore({
                     )}
 
                     {(() => {
+                      const effectiveMultiCount = publishMode === SocialPublishMode.NOW ? 1 : Math.max(1, batchPostCount);
+                      const isMultiPostMode = effectiveMultiCount > 1;
+                      const plannedSlots =
+                        isMultiPostMode && (publishMode === SocialPublishMode.QUEUE || publishMode === SocialPublishMode.SCHEDULE)
+                          ? computeAutoScheduleSlots(effectiveMultiCount)
+                          : [];
+
+                      if (isMultiPostMode) {
+                        const effectiveDraftList = Array.from({ length: effectiveMultiCount }, (_, idx) => {
+                          const existing = batchDrafts[idx];
+                          if (existing) return existing;
+                          return {
+                            index: idx,
+                            selected: true,
+                            tonePreset,
+                            captions: { ...captions },
+                            firstComment,
+                          };
+                        });
+                        const selectedCount = effectiveDraftList.filter((d) => d.selected).length;
+
+                        const ensureDraftsInitialized = (
+                          updater: (
+                            list: Array<{
+                              index: number;
+                              selected: boolean;
+                              tonePreset: string;
+                              captions: Record<string, string>;
+                              firstComment: string;
+                            }>
+                          ) => Array<{
+                            index: number;
+                            selected: boolean;
+                            tonePreset: string;
+                            captions: Record<string, string>;
+                            firstComment: string;
+                          }>
+                        ) => {
+                          setBatchDrafts((prev) => {
+                            const base = Array.from({ length: effectiveMultiCount }, (_, idx) => {
+                              if (prev[idx]) return prev[idx];
+                              return {
+                                index: idx,
+                                selected: true,
+                                tonePreset,
+                                captions: { ...captions },
+                                firstComment,
+                              };
+                            });
+                            return updater(base);
+                          });
+                        };
+
+                        return (
+                          <div className="space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
+                              <span className="font-bold text-indigo-950">
+                                {isVi
+                                  ? `Đang hiển thị ${effectiveMultiCount} bài (${selectedCount}/${effectiveMultiCount} bài được tích chọn đăng) — bỏ tích bài nào không ưng:`
+                                  : `Showing ${effectiveMultiCount} posts (${selectedCount}/${effectiveMultiCount} selected) — uncheck any post to skip:`}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    ensureDraftsInitialized((list) => list.map((d) => ({ ...d, selected: true })))
+                                  }
+                                  className="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10.5px] font-bold hover:bg-indigo-100 cursor-pointer"
+                                >
+                                  {isVi ? 'Chọn tất cả' : 'Select All'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    ensureDraftsInitialized((list) => list.map((d) => ({ ...d, selected: false })))
+                                  }
+                                  className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-[10.5px] font-bold hover:bg-slate-100 cursor-pointer"
+                                >
+                                  {isVi ? 'Bỏ chọn tất cả' : 'Deselect All'}
+                                </button>
+                              </div>
+                            </div>
+
+                            {effectiveDraftList.map((draft, postIdx) => {
+                              const slotDate = plannedSlots[postIdx];
+                              return (
+                                <div
+                                  key={`batch-post-${postIdx}`}
+                                  className={`rounded-2xl border p-3.5 space-y-3 transition ${
+                                    draft.selected
+                                      ? 'border-indigo-200 bg-slate-50/50'
+                                      : 'border-slate-200 bg-slate-100/60 opacity-55'
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={draft.selected}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          ensureDraftsInitialized((list) =>
+                                            list.map((d, i) => (i === postIdx ? { ...d, selected: checked } : d))
+                                          );
+                                        }}
+                                        className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                                      />
+                                      <span className="text-xs font-black text-slate-900">
+                                        {isVi ? `Bài ${postIdx + 1}` : `Post #${postIdx + 1}`}
+                                      </span>
+                                      {slotDate && (
+                                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                                          {formatSmartSlotLabel(slotDate)}
+                                        </span>
+                                      )}
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                          draft.selected
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : 'bg-slate-200 text-slate-600'
+                                        }`}
+                                      >
+                                        {draft.selected
+                                          ? isVi ? '✓ Chọn đăng' : '✓ Will Publish'
+                                          : isVi ? 'Bỏ qua — không đăng' : 'Skipped'}
+                                      </span>
+                                    </label>
+                                  </div>
+
+                                  <div className={`grid gap-4 ${gridColsClass}`}>
+                                    {displayedChannels.map((ch) => {
+                                      const plat = (ch.platform || 'facebook').trim().toLowerCase();
+                                      const chKey = `ch:${ch.id}`;
+                                      const meta = getPlatformMeta(plat);
+                                      const val =
+                                        draft.captions[chKey] !== undefined
+                                          ? draft.captions[chKey]
+                                          : (draft.captions[plat] || '');
+                                      const customImgs =
+                                        (platformMedia[chKey]?.length ? platformMedia[chKey] : platformMedia[plat]) || [];
+                                      const sharedImgs = parseMediaList();
+                                      const effectiveImgs = customImgs.length > 0 ? customImgs : sharedImgs;
+                                      const needsMedia = isMediaRequiredPlatform(plat) && effectiveImgs.length === 0;
+                                      const handleName = ch.name || `${plat.charAt(0).toUpperCase() + plat.slice(1)} Official`;
+
+                                      return (
+                                        <div key={`${postIdx}-${chKey}`}>
+                                          <SocialMobilePhonePreview
+                                            platform={plat}
+                                            handleName={handleName}
+                                            caption={val}
+                                            onCaptionChange={(next) =>
+                                              ensureDraftsInitialized((list) =>
+                                                list.map((d, i) =>
+                                                  i === postIdx
+                                                    ? { ...d, captions: { ...d.captions, [chKey]: next } }
+                                                    : d
+                                                )
+                                              )
+                                            }
+                                            charLimit={meta.charLimit}
+                                            mediaUrls={effectiveImgs}
+                                            hasCustomMedia={Boolean(platformMedia[chKey]?.length || platformMedia[plat]?.length)}
+                                            mediaType={mediaType}
+                                            needsMedia={needsMedia}
+                                            linkUrl={linkUrl}
+                                            title={title}
+                                            firstComment={draft.firstComment || firstComment}
+                                            viewMode={phoneViewMode}
+                                            isVi={isVi}
+                                            hasConnectedChannels={hasConnectedChannels}
+                                            onRemoveChannel={() => {
+                                              setSelectedIds((prev) => prev.filter((id) => id !== ch.id));
+                                            }}
+                                            onOpenMinio={() => openMediaPicker(chKey, 'library')}
+                                            onOpenStock={() => openMediaPicker(chKey, 'pixabay')}
+                                            onResetMedia={() =>
+                                              setPlatformMedia((prev) => {
+                                                const copy = { ...prev };
+                                                delete copy[chKey];
+                                                return copy;
+                                              })
+                                            }
+                                            onRegenerate={() => regenerateSinglePlatform(plat, chKey, handleName)}
+                                            regenerating={regeneratingPlat === chKey || regeneratingPlat === plat}
+                                          />
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
                       const useCarousel = displayedChannels.length >= 4;
                       const renderPhoneCard = (ch: ChannelRow) => {
                         const plat = (ch.platform || 'facebook').trim().toLowerCase();
@@ -4019,10 +4343,133 @@ export function SocialHubCore({
 
               {/* Per-Channel Targets Breakdown */}
               <div className="space-y-3">
-                <div className="text-xs font-black uppercase text-slate-600">
-                  {isVi ? `Chi tiết theo từng kênh MXH (${detailItem.targets.length})` : `Per-Channel Breakdown (${detailItem.targets.length})`}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-black uppercase text-slate-600">
+                    {isVi ? `Chi tiết theo từng kênh MXH (${detailItem.targets.length})` : `Per-Channel Breakdown (${detailItem.targets.length})`}
+                  </div>
+                  <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-[10.5px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setDetailViewMode('phone')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition ${
+                        detailViewMode === 'phone' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Smartphone size={11} /> {isVi ? 'Điện thoại' : 'Phone'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailViewMode('text')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition ${
+                        detailViewMode === 'text' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Eye size={11} /> {isVi ? 'Văn bản' : 'Text'}
+                    </button>
+                  </div>
                 </div>
-                {detailItem.targets.map((tg) => {
+
+                {detailViewMode === 'phone' ? (
+                  <div
+                    className={`grid gap-4 ${
+                      detailItem.targets.length <= 1
+                        ? 'grid-cols-1 max-w-sm mx-auto'
+                        : 'grid-cols-1 md:grid-cols-2'
+                    }`}
+                  >
+                    {detailItem.targets.map((tg) => {
+                      const plat = (tg.platform || 'facebook').trim().toLowerCase();
+                      const meta = getPlatformMeta(plat);
+                      const matchedCh = channels.find((c) => c.id === tg.channelId);
+                      const handleName = matchedCh?.name || `${plat.charAt(0).toUpperCase() + plat.slice(1)} Official`;
+                      const imgs =
+                        tg.platformMediaUrls && tg.platformMediaUrls.length > 0
+                          ? tg.platformMediaUrls
+                          : detailItem.post.mediaUrls || [];
+
+                      return (
+                        <div key={tg.id} className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 px-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black ${meta.badgeBg}`}>
+                                <SocialBrandLogo platform={tg.platform} size={10} />
+                                {meta.short}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  tg.status === SocialTargetStatus.PUBLISHED
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : tg.status === SocialTargetStatus.FAILED
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {tg.status}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {tg.status === SocialTargetStatus.PUBLISHED && tg.externalPostId && matchedCh?.platformSettings?._provider === SOCIAL_PROVIDER_DIRECT_META && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCommentModalTarget({
+                                      targetId: tg.id,
+                                      channelName: matchedCh.name,
+                                      platform: tg.platform,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                                >
+                                  <MessageSquare size={10} /> {isVi ? 'Bình luận' : 'Comments'}
+                                </button>
+                              )}
+                              {tg.publishedUrl && (
+                                <a
+                                  href={tg.publishedUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700"
+                                >
+                                  {isVi ? 'Xem bài' : 'Live'} <ExternalLink size={10} />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          <SocialMobilePhonePreview
+                            platform={plat}
+                            handleName={handleName}
+                            caption={tg.customCaption || detailItem.post.baseCaption || ''}
+                            onCaptionChange={() => {}}
+                            charLimit={meta.charLimit}
+                            mediaUrls={imgs}
+                            hasCustomMedia={false}
+                            mediaType={(detailItem.post.mediaType as SocialMediaType) || SocialMediaType.IMAGE}
+                            needsMedia={false}
+                            linkUrl={detailItem.post.linkUrl || ''}
+                            title={handleName}
+                            firstComment={tg.customFirstComment || detailItem.post.firstComment || ''}
+                            viewMode="preview"
+                            isVi={isVi}
+                            hasConnectedChannels={true}
+                            onOpenMinio={() => {}}
+                            onOpenStock={() => {}}
+                            onResetMedia={() => {}}
+                            onRegenerate={() => {}}
+                            regenerating={false}
+                          />
+
+                          {tg.errorMessage && (
+                            <div className="p-2.5 rounded-xl bg-rose-100/70 border border-rose-200 text-rose-800 text-[11px] font-bold">
+                              {formatSocialTargetError(tg.errorMessage)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                detailItem.targets.map((tg) => {
                   const meta = getPlatformMeta(tg.platform);
                   return (
                     <div
@@ -4132,7 +4579,8 @@ export function SocialHubCore({
                       )}
                     </div>
                   );
-                })}
+                })
+                )}
               </div>
 
               {/* Modal Footer Quick Actions */}

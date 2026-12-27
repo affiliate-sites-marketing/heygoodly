@@ -707,6 +707,7 @@ export default function AdminAiChatPage() {
 
   const isCmsSlashCommand = (cmd: string) =>
     [
+      '/image',
       '/health-score',
       '/revenue-gaps',
       '/store-audit',
@@ -1055,7 +1056,7 @@ export default function AdminAiChatPage() {
     if (matchedSlash) {
       const extraArgs = text.slice(matchedSlash.command.length).trim();
       promptForAi = extraArgs ? `${matchedSlash.template} ${extraArgs}` : matchedSlash.template;
-      if (matchedSlash.command === '/search') {
+      if (matchedSlash.command === '/search' || matchedSlash.command === '/image') {
         effectiveWebSearch = true;
         setWebSearchEnabled(true);
       }
@@ -1571,9 +1572,9 @@ export default function AdminAiChatPage() {
           </div>
         </header>
 
-        {/* Scrollable Message Thread */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
-          <div className="max-w-4xl xl:max-w-5xl mx-auto space-y-6">
+        {/* Scrollable Message Thread (ChatGPT centered reading column) */}
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+          <div className="max-w-3xl mx-auto space-y-6">
             {loadingMessages ? (
               <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
                 <Loader2 size={16} className="animate-spin" />
@@ -1876,39 +1877,39 @@ export default function AdminAiChatPage() {
                 const isEditing = editingMsgId === msg.id;
 
                 return (
-                  <div key={msg.id} className={`flex gap-3 group ${isUser ? 'justify-end' : 'justify-start'}`}>
+                  <div key={msg.id} className={`flex gap-3.5 group ${isUser ? 'justify-end' : 'justify-start'}`}>
                     {!isUser && (
-                      <div className="w-8 h-8 rounded-xl bg-brand-primary/10 border border-brand-primary/20 text-brand-primary flex items-center justify-center shrink-0 mt-0.5">
+                      <div className="w-7 h-7 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center shrink-0 mt-1 shadow-2xs">
                         {sending && isLastAssistant ? (
-                          <Loader2 size={15} className="animate-spin" />
+                          <Loader2 size={14} className="animate-spin" />
                         ) : (
-                          <Bot size={16} />
+                          <Sparkles size={13} />
                         )}
                       </div>
                     )}
 
-                    <div className={`max-w-[86%] space-y-1.5 ${isUser ? 'items-end flex flex-col' : 'flex-1 min-w-0'}`}>
+                    <div className={`space-y-1.5 ${isUser ? 'max-w-[82%] items-end flex flex-col' : 'flex-1 min-w-0'}`}>
                       {isUser ? (
                         isEditing ? (
-                          <div className="w-full min-w-[280px] sm:min-w-[420px] rounded-2xl border border-brand-primary bg-white p-3 space-y-2 shadow-sm">
+                          <div className="w-full min-w-[280px] sm:min-w-[460px] rounded-3xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#2a2a2a] p-3.5 space-y-2.5 shadow-sm">
                             <textarea
                               rows={3}
                               value={editDraftText}
                               onChange={(e) => setEditDraftText(e.target.value)}
-                              className="w-full text-xs text-slate-800 bg-slate-50 rounded-xl p-2.5 border border-slate-200 outline-none focus:border-brand-primary"
+                              className="w-full text-sm text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-[#1f1f1f] rounded-2xl p-3 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500"
                             />
                             <div className="flex items-center justify-end gap-2">
                               <button
                                 type="button"
                                 onClick={() => setEditingMsgId(null)}
-                                className="px-3 py-1 rounded-lg text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                                className="px-3.5 py-1.5 rounded-full text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                               >
                                 {t('Cancel')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleSubmitEditResend(idx, msg)}
-                                className="px-3 py-1 rounded-lg text-xs font-bold bg-brand-primary text-white hover:bg-brand-primary-hover cursor-pointer"
+                                className="px-4 py-1.5 rounded-full text-xs font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 cursor-pointer"
                               >
                                 {t('Edit & Resend')}
                               </button>
@@ -1916,12 +1917,12 @@ export default function AdminAiChatPage() {
                           </div>
                         ) : (
                           <>
-                            <div className="bg-brand-primary text-white rounded-2xl rounded-tr-sm px-4 py-2.5 shadow-xs text-[13.5px] leading-relaxed whitespace-pre-wrap break-words space-y-2">
+                            <div className="bg-slate-200/80 dark:bg-[#2f2f2f] text-slate-900 dark:text-slate-100 rounded-3xl px-5 py-3 text-[14.5px] leading-7 whitespace-pre-wrap break-words space-y-2 select-text cursor-text selection:bg-indigo-500/30">
                               {msg.imageDataUrl && (
                                 <img
                                   src={msg.imageDataUrl}
                                   alt="Attached"
-                                  className="max-h-52 rounded-xl border border-white/25 object-contain bg-black/20"
+                                  className="max-h-56 rounded-2xl border border-slate-300/60 dark:border-white/15 object-contain bg-black/10"
                                 />
                               )}
                               {(() => {
@@ -1941,7 +1942,7 @@ export default function AdminAiChatPage() {
                                         href={part}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="underline font-bold text-white/95 hover:text-white break-all"
+                                        className="underline font-semibold text-indigo-600 dark:text-indigo-400 hover:opacity-80 break-all"
                                       >
                                         {part}
                                       </a>
@@ -1950,7 +1951,7 @@ export default function AdminAiChatPage() {
                                     )
                                   );
                                 return (
-                                  <div className="space-y-1.5">
+                                  <div className="space-y-1.5 select-text">
                                     {imgMatches.length > 0 && !msg.imageDataUrl && (
                                       <div className="space-y-1.5">
                                         {imgMatches.map((m, idxImg) => (
@@ -1958,43 +1959,54 @@ export default function AdminAiChatPage() {
                                             <img
                                               src={m[2]}
                                               alt={m[1] || 'Uploaded'}
-                                              className="max-h-52 rounded-xl border border-white/25 object-contain bg-black/20"
+                                              className="max-h-56 rounded-2xl border border-slate-300/60 dark:border-white/15 object-contain bg-black/10"
                                             />
                                           </a>
                                         ))}
                                       </div>
                                     )}
                                     {cmdMatch && (
-                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/20 border border-white/30 font-mono text-xs font-black text-white">
+                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/40 font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300">
                                         {isCmsCmd ? <Wrench size={11} /> : <Sparkles size={11} />}
                                         <span>{cmdMatch.command}</span>
                                       </span>
                                     )}
-                                    {restText && <div className="pt-0.5">{renderUserLinks(restText)}</div>}
+                                    {restText && <div className="pt-0.5 select-text">{renderUserLinks(restText)}</div>}
                                   </div>
                                 );
                               })()}
                             </div>
-                            {!sending && (
+                            <div className="flex items-center gap-2.5 px-2 text-[11px] text-slate-400">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingMsgId(msg.id);
-                                  setEditDraftText(msg.content);
-                                }}
-                                className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 hover:text-slate-700 px-1 transition cursor-pointer"
+                                onClick={() => handleCopy(msg)}
+                                className="inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                                title={isVi ? 'Sao chép tin nhắn' : 'Copy message'}
                               >
-                                <Pencil size={10} />
-                                <span>{t('Edit & Resend')}</span>
+                                {copiedMsgId === msg.id ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                <span>{copiedMsgId === msg.id ? (isVi ? 'Đã copy' : 'Copied') : 'Copy'}</span>
                               </button>
-                            )}
+                              {!sending && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMsgId(msg.id);
+                                    setEditDraftText(msg.content);
+                                  }}
+                                  className="inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                                >
+                                  <Pencil size={11} />
+                                  <span>{t('Edit & Resend')}</span>
+                                </button>
+                              )}
+                            </div>
                           </>
                         )
                       ) : (
                         <>
                           {Array.isArray(msg.steps) && msg.steps.length > 0 && (
-                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 space-y-1.5">
-                              <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                            <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/25 px-3.5 py-2.5 space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                                 <Wrench size={11} />
                                 <span>
                                   {isVi
@@ -2010,42 +2022,100 @@ export default function AdminAiChatPage() {
                                       className={`mt-0.5 shrink-0 ${st.status === 'error' ? 'text-rose-500' : 'text-emerald-600'}`}
                                     />
                                     <div className="min-w-0">
-                                      <span className="font-bold text-slate-800">{st.label}:</span>{' '}
-                                      <span className="text-slate-600">{st.summary}</span>
+                                      <span className="font-bold text-slate-800 dark:text-slate-200">{st.label}:</span>{' '}
+                                      <span className="text-slate-600 dark:text-slate-400">{st.summary}</span>
                                     </div>
                                   </div>
                                 ))}
                               </div>
                             </div>
                           )}
-                          <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl rounded-tl-sm px-4 py-3">
+                          <div className="py-1 text-[15px] leading-7 select-text cursor-text">
                             {msg.content ? (
                               <MarkdownMessage content={msg.content} />
-                            ) : (
-                              <span className="text-xs text-slate-400 animate-pulse">
+                            ) : sending && isLastAssistant ? (
+                              <span className="inline-flex items-center gap-2 text-xs text-slate-400 animate-pulse">
+                                <Loader2 size={13} className="animate-spin" />
                                 {workspaceTab === 'cowork'
                                   ? isVi
                                     ? 'Cowork đang phân tích & thực thi tác vụ trên CMS...'
                                     : 'Cowork is analyzing & executing live CMS tools...'
                                   : `${t('Thinking with')} ${activeModelDisplay}...`}
                               </span>
+                            ) : (
+                              <span className="text-xs italic text-slate-400">
+                                {isVi ? 'Không có nội dung văn bản bổ sung.' : 'No additional text response.'}
+                              </span>
                             )}
+                            {Array.isArray(msg.artifacts) &&
+                              msg.artifacts.filter((a) => a.type === 'IMAGE' && a.publicUrl).length > 0 && (
+                                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  {msg.artifacts
+                                    .filter((a) => a.type === 'IMAGE' && a.publicUrl)
+                                    .map((art, aIdx) => (
+                                      <div
+                                        key={`${art.publicUrl}-${aIdx}`}
+                                        className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e1e1e] shadow-sm"
+                                      >
+                                        <a
+                                          href={art.publicUrl!}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="block bg-slate-950/5"
+                                        >
+                                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                                          <img
+                                            src={art.publicUrl!}
+                                            alt={art.title || 'AI Generated Image'}
+                                            className="w-full max-h-96 object-contain"
+                                          />
+                                        </a>
+                                        <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-[#262626] border-t border-slate-100 dark:border-slate-700 text-[11px]">
+                                          <span className="font-bold text-slate-700 dark:text-slate-200 truncate max-w-[180px]">
+                                            {art.title || 'Ảnh AI'}
+                                          </span>
+                                          <div className="flex items-center gap-1.5">
+                                            <a
+                                              href={art.publicUrl!}
+                                              download
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="px-2.5 py-1 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold hover:opacity-90"
+                                            >
+                                              {isVi ? 'Tải ảnh' : 'Download'}
+                                            </a>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                navigator.clipboard?.writeText(art.publicUrl!).catch(() => {});
+                                                toast.success(isVi ? 'Đã copy link ảnh MinIO!' : 'Copied image URL!');
+                                              }}
+                                              className="px-2.5 py-1 rounded-full bg-white dark:bg-[#1f1f1f] border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-bold hover:border-indigo-300 cursor-pointer"
+                                            >
+                                              {isVi ? 'Copy link' : 'Copy URL'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ))}
+                                </div>
+                              )}
                           </div>
                           {msg.content && (
-                            <div className="flex flex-wrap items-center gap-2.5 px-1 text-[11px] text-slate-400">
+                            <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-slate-400">
                               <button
                                 type="button"
                                 onClick={() => handleCopy(msg)}
-                                className="inline-flex items-center gap-1 hover:text-slate-700 transition cursor-pointer"
+                                className="inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
                               >
                                 {copiedMsgId === msg.id ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-                                <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                                <span>{copiedMsgId === msg.id ? (isVi ? 'Đã copy' : 'Copied') : 'Copy'}</span>
                               </button>
                               {isLastAssistant && !sending && (
                                 <button
                                   type="button"
                                   onClick={handleRegenerate}
-                                  className="inline-flex items-center gap-1 hover:text-slate-700 transition cursor-pointer"
+                                  className="inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
                                 >
                                   <RotateCcw size={12} />
                                   <span>{t('Regenerate')}</span>
@@ -2063,12 +2133,6 @@ export default function AdminAiChatPage() {
                         </>
                       )}
                     </div>
-
-                    {isUser && (
-                      <div className="w-8 h-8 rounded-xl bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
-                        <User size={15} />
-                      </div>
-                    )}
                   </div>
                 );
               })
@@ -2077,9 +2141,9 @@ export default function AdminAiChatPage() {
           </div>
         </div>
 
-        {/* Bottom Composer with Context Attachments, Slash Prompts & Stop Button */}
-        <div className="px-4 sm:px-8 pb-3.5 pt-2 bg-white border-t border-slate-100 shrink-0">
-          <div className="max-w-4xl xl:max-w-5xl mx-auto relative">
+        {/* Bottom Composer — ChatGPT Pill Style */}
+        <div className="px-4 sm:px-6 pb-4 pt-2 bg-transparent shrink-0">
+          <div className="max-w-3xl mx-auto relative">
             {/* Slash Prompt Command Popup (Searchable) */}
             {(slashPopupOpen || (input.startsWith('/') && !input.includes(' '))) && (
               <div className="absolute bottom-full left-0 right-0 mb-2 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 space-y-1.5 z-20">
@@ -2294,8 +2358,8 @@ export default function AdminAiChatPage() {
               </div>
             )}
 
-            {/* Composer Box */}
-            <div className="rounded-2xl border border-slate-300 bg-slate-50/70 focus-within:bg-white focus-within:border-brand-primary focus-within:ring-2 focus-within:ring-brand-primary/15 px-3.5 py-2 transition">
+            {/* Composer Box — ChatGPT Rounded Pill */}
+            <div className="rounded-[26px] border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-[#212121] focus-within:bg-white dark:focus-within:bg-[#262626] focus-within:border-slate-300 dark:focus-within:border-slate-600 shadow-sm px-4 py-2.5 transition">
               {selectedSlashCmd && (() => {
                 const isCmsCmd = isCmsSlashCommand(selectedSlashCmd.command);
                 const isHelpCmd = selectedSlashCmd.command === '/help';
@@ -2594,17 +2658,17 @@ export default function AdminAiChatPage() {
                     <button
                       type="button"
                       onClick={handleStopStreaming}
-                      className="h-8 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-slate-900 dark:bg-white hover:opacity-90 text-white dark:text-slate-900 inline-flex items-center justify-center shadow-xs transition cursor-pointer"
+                      title={t('Stop')}
                     >
-                      <Square size={11} fill="currentColor" />
-                      <span>{t('Stop')}</span>
+                      <Square size={12} fill="currentColor" />
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => handleSend()}
                       disabled={!input.trim() && !selectedSlashCmd}
-                      className="w-8 h-8 rounded-xl bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center shrink-0 shadow-xs transition cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-slate-900 dark:bg-white hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed text-white dark:text-slate-900 flex items-center justify-center shrink-0 shadow-xs transition cursor-pointer"
                       title={t('Send message')}
                     >
                       <Send size={14} />

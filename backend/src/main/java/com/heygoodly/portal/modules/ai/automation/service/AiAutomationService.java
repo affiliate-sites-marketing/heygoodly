@@ -951,15 +951,35 @@ public class AiAutomationService {
             List<Long> offerIds = new ArrayList<>();
             Object manualObj = job.inputPayload != null ? job.inputPayload.get("manualOffers") : null;
             if (manualObj instanceof List<?> manualList && !manualList.isEmpty()) {
+                String[] codeTitleSuffixes = { "Promo Code", "Discount Code", "Coupon Code" };
                 int idx = 0;
                 for (Object item : manualList) {
                     if (!(item instanceof Map<?, ?> m)) continue;
                     String oName = m.get("name") != null ? String.valueOf(m.get("name")).trim() : "";
-                    String oDiscount = m.get("discountValue") != null && !String.valueOf(m.get("discountValue")).isBlank()
-                            ? String.valueOf(m.get("discountValue")).trim() : "DEAL";
                     String oCode = m.get("code") != null ? String.valueOf(m.get("code")).trim() : "";
+                    String rawDiscount = m.get("discountValue") != null ? String.valueOf(m.get("discountValue")).trim() : "";
+                    String oDiscount = rawDiscount;
+                    if (oDiscount.isEmpty() || "DEAL".equalsIgnoreCase(oDiscount)) {
+                        if (!oCode.isEmpty()) {
+                            java.util.regex.Matcher pctMatcher = java.util.regex.Pattern.compile("(\\d{1,2})").matcher(oCode);
+                            int pct = 10;
+                            if (pctMatcher.find()) {
+                                int parsedPct = Integer.parseInt(pctMatcher.group(1));
+                                if (parsedPct >= 5 && parsedPct <= 80) pct = parsedPct;
+                            }
+                            oDiscount = pct + "% OFF";
+                        } else {
+                            oDiscount = "20% OFF";
+                        }
+                    }
                     if (oName.isEmpty()) {
-                        oName = oCode.isEmpty() ? (oDiscount + " at " + job.storeName) : (oDiscount + " at " + job.storeName + " (" + oCode + ")");
+                        if (!oCode.isEmpty()) {
+                            String prettyPct = oDiscount.replaceAll("(?i)\\s*OFF$", "").trim();
+                            String suffix = codeTitleSuffixes[idx % codeTitleSuffixes.length];
+                            oName = prettyPct + " Off " + job.storeName.trim() + " " + suffix;
+                        } else {
+                            oName = oDiscount + " " + job.storeName.trim() + " Deal — No Coupon Code Needed";
+                        }
                     }
                     if (isDuplicateOffer(storeId, oCode, oName)) {
                         continue; // 2-layer dedup: skip duplicate code or duplicate deal title for same store
@@ -1024,6 +1044,35 @@ public class AiAutomationService {
                             offer.tags = objectMapper.writeValueAsString(oTags);
                         } catch (Exception ignored) {}
                         offer.sortOrder = idx++;
+                        offerRepo.persist(offer);
+                        offerIds.add(offer.id);
+                    }
+                }
+                // Fallback: when both Col C & D are empty and web crawl yielded 0 offers,
+                // auto-create 2 default "No coupon code" offers at 20% OFF
+                if (offerIds.isEmpty()) {
+                    String[][] defaultNoCodeOffers = {
+                            { "20% Off " + job.storeName.trim() + " Storewide Deal — No Coupon Code Needed", "20% OFF",
+                              "Activate this " + job.storeName.trim() + " offer to save up to 20% on eligible orders — no coupon code required." },
+                            { "Up to 20% Off " + job.storeName.trim() + " Featured Deals — No Coupon Code Needed", "20% OFF",
+                              "Shop featured " + job.storeName.trim() + " collections and save up to 20% automatically at checkout — no promo code needed." }
+                    };
+                    int fIdx = 0;
+                    for (String[] def : defaultNoCodeOffers) {
+                        if (isDuplicateOffer(storeId, "", def[0])) continue;
+                        OfferEntity offer = new OfferEntity();
+                        offer.storeId = storeId;
+                        offer.name = truncate(def[0], 240);
+                        offer.discountValue = def[1];
+                        offer.code = null;
+                        offer.urlRef = (job.sourceUrl != null && !job.sourceUrl.isBlank()) ? job.sourceUrl : siteUrl;
+                        offer.description = def[2];
+                        offer.isVerified = false;
+                        offer.isActive = true;
+                        try {
+                            offer.tags = objectMapper.writeValueAsString(List.of("No Coupon Code", "20% OFF", job.storeName.trim() + " Deal"));
+                        } catch (Exception ignored) {}
+                        offer.sortOrder = fIdx++;
                         offerRepo.persist(offer);
                         offerIds.add(offer.id);
                     }
