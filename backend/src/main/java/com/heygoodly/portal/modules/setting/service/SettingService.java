@@ -2,6 +2,8 @@ package com.heygoodly.portal.modules.setting.service;
 
 import com.heygoodly.portal.modules.setting.entity.SystemSettingEntity;
 import com.heygoodly.portal.modules.setting.repository.SystemSettingRepository;
+import com.heygoodly.portal.modules.tracking.entity.AdPixelEntity;
+import com.heygoodly.portal.modules.tracking.repository.AdPixelRepository;
 import io.quarkus.cache.CacheInvalidateAll;
 import io.quarkus.cache.CacheResult;
 import io.quarkus.panache.common.Sort;
@@ -38,11 +40,13 @@ public class SettingService {
 
     private final SystemSettingRepository settingRepo;
     private final GeoIpService geoIpService;
+    private final AdPixelRepository adPixelRepo;
 
     @Inject
-    public SettingService(SystemSettingRepository settingRepo, GeoIpService geoIpService) {
+    public SettingService(SystemSettingRepository settingRepo, GeoIpService geoIpService, AdPixelRepository adPixelRepo) {
         this.settingRepo = settingRepo;
         this.geoIpService = geoIpService;
+        this.adPixelRepo = adPixelRepo;
     }
 
     @CacheResult(cacheName = "public-settings")
@@ -56,6 +60,27 @@ public class SettingService {
             if (!isSecret) {
                 map.put(row.settingKey, row.settingValue != null ? row.settingValue : "");
             }
+        }
+        // Expose ONLY public Pixel IDs (never access tokens) from active S2S Pixels so the browser Pixel fires PageView automatically
+        try {
+            List<String> metaIds = adPixelRepo.listActiveByPlatform("META").stream()
+                    .map(p -> p.pixelId != null ? p.pixelId.trim() : "")
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList();
+            if (!metaIds.isEmpty()) {
+                map.put("active_meta_pixel_ids", String.join(",", metaIds));
+            }
+            List<String> tiktokIds = adPixelRepo.listActiveByPlatform("TIKTOK").stream()
+                    .map(p -> p.pixelId != null ? p.pixelId.trim() : "")
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList();
+            if (!tiktokIds.isEmpty()) {
+                map.put("active_tiktok_pixel_ids", String.join(",", tiktokIds));
+            }
+        } catch (Exception ignored) {
+            // Non-blocking fallback
         }
         return new SettingResponse(map);
     }

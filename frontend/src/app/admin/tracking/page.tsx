@@ -394,7 +394,23 @@ export default function AdminTrackingHubPage() {
     try {
       const normalized = normalizePublicUrl(rawTemplateUrl);
       const urlObj = new URL(normalized, window.location.origin);
-      const relativeWithQuery = `${urlObj.pathname}${urlObj.search}${urlObj.search ? '&' : '?'}test=1`;
+      // Replace raw {Macro} placeholders with URL-safe sample values (prevents RFC 3986 HTTP 400 from unencoded braces)
+      const params = new URLSearchParams();
+      urlObj.searchParams.forEach((val, key) => {
+        if (/^\{.+\}$/.test(val)) {
+          const k = key.toLowerCase();
+          if (k.includes('click')) params.set(key, 'test_click_001');
+          else if (k.includes('order')) params.set(key, 'TEST_ORD_001');
+          else if (k.includes('status')) params.set(key, 'APPROVED');
+          else if (k.includes('amount') || k.includes('payout')) params.set(key, '10.00');
+          else if (k.includes('currency')) params.set(key, 'USD');
+          else params.set(key, 'test');
+        } else {
+          params.set(key, val);
+        }
+      });
+      params.set('test', '1');
+      const relativeWithQuery = `${urlObj.pathname}?${params.toString()}`;
       const res = await fetch(relativeWithQuery, { method: 'GET' });
       const text = await res.text();
       setPostbackTestResult({

@@ -312,6 +312,7 @@ public class TrackingService {
     }
 
     @Transactional
+    @io.quarkus.cache.CacheInvalidateAll(cacheName = "public-settings")
     public PixelDto savePixel(Long id, PixelRequest req) {
         AdPixelEntity p = id != null ? pixelRepo.findById(id) : new AdPixelEntity();
         if (p == null) throw new AppException(Response.Status.NOT_FOUND, "NOT_FOUND", "Pixel not found");
@@ -339,6 +340,7 @@ public class TrackingService {
     }
 
     @Transactional
+    @io.quarkus.cache.CacheInvalidateAll(cacheName = "public-settings")
     public void deletePixel(Long id) {
         pixelRepo.deleteById(id);
         savePixelCategoryIds(id, List.of());
