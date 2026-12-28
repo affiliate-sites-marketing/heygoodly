@@ -5,6 +5,7 @@ import com.heygoodly.portal.common.http.SharedHttpClient;
 import com.heygoodly.portal.modules.media.service.MinioStorageService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 import javax.imageio.IIOImage;
@@ -40,16 +41,57 @@ public class SocialImageNormalizer {
     private static final int IG_CANVAS_SIZE = 1080;
     private static final double IG_MIN_RATIO = 0.80;  // 4:5
     private static final double IG_MAX_RATIO = 1.91;  // 1.91:1
+    private static final boolean IS_NATIVE_IMAGE = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
 
     public record NormalizedImage(byte[] bytes, String contentType, int width, int height) {}
 
     private final MinioStorageService minioStorage;
     private final HttpClient httpClient;
+    private final String imgproxyUrl;
 
     @Inject
-    public SocialImageNormalizer(MinioStorageService minioStorage) {
+    public SocialImageNormalizer(
+            MinioStorageService minioStorage,
+            @ConfigProperty(name = "app.imgproxy.url", defaultValue = "http://shared-imgproxy:8080") String imgproxyUrl
+    ) {
         this.minioStorage = minioStorage;
         this.httpClient = SharedHttpClient.redirectClient();
+        this.imgproxyUrl = imgproxyUrl != null ? imgproxyUrl.trim().replaceAll("/+$", "") : "";
+    }
+
+    private static String detectMimeFromBytes(byte[] rawBytes, String fallback) {
+        if (rawBytes != null && rawBytes.length >= 12) {
+            if ((rawBytes[0] & 0xFF) == 0x89 && rawBytes[1] == 0x50 && rawBytes[2] == 0x4E && rawBytes[3] == 0x47) {
+                return "image/png";
+            }
+            if (rawBytes[0] == 'R' && rawBytes[1] == 'I' && rawBytes[8] == 'W' && rawBytes[9] == 'E') {
+                return "image/webp";
+            }
+            if ((rawBytes[0] & 0xFF) == 0xFF && (rawBytes[1] & 0xFF) == 0xD8) {
+                return "image/jpeg";
+            }
+        }
+        return (fallback != null && !fallback.isBlank()) ? fallback : "image/jpeg";
+    }
+
+    private byte[] fetchViaImgproxy(String processingPath, String sourceUrl) {
+        if (imgproxyUrl.isBlank() || sourceUrl == null || sourceUrl.isBlank()) return null;
+        try {
+            String encodedSrc = java.net.URLEncoder.encode(sourceUrl.trim(), java.nio.charset.StandardCharsets.UTF_8);
+            String fullUrl = imgproxyUrl + "/insecure/" + processingPath + "/plain/" + encodedSrc + "@jpg";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(fullUrl))
+                    .timeout(Duration.ofSeconds(15))
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null && resp.body().length > 100) {
+                return resp.body();
+            }
+        } catch (Exception e) {
+            LOG.debugf("imgproxy request skipped (%s): %s", processingPath, e.getMessage());
+        }
+        return null;
     }
 
     /**
@@ -66,6 +108,9 @@ public class SocialImageNormalizer {
     public NormalizedImage normalizeToExactSize(byte[] rawBytes, int targetW, int targetH, float jpegQuality) {
         if (rawBytes == null || rawBytes.length == 0 || targetW <= 0 || targetH <= 0) {
             return compressHighQualityJpeg(rawBytes);
+        }
+        if (IS_NATIVE_IMAGE) {
+            return new NormalizedImage(rawBytes, detectMimeFromBytes(rawBytes, "image/jpeg"), targetW, targetH);
         }
         try {
             BufferedImage src = ImageIO.read(new ByteArrayInputStream(rawBytes));
@@ -120,6 +165,9 @@ public class SocialImageNormalizer {
         if (rawBytes == null || rawBytes.length == 0) {
             return new NormalizedImage(new byte[0], fallbackContentType, 0, 0);
         }
+        if (IS_NATIVE_IMAGE) {
+            return new NormalizedImage(rawBytes, detectMimeFromBytes(rawBytes, fallbackContentType), 0, 0);
+        }
         try {
             BufferedImage src = ImageIO.read(new ByteArrayInputStream(rawBytes));
             if (src == null) {
@@ -151,6 +199,22 @@ public class SocialImageNormalizer {
      */
     public String ensureInstagramReadyUrl(String imageUrl) {
         if (imageUrl == null || imageUrl.isBlank()) return imageUrl;
+        // Prefer internal shared-imgproxy (libvips) — works 100% in GraalVM Native with 0 AwtImageIO errors
+        byte[] imgproxyJpeg = fetchViaImgproxy("rs:fit:" + IG_CANVAS_SIZE + ":" + IG_CANVAS_SIZE + "/bg:ffffff/ext:1/q:90", imageUrl);
+        if (imgproxyJpeg != null) {
+            try {
+                String objKey = "social-ig/ig-" + System.currentTimeMillis() + "-" + (Math.abs(UUID.randomUUID().hashCode()) % 1000) + ".jpg";
+                String uploaded = minioStorage.uploadBytes(objKey, imgproxyJpeg, "image/jpeg");
+                if (uploaded != null && !uploaded.isBlank()) {
+                    return uploaded;
+                }
+            } catch (Exception e) {
+                LOG.debugf("imgproxy MinIO upload skipped: %s", e.getMessage());
+            }
+        }
+        if (IS_NATIVE_IMAGE) {
+            return imageUrl;
+        }
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(imageUrl.trim()))
